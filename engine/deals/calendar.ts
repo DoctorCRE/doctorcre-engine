@@ -10,11 +10,13 @@ import {
 } from "../../shared/calendar.ts";
 import { checkFields, Refusal } from "../answer.ts";
 import {
+	askUrl,
 	datedPartnerSteps,
 	dealStepUrl,
 	type HomeStepTarget,
 	homeDayAt,
 	homeStepShown,
+	stepAskTarget,
 	stepCopy,
 	stepRecordUrl,
 	stepTargetFields,
@@ -192,8 +194,9 @@ async function readCalendarSteps(db: Transaction<DB>, now: string) {
 			due_on: step.due_on,
 			display_on: step.display_on,
 			days_late: step.days_late,
-			open_url:
-				record_kind === "client"
+			open_url: step.ask_target
+				? askUrl(step.ask_target)
+				: record_kind === "client"
 					? clientUrl(step.record_id)
 					: record_kind === "lead" && !step.prospect
 						? `/leads?lead=${step.record_id}`
@@ -277,6 +280,7 @@ type ListRow = Omit<ListCursor, "owner" | "group" | "as_of"> & {
 	record_kind: "deal" | "lead" | "client" | "vendor" | "party" | "building";
 	record_id: string;
 	record_label: string;
+	ask_target: HomeStepTarget["ask_target"];
 };
 
 const timeGroups = [
@@ -340,6 +344,7 @@ async function readListRows(
 			"d.id as record_id",
 			"d.name as record_label",
 			sql<string>`'deal'`.as("record_kind"),
+			sql<null>`null::jsonb`.as("ask_target"),
 		]);
 	const order = sql`group_rank, group_label collate "C", group_key collate "C",
 		coalesce(due_on, 'infinity'::date), source_kind collate "C", id`;
@@ -359,7 +364,8 @@ async function readListRows(
 					when exists (select from party_role r where r.party_id = s.party_id and r.role = 'vendor') then 'vendor'
 					when ${hasClientRole} then 'client'
 					when exists (select from party_role r where r.party_id = s.party_id and r.role = 'lead') then 'lead'
-					else 'party' end as record_kind
+					else 'party' end as record_kind,
+				${stepAskTarget} as ask_target
 			from next_step s
 			left join app_user u on u.id = s.owner_party_id
 			left join deal d on d.id = s.deal_id
@@ -374,7 +380,7 @@ async function readListRows(
 			${calendarListGroups(group, today)}
 		)
 		select source_kind, id, what, item_title, hold_until::text, due_on::text, owner,
-			record_kind, record_id, record_label, group_rank, group_key, group_label
+			record_kind, record_id, record_label, ask_target, group_rank, group_key, group_label
 		from grouped
 		${source ? sql`where source_kind = ${source[0]} and id = ${source[1]}::uuid` : after}
 		order by ${order}
@@ -384,9 +390,12 @@ async function readListRows(
 }
 
 function listDestination(
-	row: Pick<ListRow, "id" | "record_kind" | "record_id" | "source_kind">,
+	row: Pick<
+		ListRow,
+		"id" | "record_kind" | "record_id" | "source_kind" | "ask_target"
+	>,
 ) {
-	const { id, record_kind, record_id, source_kind } = row;
+	const { id, record_kind, record_id, source_kind, ask_target } = row;
 	const urls = {
 		deal:
 			source_kind === "next_step"
@@ -404,7 +413,7 @@ function listDestination(
 				? null
 				: `${record_kind}:${record_id}`,
 		beside_source: `${source_kind}:${id}`,
-		open_url: urls[record_kind],
+		open_url: ask_target ? askUrl(ask_target) : urls[record_kind],
 	};
 }
 
@@ -448,13 +457,15 @@ export async function readCalendarList(
 	return {
 		schema_version: "calendar-list.v1",
 		as_of,
-		items: page.map(({ group_rank: _rank, what, item_title, ...row }) => ({
-			...row,
-			...(row.source_kind === "next_step"
-				? stepCopy({ what, item_title }, names)
-				: { title: kindLabel(what), instruction: null }),
-			...listDestination(row),
-		})),
+		items: page.map(
+			({ group_rank: _rank, what, item_title, ask_target, ...row }) => ({
+				...row,
+				...(row.source_kind === "next_step"
+					? stepCopy({ what, item_title }, names)
+					: { title: kindLabel(what), instruction: null }),
+				...listDestination({ ...row, ask_target }),
+			}),
+		),
 		next_cursor:
 			hasMore && last
 				? Buffer.from(

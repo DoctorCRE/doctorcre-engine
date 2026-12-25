@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { z } from "zod";
+import {
+	parseCalendarList,
+	readCalendarList,
+	readNextCalendarDates,
+} from "./deals/calendar.ts";
 import { homeStepCopy, homeTaskCategory, stepCopy } from "./home-steps.ts";
 import { homeTitle, stripHomeTitlePrefixes } from "./home-title.ts";
+import { askScenario, partners } from "./relationships/ask.test-support.ts";
 import { isArguments } from "./save-door.ts";
 import { doorTest } from "./test-door.ts";
 
@@ -579,4 +586,86 @@ test("an early lead step uses the established step action and keeps research-onl
 		stepItemId({ id: "example", call_follow_up: false }),
 		"next_action:example",
 	);
+});
+
+test("an ask opens on Relationships from every Home and Calendar list, whatever role the connector holds", async (t) => {
+	const s = await askScenario(t);
+	const role = (party: string, slug: string) =>
+		s.db.query(
+			`insert into party_role (party_id, role, stage) values ('${party}', '${slug}', ${slug === "lead" ? "'new'" : "null"})`,
+		);
+	const expected = new Map<string, string>();
+	for (const [connectorRole, targetRoles, context] of [
+		[null, ["lead"], "&context=lead"],
+		["client", ["vendor", "client"], "&context=client"],
+		["vendor", ["vendor"], "&context=vendor"],
+		["lead", [], ""],
+	] as const) {
+		const { connector, target } = await s.pair();
+		if (connectorRole) await role(connector, connectorRole);
+		for (const slug of targetRoles) await role(target, slug);
+		const { next_step_id } = await s.asked(connector, target);
+		expected.set(
+			next_step_id,
+			`/relationships?node=party:${target}&view=intro${context}`,
+		);
+	}
+	const plainVendor = await s.party("Example Vendor");
+	await role(plainVendor, "vendor");
+	const plain = randomUUID();
+	await s.db.query(`insert into next_step (id, party_id, owner_party_id, what, due_on)
+		values ('${plain}', '${plainVendor}', '${partners.joe}', 'Send the plan', '${await s.day()}')`);
+	expected.set(plain, `/relationships?node=party:${plainVendor}&step=${plain}`);
+
+	const row = z.looseObject({ open_url: z.string() });
+	const get = async <T>(path: string, body: z.ZodType<T>) => {
+		const response = await s.request({ user: "joe" }, path, { method: "GET" });
+		assert.equal(response.status, 200, path);
+		return body.parse(await response.json());
+	};
+	const links = (
+		rows: Record<string, unknown>[],
+		key: "id" | "source_id" = "id",
+	) => new Map(rows.map((shown) => [String(shown[key]), shown.open_url]));
+	const same = (
+		surface: string,
+		shown: Map<string, unknown>,
+		want: Map<string, string> = expected,
+	) => assert.deepEqual([...shown].sort(), [...want].sort(), surface);
+
+	const items = z.object({ items: z.array(row) });
+	same(
+		"Home inbox",
+		links((await get("home/inbox", items)).items, "source_id"),
+	);
+	const dashboard = await get(
+		"home/inbox?view=dashboard&contract=home-inbox.v6",
+		z.object({ reminders: items }),
+	);
+	same("Home", links(dashboard.reminders.items, "source_id"));
+	const today = await get(
+		"home/today",
+		z.object({ reminders: z.object({ upcoming: z.array(row) }) }),
+	);
+	same("Home today", links(today.reminders.upcoming));
+	const dates = await s.read(
+		(tx) => readNextCalendarDates(tx, partners.joe),
+		"joe",
+	);
+	assert.ok("next_steps" in dates);
+	same("Calendar", links(dates.next_steps));
+	const input = parseCalendarList(new URLSearchParams());
+	assert.ok(!("status" in input));
+	const list = await s.read(
+		(tx) => readCalendarList(tx, partners.joe, input),
+		"joe",
+	);
+	assert.ok("items" in list);
+	same(
+		"Calendar List",
+		links(list.items),
+		new Map(expected).set(plain, `/vendors?record=${plainVendor}`),
+	);
+	for (const item of list.items)
+		assert.equal(Object.hasOwn(item, "ask_target"), false);
 });
