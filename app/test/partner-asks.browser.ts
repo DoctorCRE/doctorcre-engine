@@ -303,7 +303,6 @@ for (const width of [390, 1440]) {
             summary: "The revised plan arrived.",
             occurred_at: "2026-11-26T16:00:00Z",
           };
-          const step = { id: entryId, party_id: partyId, what: summary, status: "open" };
           await page.route(`**${dashboardPath}`, (route) => route.fulfill({ json: dashboard([card]) }));
           await page.route("**/api/engine/home/cards/*", (route) => route.fulfill({ json: card }));
           await page.route("**/mcp", (route) => {
@@ -344,44 +343,50 @@ for (const width of [390, 1440]) {
               },
             );
           }
-          const reads: URLSearchParams[] = [];
-          await page.route("**/api/v1/business/relationships?**", (route) => {
-            const params = new URL(route.request().url()).searchParams;
-            reads.push(params);
-            return route.fulfill({
-              json: {
-                schema: "carr-relationship-network.v1",
-                observed_at: new Date().toISOString(),
-                valid_until: new Date(Date.now() + 60_000).toISOString(),
-                nodes: [{ id: `party:${vendorId}`, name: "Example Vendor", kind: "vendor", verticals: [] }],
-                edges: [],
-                referrals: [],
-                suggestions: [],
-                ...(params.has("activity") && {
-                  focused_activity:
-                    params.get("activity") === entryId ? { ...note, kind: "note", party_id: vendorId } : null,
-                }),
-                ...(params.has("step") && { focused_step: params.get("step") === entryId ? step : null }),
-              },
+          const reads: string[] = [];
+          const read = (path: string, json: object) =>
+            page.route(path, (route) => {
+              reads.push(new URL(route.request().url()).pathname);
+              return route.fulfill({ json });
             });
+          await read(`**/api/engine/next-steps/${entryId}`, {
+            id: entryId,
+            what: summary,
+            party: { id: partyId, name: "Example 20" },
+            due: null,
+            status: "open",
+            cadence: null,
+            change_id: 1,
+          });
+          await read("**/api/engine/relationships/evidence/**", {
+            id: `contact:${entryId}`,
+            sentence: summary,
+            on: "2026-11-25",
+            precision: "day",
+            trust: "recorded",
+            partner: "dell",
+            provenance: "Note by Dell",
+            disagreement: null,
+            corrections: [],
           });
 
           await page.goto(`${server.origin}/?mode=live`);
           await moveRow(page, card.title).click();
           await page.getByRole("link", { name: isStep ? "Open assigned step" : "Open source note" }).click();
 
-          const name = kind === "lead" ? "Dr. Example 20" : "Example Vendor";
-          // A wide Relationships page docks the record beside the map instead of opening a dialog.
-          const dialog = page.getByRole("dialog", { name }).or(page.getByRole("complementary", { name }));
-          const focusedEntry = dialog.locator(":focus");
-          await expect(focusedEntry).toContainText(summary, { timeout: 3500 });
+          const place =
+            kind === "lead"
+              ? page.getByRole("dialog", { name: "Dr. Example 20" })
+              : page.getByRole("region", { name: isStep ? "Next step" : "Activity" });
+          const focusedEntry = place.locator(":focus");
+          await expect(kind === "lead" ? focusedEntry : place).toContainText(summary, { timeout: 3500 });
           await expect(focusedEntry).toBeInViewport();
           await expect(focusedEntry).toHaveCSS("outline-style", "solid");
           await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-          if (kind === "lead") await expect(dialog.getByText(latestNote.summary)).toBeVisible();
-          if (kind === "vendor" || isStep) assert.equal(reads[0]?.get(entry), entryId);
-          else assert.equal(reads.length, 0);
-          assert.equal(await dialog.evaluate((node) => node.scrollWidth > node.clientWidth), false);
+          if (kind === "lead") await expect(place.getByText(latestNote.summary)).toBeVisible();
+          if (isStep) assert.deepEqual(reads, [`/api/engine/next-steps/${entryId}`]);
+          else assert.equal(reads.length, kind === "vendor" ? 1 : 0);
+          assert.equal(await place.evaluate((node) => node.scrollWidth > node.clientWidth), false);
         });
       }
     }
@@ -503,7 +508,7 @@ for (const width of [390, 1440]) {
       await expect(button("Save step")).toBeEnabled();
       await expect(page.getByRole("link", { name: "Open existing step" })).toHaveAttribute(
         "href",
-        `/relationships?node=party:${vendorId}&step=${id(77)}`,
+        `/relationships?node=party:${vendorId}&view=ref&context=vendor&step=${id(77)}`,
       );
       await button("Save step").click();
       await gone(step);

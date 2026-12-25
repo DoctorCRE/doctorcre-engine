@@ -5,6 +5,7 @@ import type {
 	HomeDealStakes,
 	HomeToday,
 } from "../shared/home.ts";
+import type { PartySubject } from "../shared/relationships-core-wire.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "./answer.ts";
 import {
 	type Meeting,
@@ -66,6 +67,7 @@ type StepRow = Parameters<typeof stepCopy>[0] &
 		days_late: number | null;
 		is_viewer: boolean;
 		prospect: boolean;
+		party_context: PartySubject["context"];
 		deal_ended: boolean;
 	};
 

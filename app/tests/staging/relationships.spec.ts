@@ -7,7 +7,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("Relationships switch referrals/list and inspect a connection", async ({ page }) => {
-  await page.goto("/relationships?view=list");
+  await page.goto("/relationships?view=list&earlier=1");
   await expect(page.locator("#networkNodes [data-node]").first()).toBeVisible();
   await page.getByRole("tab", { name: "Referrals", exact: true }).click();
   await expect(page.locator("#referralsView")).toBeVisible();
@@ -19,7 +19,7 @@ test("Relationships switch referrals/list and inspect a connection", async ({ pa
 });
 
 test("Relationships search and clear filters", async ({ page }) => {
-  await page.goto("/relationships?view=map");
+  await page.goto("/relationships?view=map&earlier=1");
   await expect(page.getByRole("list", { name: "Categories" }).getByRole("button").first()).toBeVisible();
   await page.getByRole("tab", { name: "List", exact: true }).click();
   await page.locator("#networkFilter").click();

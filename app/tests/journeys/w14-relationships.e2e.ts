@@ -2,7 +2,7 @@ import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
 test("W14 Relationships opens a party with its evidence and filters by territory", async ({ app, browser }) => {
-  await app.open("/relationships?view=list");
+  await app.open("/relationships?view=list&earlier=1");
 
   const lender = browser.locator('#networkNodes [data-node="party:demo-lender"]');
   await expect(lender).toBeVisible();

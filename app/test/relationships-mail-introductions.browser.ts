@@ -61,7 +61,7 @@ for (const width of [320, 390, 1440]) {
       reviewed = true;
       return route.fulfill({ json: { introduction_id: id } });
     });
-    await page.goto(`${server.url}/relationships?mode=live&view=list&node=${encodeURIComponent(vendor)}`);
+    await page.goto(`${server.url}/relationships?mode=live&earlier=1&view=list&node=${encodeURIComponent(vendor)}`);
     const item = page.locator(`#networkNodes [data-node="${vendor}"]`);
     await item.waitFor();
     if (!(await page.locator("#networkDetail").isVisible())) await item.click();

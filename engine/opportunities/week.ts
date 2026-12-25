@@ -6,6 +6,7 @@ import type {
 	OpportunityReminder,
 	OpportunityWeek,
 } from "../../shared/opportunities.ts";
+import { partyMapHref } from "../../shared/relationships-core-wire.ts";
 import {
 	contactHolds,
 	heldParties,
@@ -803,15 +804,15 @@ async function readOpportunityWarmPaths(
 		)
 		.map(({ from: maker }) => ({
 			maker,
+			opens: maker,
 			state: "confirmed" as const,
-			href: `/relationships?node=${maker}`,
 		}));
 	const offered = network.suggestions
 		.filter(({ to }) => practice.has(to))
 		.map(({ to, via, from }) => ({
 			maker: via ?? from,
+			opens: to,
 			state: "offered" as const,
-			href: `/relationships?node=${to}`,
 		}));
 	const known = network.edges
 		.filter(
@@ -820,24 +821,28 @@ async function readOpportunityWarmPaths(
 		)
 		.map(({ from, to }) => {
 			const maker = practice.has(from) ? to : from;
-			return {
-				maker,
-				state: "unconfirmed" as const,
-				href: `/relationships?node=${maker}`,
-			};
+			return { maker, opens: maker, state: "unconfirmed" as const };
 		});
 	const paths = new Map<string, WarmPath>();
-	for (const { maker, ...path } of [...confirmed, ...offered, ...known]) {
+	for (const { maker, opens, state } of [...confirmed, ...offered, ...known]) {
 		const node = nodes.get(maker);
+		const opened = nodes.get(opens);
 		if (
 			!node ||
 			node.kind === "deal" ||
+			!opened ||
+			opened.kind === "deal" ||
 			relationshipContactHeld(node, today) ||
 			practice.has(maker) ||
 			paths.has(node.record_id)
 		)
 			continue;
-		paths.set(node.record_id, { id: node.record_id, name: node.name, ...path });
+		paths.set(node.record_id, {
+			id: node.record_id,
+			name: node.name,
+			state,
+			href: partyMapHref(opened.record_id, opened.kind),
+		});
 		if (paths.size === 3) break;
 	}
 	return [...paths.values()];

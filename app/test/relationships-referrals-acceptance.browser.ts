@@ -454,19 +454,6 @@ function engine(state: EngineState) {
   };
 }
 
-const stepText = "Call the sample builder about the example schedule";
-const noteText = "Example note about the sample builder";
-function legacyNetwork(url: URL) {
-  const party_id = "demo-build";
-  return {
-    ...relationshipNetworkFixture(now),
-    ...(url.searchParams.has("step") && { focused_step: { party_id, what: stepText, status: "open" } }),
-    ...(url.searchParams.has("activity") && {
-      focused_activity: { kind: "note", party_id, summary: noteText, occurred_at: now },
-    }),
-  };
-}
-
 const widths = [1440, 728, 390] as const;
 type Width = (typeof widths)[number];
 type Theme = "light" | "dark";
@@ -526,7 +513,7 @@ async function launch(t: TestContext, width: Width, theme: Theme): Promise<App> 
     if (!url.pathname.endsWith("/relationships"))
       return route.fulfill({ json: directoryFixture(url.href, { now: Date.parse(now), roster }) });
     state.legacyReads.push(url);
-    return route.fulfill({ json: legacyNetwork(url) });
+    return route.fulfill({ json: relationshipNetworkFixture(now) });
   });
 
   // The fixture server refuses an escaped colon, which every evidence address has.
@@ -1467,21 +1454,12 @@ matrix("Empty: a source with nothing on record is not an error", async (app) => 
   assert.deepEqual(state.writes, []);
 });
 
-matrix("Legacy links still open the earlier views", async (app) => {
+matrix("A link saved for the earlier page opens Referrals", async (app) => {
   const { page, state } = app;
-  const entry = "11111111-1111-4111-8111-111111111111";
-  const build = "node=party%3Ademo-build&mode=live";
-  for (const [link, shown] of [
-    ["view=list&mode=live", "Demo Coastal Dental"],
-    [`${build}&step=${entry}`, stepText],
-    [`${build}&activity=${entry}`, noteText],
-  ] as const) {
-    await app.open(`/relationships?${link}`);
-    await expect(visible(page.getByText(shown)).first()).toBeVisible();
-    await expect(page.getByRole("tab", { name: "Network", exact: true })).toBeVisible();
-  }
-  assert.deepEqual(state.legacyReads.at(-1)?.searchParams.get("activity"), entry);
-  assert.deepEqual(state.reads, []);
+  await app.open("/relationships?view=referrals&mode=live");
+  await expect(tab(page, "Referrals")).toHaveAttribute("aria-selected", "true");
+  await expect(sourceLink(page, 1)).toBeVisible();
+  assert.deepEqual(state.legacyReads, []);
 });
 
 matrix("Console: a whole visit logs no errors and stays on this site", async (app) => {

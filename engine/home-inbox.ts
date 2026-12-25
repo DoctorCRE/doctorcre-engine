@@ -12,6 +12,10 @@ import {
 	homeStepDirection,
 } from "../shared/home.ts";
 import {
+	type PartySubject,
+	partyMapHref,
+} from "../shared/relationships-core-wire.ts";
+import {
 	answerNextRead,
 	checkFields,
 	Refusal,
@@ -101,6 +105,7 @@ import { isOrdinaryUnlinkedCallStep } from "./ordinary-step.ts";
 import type { PartnerSessionEnv } from "./partner-session.ts";
 import type { ActivityContact } from "./plain-activity.ts";
 import type { DatabaseEnv } from "./reader.ts";
+import { partyContext } from "./relationships/party-link.ts";
 import { isUuid } from "./request-shape.ts";
 import { affiliationOn } from "./vendors/meetings-calendar.ts";
 
@@ -114,6 +119,7 @@ interface Step extends HomeStep, HomeStepTarget {
 	id: string;
 	party_id: string | null;
 	prospect: boolean;
+	party_context: PartySubject["context"];
 	created_at: string;
 	set_by: string | null;
 	source_ref: string | null;
@@ -368,6 +374,7 @@ function stepSelect(
 			coalesce(d.name, p.name, property.name, property.address) as context_label,
 			(vr.party_id is not null) as has_vendor_role,
 			(pr.party_id is not null) as prospect,
+			${partyContext(sql.ref("s.party_id"))} as party_context,
 			${stepAskTarget} as ask_target,
 			${
 				now
@@ -1506,7 +1513,7 @@ const quietFollowUp = (
 	open_url:
 		row.subject_type === "lead"
 			? `/leads?lead=${encodeURIComponent(row.subject_id)}`
-			: `/relationships?node=party:${encodeURIComponent(row.party_id)}`,
+			: partyMapHref(row.party_id, "vendor"),
 });
 
 export async function readHomeInbox(

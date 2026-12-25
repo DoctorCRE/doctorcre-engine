@@ -6,6 +6,8 @@ Relationships shows who knows whom: vendors, clients, leads, deals and contacts,
 
 **Relationships** in the quick switcher opens **Deal team**. **Open full map** on a client or deal record opens Deal team there. On a lead record it opens Introductions. On a vendor record it opens Referrals.
 
+A link from Home, Calendar, Ask Doc or another record names the person or firm, the role and the view. When the role is unknown, their only role opens at once, or the page asks which role and each one opens in its own view. A link to a next step or an activity shows it above the record, in focus. Links saved for the earlier page open the view that replaced their own: **Network** and **List** open Introductions, or Referrals for a contact, **Deal Teams** opens Deal team, and **Referrals** opens Referrals.
+
 ### Deal team
 
 Deal team answers one question for each service a deal needs: who should the client meet next, or has the client already settled it? A deal and one service make one seat.
@@ -55,7 +57,7 @@ Every fact, open ask, answer and permission opens its evidence, as in Deal team.
 
 Referrals answers what to say to someone who sends us deals, and what has moved between us.
 
-The list groups sources into **Vendors**, **Clients** and **Leads**, with the exact count of each. A vendor appears once a deal, an offer or an introduction names them, or once they have talked, met or written to us. Reaching out alone does not list one. Each source names its owner, a vendor's level, its counts, the last referral and the last contact. A vendor known outside recorded calls and email reads **Off the system** in place of the last contact. Search finds a person or firm, and the list narrows by kind and by owner.
+The list groups sources into **Vendors**, **Clients**, **Leads** and **Contacts**, with the exact count of each. A contact is a person or firm who holds none of the other roles and is listed once a deal credits them or evidence names them. A vendor appears once a deal, an offer or an introduction names them, or once they have talked, met or written to us. Reaching out alone does not list one. Each source names its owner, a vendor's level, its counts, the last referral and the last contact. A vendor known outside recorded calls and email reads **Off the system** in place of the last contact. Search finds a person or firm, and the list narrows by kind and by owner.
 
 **Offered**, **Chosen** and **Referred** are separate counts over all recorded deals, and are never added into a balance. **To confirm** beside Referred counts unanswered deals with evidence that names this source. A zero is shown.
 
@@ -77,11 +79,11 @@ Back restores the source, search, filters, scroll position and focus. A person o
 
 ### Earlier views
 
-Saved links to Network, Deal Teams, List and Referrals, links to a next step or an activity, and links that name a record without the new view open the earlier page. Its **Deal team** link returns.
+The earlier page opens only when the Engine does not have Introductions or Referrals yet. Its **Deal team** link returns.
 
 **Network** opens on category tiles on computers and phones. Tiles show counts for Clients, each recorded vendor type, and any other groups in the network. Pick a tile to see the records in that category with their type, location and connection count. Pick a record to center the map on it, or use **Centered on** to find a person by name. **← All categories** returns from the category list or the focused map and clears the chosen record from the address.
 
-The header holds **Network**, **Deal Teams**, **List** and **Referrals**, then the pane toggle. The band holds **Centered on** (**Deal** on Deal Teams), owner scope and **Filter**. Filter narrows the tiles, category lists and other views by name, kind, territory or vertical. The address keeps the view, the chosen record and filters. A link with `?node=` opens the chosen record in Network unless the link names another view. The status line shows when Relationships was last updated and how much the view shows.
+The header holds **Network**, **Deal Teams**, **List** and **Referrals**, then the pane toggle. The band holds **Centered on** (**Deal** on Deal Teams), owner scope and **Filter**. Filter narrows the tiles, category lists and other views by name, kind, territory or vertical. The address keeps the view, the chosen record and filters. The status line shows when Relationships was last updated and how much the view shows.
 
 **Network** fills the screen without page scroll and maps people. One record sits in the middle, sized to its name, with its count of open deals. The map sits in the middle of a tall window. **Connected from** on the left shows who introduced, referred or links to it. **Connects to** on the right shows who it introduced, referred, knows, works with or can introduce. Each card shows the name, kind and territory, and how the two are linked, including **via** and the introducer's name when available. A vendor reads as its type and city, such as **CPA · City**. An empty side shrinks to **Connected from 0 · None yet** (or **Connects to 0 · None yet**). Lines leave the focused card from separate points through separate gutters and end in an arrowhead where the link has a direction, or a dot where it doesn't. A referral uses a heavier line and an offered introduction uses dashes ending in an arrowhead. The legend names each shape and line.
 

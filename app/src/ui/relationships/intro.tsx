@@ -4,7 +4,7 @@ import type {
   Decision,
   EvidenceId,
   Exclusions,
-  PartySubject,
+  PartyRole,
 } from "../../../../shared/relationships-core-wire.ts";
 import type { IntroBody } from "../../../../shared/relationships-intro-wire.ts";
 import { EvidenceDetail, type RelationshipsClient } from "./evidence-pane.tsx";
@@ -18,29 +18,30 @@ import {
   StillOpen,
 } from "./intro-options.tsx";
 import { LeftOut, WhoElseSheet } from "./intro-who-else.tsx";
-import { Block, Facts, firmOf, HEADLINE, PARTNERS, Sheet, useWide } from "./page-parts.tsx";
-import { firmLine, KINDS } from "./rail-targets.tsx";
+import { Block, Facts, firmOf, HEADLINE, PARTNERS, ROLES, Sheet, useWide } from "./page-parts.tsx";
+import { firmLine } from "./rail-targets.tsx";
 
 const WAYS = "rmapWays";
-type Kind = PartySubject["context"];
-const RECORDS: Readonly<Record<Kind, string>> = {
+const RECORDS: Readonly<Record<PartyRole, string>> = {
   lead: "/leads/",
   client: "/clients?record=",
   vendor: "/vendors?record=",
 };
 
-function Subject({ kind, target }: { kind: Kind; target: IntroBody["target"] }) {
+function Subject({ kind, target }: { kind: PartyRole; target: IntroBody["target"] }) {
   return (
     <p className="rmap-subject">
-      <a href={`${RECORDS[kind]}${target.id}`}>{target.name}</a>
-      <span>{KINDS[kind]}</span>
+      <a href={`${RECORDS[kind]}${target.id}`} data-record={`party:${target.id}`}>
+        {target.name}
+      </a>
+      <span>{ROLES[kind]}</span>
       <span>{firmOf(target)}</span>
       <span>{target.owner ? `Owner ${PARTNERS[target.owner]}` : "No owner"}</span>
     </p>
   );
 }
 
-const NoWayIn = ({ kind, target }: { kind: Kind; target: IntroBody["target"] }) => (
+const NoWayIn = ({ kind, target }: { kind: PartyRole; target: IntroBody["target"] }) => (
   <Block state="empty" title="No way in recorded">
     <p>
       <strong>Who advises this practice?</strong> Add their accountant, lawyer or lender to the record, then look here
@@ -80,7 +81,7 @@ export function IntroDecision({
   onReview,
 }: {
   api: RelationshipsClient;
-  kind: Kind;
+  kind: PartyRole;
   decision: Decision<IntroBody>;
   /** The same target with nobody left out. It names who is left out. */
   full: Decision<IntroBody> | undefined;

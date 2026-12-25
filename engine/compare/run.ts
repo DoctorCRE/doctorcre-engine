@@ -17,7 +17,7 @@ import {
 	activityShape,
 	clientListShape,
 	clientShape,
-	networkShape,
+	sourcesShape,
 	vendorListShape,
 	vendorShape,
 } from "./directory-shapes.ts";
@@ -104,7 +104,7 @@ export const READS: Record<Ask["read"], Read> = {
 	client: { shape: clientShape, prefix: "client", label: "client detail" },
 	"vendor list": { shape: vendorListShape, prefix: "vendors" },
 	vendor: { shape: vendorShape, prefix: "vendor", label: "vendor detail" },
-	relationships: { shape: networkShape, prefix: "network" },
+	relationships: { shape: sourcesShape, prefix: "sources" },
 	"recent activity": { shape: activityShape, prefix: "activity" },
 	"vendor meetings": { shape: vendorMeetingsShape, prefix: "meetings" },
 };

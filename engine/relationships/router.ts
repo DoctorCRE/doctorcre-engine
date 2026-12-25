@@ -8,6 +8,7 @@ import {
 	type Command,
 	contexts,
 	parseEvidenceId,
+	partyRoles,
 	recordId,
 	type Subject,
 	services,
@@ -149,16 +150,18 @@ async function subjectRefusal(db: Transaction<DB>, about: Subject) {
 			.executeTakeFirst();
 		return deal ? undefined : new Refusal(404, "not_found");
 	}
-	const party = await db
+	const rows = await db
 		.selectFrom("party as p")
 		.leftJoin("party_role as r", (join) =>
-			join.onRef("r.party_id", "=", "p.id").on("r.role", "=", about.context),
+			join.onRef("r.party_id", "=", "p.id").on("r.role", "in", partyRoles),
 		)
 		.select("r.role")
 		.where("p.id", "=", about.id)
-		.executeTakeFirst();
-	if (!party) return new Refusal(404, "not_found");
-	return party.role ? undefined : mismatched();
+		.execute();
+	if (!rows.length) return new Refusal(404, "not_found");
+	return rows.some(({ role }) => (role ?? "contact") === about.context)
+		? undefined
+		: mismatched();
 }
 
 function decisionRead(given: object, viewer: Partner): Read | Refusal {
@@ -267,8 +270,13 @@ const privately = createMiddleware(async (c, next) => {
 	await next();
 });
 
+export const relationshipBooks = new Hono<NextSaveEnv>().get(
+	"/relationships/book",
+	privately,
+	(c) => answer(c, bookRead(queryOf(c))),
+);
+
 export const relationshipViews = new Hono<NextSaveEnv>()
-	.get("/relationships/book", privately, (c) => answer(c, bookRead(queryOf(c))))
 	.get("/relationships/decision", privately, (c) => {
 		const viewer = c.get("partner").slug;
 		return answer(

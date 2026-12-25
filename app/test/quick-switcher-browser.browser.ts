@@ -358,7 +358,7 @@ test("contacts opened on Relationships appear in Recent with labels and reopen c
   await page.goto(`${server.url}/deals?deal=d01`);
   await page.locator("#panelTitle").filter({ hasText: "Demo Dental North" }).waitFor();
 
-  await page.goto(`${server.url}/relationships?node=party:demo-lender`);
+  await page.goto(`${server.url}/relationships?node=party:demo-lender&earlier=1`);
   await page.locator("#networkDetail #relationshipTitle").filter({ hasText: "Demo Healthcare Lending" }).waitFor();
 
   await page.goto(`${server.url}/deals?deal=d03`);
@@ -381,7 +381,6 @@ test("contacts opened on Relationships appear in Recent with labels and reopen c
 
   await recent.getByRole("option", { name: /Demo Healthcare Lending.*Contact/ }).click();
   await page.waitForURL("**/relationships?node=party%3Ademo-lender");
-  await page.locator("#networkDetail #relationshipTitle").filter({ hasText: "Demo Healthcare Lending" }).waitFor();
 });
 
 test("switcher keyboard, recents, navigation and phone control", async () => {

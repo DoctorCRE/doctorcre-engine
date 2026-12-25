@@ -44,7 +44,9 @@ for (const theme of ["light", "dark"] as const)
         await page.getByRole("option", { name: /Fixture Contact.*Contact/ }).waitFor();
         await input.press("ArrowUp");
         await input.press("Enter");
-        await page.waitForURL("**/relationships?node=party%3A22222222-2222-4222-8222-222222222222");
+        await page.waitForURL(
+          "**/relationships?node=party:22222222-2222-4222-8222-222222222222&view=ref&context=contact",
+        );
       } finally {
         await browser.close();
       }

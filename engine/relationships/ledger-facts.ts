@@ -1,5 +1,6 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
 import { PARTNERS } from "../../shared/directory.ts";
+import { partyRoles } from "../../shared/relationships-core.ts";
 import type { Origin } from "../../shared/relationships-origin.ts";
 import type {
 	RefBody,
@@ -16,7 +17,12 @@ import type { Referral } from "./lineage.ts";
 import { readOrigins } from "./origin.ts";
 
 /** The order of the book, and the role a source with several is listed under. */
-export const sourceKinds: SourceKind[] = ["vendor", "client", "lead"];
+export const sourceKinds: SourceKind[] = [
+	"vendor",
+	"client",
+	"lead",
+	"contact",
+];
 const BUILDING = 1;
 
 type DatedDeal = { id: string; on: string };
@@ -80,8 +86,14 @@ async function readSources(
 	matching: RawBuilder<unknown>,
 ) {
 	const { rows } = await sql<Source>`
-		with listed as (
-			select distinct on (party_id) * from party_role where role = any(${kinds}::text[])
+		with held as (
+			select party_id, role, owner_user_id, relationship_level
+			from party_role where role = any(${partyRoles}::text[])
+			union all
+			select p.id, 'contact', null, null from party p
+			where not exists (select from party_role r where r.party_id = p.id and r.role = any(${partyRoles}::text[]))
+		), listed as (
+			select distinct on (party_id) * from held where role = any(${kinds}::text[])
 			order by party_id, array_position(${kinds}::text[], role)
 		), seats as (
 			select party_id, count(distinct (deal_id, service))::int as offered,
@@ -123,12 +135,16 @@ const answeredUs = sql`(
 /** Everyone credited, named on a deal, offered or introduced, and every vendor we know or have heard from. */
 export const readMatchingSources = (
 	db: Transaction<DB>,
-	{ q, kind, owner }: RefBookQuery,
+	{ q, kind, owner, include_contacts }: RefBookQuery,
 	credited: string[],
 ) =>
 	readSources(
 		db,
-		kind ? [kind] : sourceKinds,
+		sourceKinds.filter(
+			(listed) =>
+				(!kind || listed === kind) &&
+				(include_contacts || listed !== "contact"),
+		),
 		sql`(
 			p.id = any(${credited}::uuid[]) or seats.offered > 0 or r.relationship_level >= ${BUILDING}
 			or (r.role = 'vendor' and p.id in ${answeredUs})

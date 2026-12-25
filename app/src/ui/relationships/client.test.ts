@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { z } from "zod";
-import type { Subject } from "../../../../shared/relationships-core-wire.ts";
+import { partyMapHref, partyRoles, recordViews, type Subject } from "../../../../shared/relationships-core-wire.ts";
 import { relationshipMapHref, relationshipsHref } from "../js/routes.ts";
 import type AttributeOrigins from "./attribute-origins.tsx";
 import { createRelationshipsClient, RelationshipsError } from "./client.ts";
@@ -291,6 +291,12 @@ test("a full map link names its record, view, role and seat", () => {
   ] as const)
     assert.equal(href, `/relationships?${expected}`);
   assert.equal(relationshipMapHref(CLIENT), `/relationships?node=party:${CLIENT}`);
+  for (const context of [...partyRoles, "contact"] as const)
+    assert.equal(
+      partyMapHref(CLIENT, context),
+      relationshipsHref({ kind: "party", id: CLIENT, context }, recordViews[context]),
+      "the Engine and the App write one address",
+    );
 });
 
 test("reads ask for the seats, decision, record and evidence they name", async () => {
@@ -367,7 +373,7 @@ test("Referrals and Coverage reads ask for the sources, one source, the firms an
   assert.deepEqual(await review.api.originReview(null, signal), origins);
   await review.api.originReview("1", signal);
   assert.deepEqual([book, chosen, firms, review].flatMap(pathsOf), [
-    "/api/engine/relationships/book?view=ref&mode=sources&q=Example&kind=vendor&owner=dell",
+    "/api/engine/relationships/book?view=ref&mode=sources&q=Example&kind=vendor&owner=dell&include_contacts=1",
     `/api/engine/relationships/decision?node=party:${PROVIDER}&context=vendor&view=ref`,
     `/api/engine/relationships/book?view=team&mode=coverage&kind=lender&exclude_people=${CLIENT}&exclude_firms=${FIRM}&exclude_firms=${PROVIDER}`,
     "/api/engine/relationships/review?mode=origins",
@@ -378,9 +384,9 @@ test("Referrals and Coverage reads ask for the sources, one source, the firms an
 test("targets and sources filter by role, Coverage by service", () => {
   assert.deepEqual(
     [introBookQuery, refBookQuery, coverageBookQuery].map(({ shape: { kind } }) =>
-      ["lead", "client", "vendor", "deal", "lender"].filter((value) => kind.safeParse(value).success),
+      ["lead", "client", "vendor", "contact", "deal", "lender"].filter((value) => kind.safeParse(value).success),
     ),
-    [["lead", "client", "vendor"], ["lead", "client", "vendor"], ["lender"]],
+    [["lead", "client", "vendor"], ["lead", "client", "vendor", "contact"], ["lender"]],
   );
 });
 

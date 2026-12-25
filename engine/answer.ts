@@ -455,6 +455,7 @@ export type Verb =
 	| "read-markets"
 	| "read-national-account-locations"
 	| "read-national-account-rollup"
+	| "read-next-step"
 	| "read-contact-review"
 	| "read-party"
 	| "read-party-referrer-suggestion"

@@ -148,6 +148,7 @@ import { type JobAccessEnv, jobStamp, userStamp } from "./next-door.ts";
 import { nextStep } from "./next-step.ts";
 import {
 	automaticStepUndo,
+	nextStepReads,
 	nextSteps,
 	stepReconciliation,
 } from "./next-steps.ts";
@@ -198,7 +199,10 @@ import { prospectAdd } from "./prospects/add.ts";
 import { prospectChanges } from "./prospects/changes.ts";
 import { prospectReads } from "./prospects/read.ts";
 import { recordVisitReads, recordVisitSaves } from "./record-visits.ts";
-import { relationshipViews } from "./relationships/router.ts";
+import {
+	relationshipBooks,
+	relationshipViews,
+} from "./relationships/router.ts";
 import {
 	relationshipMailIntroductions,
 	relationships,
@@ -328,6 +332,7 @@ const engine = new Hono<WorkerEnv>()
 	.route("/", invoices)
 	.route("/", leads)
 	.route("/", nextStep)
+	.route("/", relationshipBooks)
 	.route("/", relationships)
 	.route("/", search)
 	.route("/", updates)
@@ -394,6 +399,7 @@ partnerApi.route("/api/engine", dealClientWebsite);
 partnerApi.route("/api/engine", openClientWebsite);
 partnerApi.route("/api/engine", criticalDates);
 partnerApi.route("/api/engine", nextSteps);
+partnerApi.route("/api/engine", nextStepReads);
 partnerApi.route("/api/engine", heldStepReviews);
 partnerApi.route("/api/engine", homeBoot);
 partnerApi.route("/api/engine", homePartnerActivity);

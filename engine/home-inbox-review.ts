@@ -64,6 +64,7 @@ import type { DB } from "./next-database.d.ts";
 import { callSuggestionCurrentStep } from "./open-step.ts";
 import { activityDay } from "./plain-activity.ts";
 import { pendingProposalReviewEligible } from "./proposal-review-eligibility.ts";
+import { partyMapUrl } from "./relationships/party-link.ts";
 import { replacedDraftReason } from "./reply-dismissal.ts";
 import { partnerAnsweredAfter } from "./superseded-prompts.ts";
 import { affiliationOn } from "./vendors/meetings-calendar.ts";
@@ -675,7 +676,7 @@ function visibleSuggestions(
 				coalesce(d.name, party.name, property.name, property.address, candidate.name) as base_context_label,
 				case when p.activity_kind = 'call' then '/calls?session=' || a.id
 					when d.id is not null then '/deals?deal=' || d.id
-					when party.id is not null then '/relationships?node=party:' || party.id end as open_url,
+					when party.id is not null then ${partyMapUrl(sql.ref("party.id"))} end as open_url,
 				case
 					when p.kind in ('next_step', 'log_call') then p.what
 					when p.kind = 'phase_move' and a.kind in ('call', 'meeting')

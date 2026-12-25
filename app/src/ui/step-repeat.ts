@@ -81,22 +81,24 @@ export async function writeStep({
 }
 
 async function readExactPartyStep(id: string, partyId: string) {
-  const result = await request(`/api/engine/relationships?contract=relationship-network.v1&step=${id}`);
-  const step = object(result) ? result.focused_step : null;
-  if (!object(step) || step.id !== id || step.party_id !== partyId) return null;
+  const step = await request(`${stepPath}/${id}`).catch((error: unknown) => {
+    if (object(error) && error.status === 404) return null;
+    throw error;
+  });
+  if (!object(step) || step.id !== id || !object(step.party) || step.party.id !== partyId) return null;
   if (
     step.status !== "open" ||
     typeof step.what !== "string" ||
     !version(step.change_id) ||
-    !(step.due_on === null || typeof step.due_on === "string")
+    !(step.due === null || typeof step.due === "string")
   )
     throw Error("The current step changed.");
   return {
     id,
     what: step.what,
-    due_on: step.due_on,
+    due_on: step.due,
     change_id: step.change_id,
-    repeat_cadence: isCadence(step.repeat_cadence) ? step.repeat_cadence : null,
+    repeat_cadence: isCadence(step.cadence) ? step.cadence : null,
   };
 }
 

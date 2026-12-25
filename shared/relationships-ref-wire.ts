@@ -28,6 +28,8 @@ export type RefBookQuery = {
 	kind?: SourceKind | undefined;
 	owner?: Partner | undefined;
 	cursor?: string | undefined;
+	/** Lists contacts too. An App released before contacts refuses a book that names one, so each App asks. */
+	include_contacts?: "1" | undefined;
 };
 export type SourceRow = {
 	party: Named;

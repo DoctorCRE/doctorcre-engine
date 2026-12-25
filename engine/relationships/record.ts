@@ -379,5 +379,7 @@ export function readRecordDecision(
 			return vendorDecision(db, subject, readers);
 		case "lead":
 			return leadDecision(db, subject);
+		case "contact":
+			return Promise.resolve(new Refusal(400, "context_mismatch"));
 	}
 }

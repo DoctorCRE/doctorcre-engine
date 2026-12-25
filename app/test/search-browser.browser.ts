@@ -248,7 +248,7 @@ test("Global Search shows openable records with one count in both themes", async
       deals: [{ id: deal.id, name: deal.name, ref: deal.ref }],
     },
     { ...record(3, lead.doctor_name, ["lead"]), id: lead.party_id, lead_id: lead.id },
-    { ...record(4, "Demo Therapy Group", [], "company"), id: "demo-therapy" },
+    record(4, "Demo Therapy Group", [], "company"),
     record(5, "Demo Partner 05", ["vendor"], "company"),
   ];
   const legacy = {
@@ -262,7 +262,7 @@ test("Global Search shows openable records with one count in both themes", async
         from_name: required(parties[0]).name,
         to_name: required(parties[2]).name,
         from_ref: "C-DEMO-2",
-        to_ref: "demo-therapy",
+        to_ref: id(4),
         kind: "knows",
         note: null,
       },
@@ -330,6 +330,9 @@ test("Global Search shows openable records with one count in both themes", async
         await page.route("**/{auth/session,api/system-work/session}", (route) =>
           route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
         );
+        await page.route(`**/api/engine/relationships/decision?node=party%3A${id(4)}&**`, (route) =>
+          route.fulfill({ status: 400, json: { error: "context_mismatch" } }),
+        );
         await page.route("**/api/v1/business/{clients,vendors}**", (route) =>
           route.fulfill({ json: directoryFixture(route.request().url()) }),
         );
@@ -384,13 +387,18 @@ test("Global Search shows openable records with one count in both themes", async
         const links = [
           [required(parties[0]).name, `/clients?record=${id(2)}`, "#recordTitle"],
           [lead.doctor_name, `/leads?lead=${lead.id}`, "#leadDetail #detailTitle"],
-          [required(parties[2]).name, "/relationships?node=party%3Ademo-therapy", "#networkDetail #relationshipTitle"],
+          [
+            required(parties[2]).name,
+            `/relationships?node=party%3A${id(4)}`,
+            ".rmap-block h2",
+            "This record is not a lead, client or vendor",
+          ],
           [required(parties[3]).name, `/vendors?record=${id(5)}`, "#recordTitle"],
           [deal.name, `/deals?deal=${deal.id}`, "#panelTitle"],
         ] as const;
         await page.screenshot({ path: new URL(`search-${width}-${theme}.png`, artifacts).pathname, fullPage: true });
         const searchUrl = `${server.origin}/search?mode=live&q=practice.example`;
-        for (const [name, href, title] of links) {
+        for (const [name, href, title, heading = name] of links) {
           await t.test(`opens ${name} from Search`, async () => {
             await page.goto(searchUrl);
             const result = page.getByRole("heading", { name, exact: true }).getByRole("link");
@@ -403,7 +411,7 @@ test("Global Search shows openable records with one count in both themes", async
             await page.waitForURL(`${server.origin}${href}`);
             await page
               .locator(title)
-              .and(page.getByRole("heading", { name, exact: true }))
+              .and(page.getByRole("heading", { name: heading, exact: true }))
               .waitFor();
           });
         }

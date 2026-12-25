@@ -2,18 +2,13 @@ import type { MouseEvent, ReactNode } from "react";
 import type { Named, PartySubject } from "../../../../shared/relationships-core-wire.ts";
 import type { FirmSummary, IntroBook, IntroBookRow, IntroState } from "../../../../shared/relationships-intro-wire.ts";
 import type { TargetFilters } from "./boot-address.ts";
-import { Block, counted, PARTNERS } from "./page-parts.tsx";
+import { Block, counted, PARTNERS, ROLES } from "./page-parts.tsx";
 import { type Book, ClearFilters, FilterBar, Rail, RowLink } from "./rail.tsx";
 
 const STATES: Readonly<Record<IntroState, string>> = {
   way_in: "Way in",
   someone_to_ask: "Someone to ask",
   none: "No way in yet",
-};
-export const KINDS: Readonly<Record<PartySubject["context"], string>> = {
-  lead: "Lead",
-  client: "Client",
-  vendor: "Vendor",
 };
 export const firmLine = ({ people, known_firms, uncertain }: FirmSummary) =>
   [
@@ -24,7 +19,7 @@ export const firmLine = ({ people, known_firms, uncertain }: FirmSummary) =>
     .join(" · ");
 export const targetKey = ({ id }: Pick<Named, "id">, kind: PartySubject["context"]) => `target-${kind}-${id}`;
 
-const TARGET_KIND = { id: "targetKind", label: "Kind", every: "All kinds", names: KINDS };
+const TARGET_KIND = { id: "targetKind", label: "Kind", every: "All kinds", names: ROLES };
 export const TargetFilterBar = (props: { filters: TargetFilters; onFilter: (next: TargetFilters) => void }) => (
   <FilterBar noun="target" placeholder="Person or firm" kind={TARGET_KIND} {...props} />
 );
@@ -78,7 +73,7 @@ export const TargetRail = ({
           current={selected === key}
           onOpen={(event) => onOpen(event, row)}
         >
-          <span>{[KINDS[kind], owner && PARTNERS[owner]].filter(Boolean).join(" · ")}</span>
+          <span>{[ROLES[kind], owner && PARTNERS[owner]].filter(Boolean).join(" · ")}</span>
           <span>{sentence}</span>
           {firms.people > 0 && <span>{firmLine(firms)}</span>}
         </RowLink>

@@ -193,6 +193,7 @@ export function proposalReviewHref(proposalId: string, dealId?: string | null): 
     : `/inbox/card/${encodeURIComponent(`suggestion:${proposalId}`)}?exact=1`;
 }
 
+/** The map on someone whose roles this page does not know. The map opens their only role, or asks which. */
 export function relationshipMapHref(partyId: string): string {
   return `/relationships?node=party:${encodeURIComponent(partyId)}`;
 }

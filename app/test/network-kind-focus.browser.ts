@@ -195,7 +195,7 @@ for (const width of [390, 1440])
     test(`kind restore select reset views refresh keyboard ${width} ${theme}`, async (t) => {
       const h = await open(t, width, theme),
         { page } = h;
-      await page.goto("http://localhost/relationships?mode=live&kind=vendor");
+      await page.goto("http://localhost/relationships?mode=live&earlier=1&kind=vendor");
       await page.locator(rows).first().waitFor({ state: "attached" });
       await filters(page);
       const select = page.getByLabel("Relationship kind", { exact: true });
@@ -249,7 +249,7 @@ test("invalid kind normalizes to All; malformed and empty recover; expiry and au
     await page.locator("#networkRefresh").click();
     await page.waitForFunction(() => document.querySelector("#networkRefresh")?.getAttribute("aria-busy") === "false");
   };
-  await page.goto("http://localhost/relationships?mode=live&kind=invented");
+  await page.goto("http://localhost/relationships?mode=live&earlier=1&kind=invented");
   await page.waitForFunction(() => document.querySelector<HTMLElement>("#networkNotice")?.hidden === false);
   await filters(page);
   assert.equal(await page.locator("#networkKind").inputValue(), "");
@@ -285,7 +285,7 @@ test("kind clears an excluded center and resets Show more", async (t) => {
   const h = await open(t),
     { page } = h;
   h.mode("many");
-  await page.goto("http://localhost/relationships?mode=live&node=party:demo-lender");
+  await page.goto("http://localhost/relationships?mode=live&earlier=1&node=party:demo-lender");
   const side = page.locator('[data-side="out"]');
   const cards = side.locator(".rel-node");
   await side.getByRole("button", { name: /Show .* more/ }).click();
@@ -309,7 +309,7 @@ for (const phase of ["initial load", "ready", "refresh"])
     const h = await open(t),
       { page } = h;
     if (phase !== "initial load") {
-      await page.goto("http://localhost/relationships?mode=live");
+      await page.goto("http://localhost/relationships?mode=live&earlier=1");
       await page.locator("#networkNodes [data-node]").first().waitFor({ state: "attached" });
     }
     const { promise: gate, resolve: release } = Promise.withResolvers<void>();
@@ -320,7 +320,7 @@ for (const phase of ["initial load", "ready", "refresh"])
       await gate;
       await route.fallback().catch(() => {});
     });
-    if (phase === "initial load") await page.goto("http://localhost/relationships?mode=live");
+    if (phase === "initial load") await page.goto("http://localhost/relationships?mode=live&earlier=1");
     else if (phase === "refresh") await page.locator("#networkRefresh").click();
     else requested();
     await pending;

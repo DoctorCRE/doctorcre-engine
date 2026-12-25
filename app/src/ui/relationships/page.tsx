@@ -7,10 +7,19 @@ import { mountAutoRefresh, mountLiveRefresh } from "../js/auto-refresh.ts";
 import { sessionFetch } from "../js/private-session.ts";
 import { mountLiveRefresh as subscribeLive } from "../live-channel.ts";
 import { icon } from "../primitives/index.ts";
-import { addressHref, decided, type MapAddress, readAddress, type SeatFilters, viewHref } from "./boot-address.ts";
+import {
+  addressHref,
+  decided,
+  type MapAddress,
+  readAddress,
+  referralsHref,
+  type SeatFilters,
+  viewHref,
+} from "./boot-address.ts";
 import { mapView } from "./boot-query.ts";
 import { createRelationshipsClient } from "./client.ts";
 import type { RelationshipsClient } from "./evidence-pane.tsx";
+import { FocusedItem } from "./focused-item.tsx";
 import { IntroPage } from "./page-intro.tsx";
 import { Block, Retry, refusedAs } from "./page-parts.tsx";
 import { RefPage } from "./page-ref.tsx";
@@ -291,6 +300,9 @@ function TeamPage({ api, here, refresh }: PageProps) {
           failure={seatFailure}
           none={
             <Block state="empty" title="This record is not a client or vendor">
+              <a className="v2-btn v2-btn--secondary" href={referralsHref(search, place.party)}>
+                Open in Referrals
+              </a>
               <AllSeats href={addressHref(search, { kind: "list" }, {})} />
             </Block>
           }
@@ -324,11 +336,12 @@ function RelationshipsPage({ api }: { api: RelationshipsClient }) {
   const cache = useQueryClient();
   const here = useAddress(useRef(1));
   const refresh = useCallback(() => cache.refetchQueries({ queryKey: everything, type: "active" }), [cache]);
-  const view = mapView(here.search) ?? "team";
+  const view = mapView(here.search);
   const props = { api, here, refresh };
   return (
     <>
       {into("relationshipsTabs", <Tabs shown={view} search={here.search} go={here.go} />)}
+      <FocusedItem api={api} here={here} />
       {view === "team" && <TeamPage {...props} />}
       {view === "intro" && <IntroPage {...props} />}
       {view === "ref" && <RefPage {...props} />}

@@ -2,7 +2,10 @@ import type { Partner } from "./directory.ts";
 
 export const views = ["team", "intro", "ref"] as const;
 export type View = (typeof views)[number];
-export const contexts = ["client", "vendor", "lead", "deal"] as const;
+export const partyRoles = ["client", "vendor", "lead"] as const;
+export type PartyRole = (typeof partyRoles)[number];
+/** A contact is a person or firm that holds none of the party roles. */
+export const contexts = [...partyRoles, "contact", "deal"] as const;
 export type RelationshipContext = (typeof contexts)[number];
 export const services = [
 	"lender",
@@ -18,6 +21,7 @@ export const recordViews: Readonly<Record<RelationshipContext, View>> = {
 	client: "team",
 	vendor: "ref",
 	lead: "intro",
+	contact: "ref",
 	deal: "team",
 };
 
@@ -27,6 +31,12 @@ export type PartySubject = {
 	id: string;
 	context: Exclude<RelationshipContext, "deal">;
 };
+/** The link to a party in one role. The App's `relationshipsHref` writes the same address. */
+export const partyMapHref = (
+	id: string,
+	context: PartySubject["context"],
+	view = recordViews[context],
+) => `/relationships?node=party:${id}&view=${view}&context=${context}`;
 export type Subject =
 	| PartySubject
 	| { kind: "deal"; id: string; service?: Service | undefined };

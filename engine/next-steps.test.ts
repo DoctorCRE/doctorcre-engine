@@ -2357,22 +2357,51 @@ for (const { kind, id, party_id } of OLD_ROLES) {
 		assert.equal(status, 200);
 		const response = await request(
 			joe,
-			`relationships?contract=relationship-network.v1&step=${step.next_step_id}`,
+			`next-steps/${step.next_step_id}`,
 			{ method: "GET" },
 			{},
 		);
 		assert.equal(response.status, 200);
-		const body: unknown = await response.json();
-		assert.ok(isArguments(body));
-		assert.partialDeepStrictEqual(body.focused_step, {
+		assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+		const {
+			rows: [party],
+		} = await db.query("select id, name from party where id = $1", [party_id]);
+		assert.deepEqual(await response.json(), {
 			id: step.next_step_id,
+			what: "Review the example plan",
+			party,
+			due: "2092-01-31",
+			status: "open",
+			cadence: "every_2_weeks",
 			change_id: edit.change_id,
-			repeat_cadence: "every_2_weeks",
-			due_on: "2092-01-31",
-			purpose: "fulfill",
 		});
 	});
 }
+
+test("one step reads without a party, and an invalid or unknown ID is refused", async () => {
+	const id = await newStep();
+	const read = async (step: string) => {
+		const res = await request(
+			{ user: "joe" },
+			`next-steps/${step}`,
+			{ method: "GET" },
+			{},
+		);
+		assert.equal(res.headers.get("Cache-Control"), "private, no-store");
+		return [res.status, await res.json()] as const;
+	};
+	const [status, step] = await read(id.toUpperCase());
+	assert.equal(status, 200);
+	assert.partialDeepStrictEqual(step, { id, party: null, cadence: null });
+	for (const [given, refused, error] of [
+		["example", 400, "invalid_field_value"],
+		[randomUUID(), 404, "not_found"],
+	] as const) {
+		const [status, body] = await read(given);
+		assert.equal(status, refused);
+		assert.partialDeepStrictEqual(body, { error });
+	}
+});
 
 test("Home and the deal reload a typed step's purpose without inventing a due date", async () => {
 	const caller = { user: "alex" };

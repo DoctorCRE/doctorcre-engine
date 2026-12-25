@@ -1,5 +1,6 @@
 import { sql, type Transaction } from "kysely";
 import type { DB } from "./next-database.d.ts";
+import { partyMapUrl } from "./relationships/party-link.ts";
 
 type RecordLink = { text: string; url: string };
 export type OldRecordNames = ReadonlyMap<string, RecordLink>;
@@ -36,17 +37,18 @@ export async function readOldRecordNames(
 	const rows = await db
 		.selectFrom("outside_id as o")
 		.innerJoin("party as p", "p.id", "o.party_id")
-		.select(["o.value", "p.id", sql<string>`btrim(p.name)`.as("name")])
+		.select([
+			"o.value",
+			sql<string>`btrim(p.name)`.as("text"),
+			partyMapUrl(sql.ref("p.id")).as("url"),
+		])
 		.where("o.source", "=", "old_system_ref")
 		.where("o.value", "in", codes)
 		.where(sql`btrim(p.name)`, "<>", "")
+		// Each code names one record.
+		.limit(codes.length)
 		.execute();
-	return new Map(
-		rows.map(({ value, id, name }) => [
-			value,
-			{ text: name, url: `/relationships?node=party:${id}` },
-		]),
-	);
+	return new Map(rows.map(({ value, ...link }) => [value, link]));
 }
 
 export function nameOldRecords(text: string, names: OldRecordNames) {

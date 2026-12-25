@@ -357,11 +357,11 @@ test("Calendar includes Lead steps while keeping existing Vendor links", async (
 	);
 	assert.equal(
 		links.get(id(32)),
-		`/relationships?node=party:${clinic}&step=${id(32)}`,
+		`/relationships?node=party:${clinic}&view=intro&context=lead&step=${id(32)}`,
 	);
 	assert.equal(
 		links.get(id(49)),
-		`/relationships?node=party:${vendorContact}&step=${id(49)}`,
+		`/relationships?node=party:${vendorContact}&view=ref&context=contact&step=${id(49)}`,
 	);
 	assert.equal(links.get(id(41)), `/leads?lead=${lead}`);
 	assert.equal(links.has(id(50)), false);
@@ -440,7 +440,7 @@ test("both partners see overdue steps on the request day and upcoming steps on t
 				due_on: "2001-01-17",
 				display_on: "2001-01-17",
 				days_late: 0,
-				open_url: `/relationships?node=party:${vendorContact}&step=${id(49)}`,
+				open_url: `/relationships?node=party:${vendorContact}&view=ref&context=contact&step=${id(49)}`,
 			},
 			{
 				id: id(40),
@@ -452,7 +452,7 @@ test("both partners see overdue steps on the request day and upcoming steps on t
 				due_on: "2001-01-18",
 				display_on: "2001-01-18",
 				days_late: 0,
-				open_url: `/relationships?node=party:${supplier}&step=${id(40)}`,
+				open_url: `/relationships?node=party:${supplier}&view=ref&context=vendor&step=${id(40)}`,
 			},
 			{
 				id: buildingStep,
@@ -476,7 +476,7 @@ test("both partners see overdue steps on the request day and upcoming steps on t
 				due_on: "2001-01-20",
 				display_on: "2001-01-20",
 				days_late: 0,
-				open_url: `/relationships?node=party:${clinic}&step=${id(32)}`,
+				open_url: `/relationships?node=party:${clinic}&view=intro&context=lead&step=${id(32)}`,
 			},
 		]);
 	}

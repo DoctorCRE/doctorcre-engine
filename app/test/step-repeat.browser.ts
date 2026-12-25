@@ -21,6 +21,16 @@ const cadence = [
   ["every_quarter", "Every quarter"],
   ["every_year", "Every year"],
 ] as const;
+type Step = { id: string; what: string; due_on: string | null; repeat_cadence: string | null; change_id: number };
+const stepAnswer = ({ id, what, due_on, repeat_cadence, change_id }: Step, party: string) => ({
+  id,
+  what,
+  party: { id: party, name: "Demo Dental" },
+  due: due_on,
+  status: "open",
+  cadence: repeat_cadence,
+  change_id,
+});
 const assets = appAssetSnapshot();
 const session = { actor: { slug: "joe" }, csrf_token: "synthetic-csrf" };
 
@@ -60,7 +70,6 @@ for (const [width, height] of [
               : screen === "leads"
                 ? `/leads?lead=${leadRow.id}`
                 : `/${screen}?record=${directoryId}`;
-          type Step = { id: string; what: string; due_on: string; repeat_cadence: string | null; change_id: number };
           let current: Step | null = null;
           let done: Step | null = null;
           let linkedCall = false;
@@ -173,13 +182,8 @@ for (const [width, height] of [
                     ]
                   : [],
               });
-            if (path === "/api/engine/relationships")
-              return Response.json({
-                focused_step:
-                  current && new URL(request.url).searchParams.get("step") === current.id
-                    ? { ...current, party_id: party, status: "open" }
-                    : null,
-              });
+            if (current && path === `/api/engine/next-steps/${current.id}`)
+              return Response.json(stepAnswer(current, party));
             return Response.json({ error: "not_found" }, { status: 404 });
           };
           const server = await startWorkerFixture({
@@ -343,7 +347,6 @@ test("Ordinary party step Undo retries on unknown outcome, clears on 409 conflic
   const base = "/api/engine/next-steps";
   const exact = `${base}/${stepId}`;
   const replacementId = "00000000-0000-4000-8000-000000000304";
-  type Step = { id: string; what: string; due_on: string | null; repeat_cadence: string | null; change_id: number };
   let current: Step | null = {
     id: stepId,
     what: "Confirm suite tour",
@@ -413,13 +416,7 @@ test("Ordinary party step Undo retries on unknown outcome, clears on 409 conflic
             ]
           : [],
       });
-    if (path === "/api/engine/relationships")
-      return Response.json({
-        focused_step:
-          current && new URL(request.url).searchParams.get("step") === current.id
-            ? { ...current, party_id: party, status: "open" }
-            : null,
-      });
+    if (current && path === `/api/engine/next-steps/${current.id}`) return Response.json(stepAnswer(current, party));
     return Response.json({ error: "not_found" }, { status: 404 });
   };
 

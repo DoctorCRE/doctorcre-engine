@@ -124,7 +124,7 @@ export const screens = [
   },
   {
     id: "relationships",
-    route: "/relationships?view=list",
+    route: "/relationships?view=list&earlier=1",
     ready: '#networkNodes [data-node="party:demo-lender"]',
     tap: '#networkNodes [data-node="party:demo-lender"]',
     complete: () => (document.querySelector("#networkDetail")?.getClientRects().length ?? 0) > 0,

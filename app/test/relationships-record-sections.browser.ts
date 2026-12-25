@@ -3,12 +3,7 @@ import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
 import type { Page } from "playwright";
 import type { LeadProfileV2 } from "../../shared/lead-management-wire.ts";
-import {
-  type Decision,
-  type RelationshipContext,
-  recordViews,
-  type Subject,
-} from "../../shared/relationships-core-wire.ts";
+import { type Decision, recordViews, type Subject } from "../../shared/relationships-core-wire.ts";
 import type { Origin } from "../../shared/relationships-origin-wire.ts";
 import type { ContactEvidence, RecordBody } from "../../shared/relationships-record-wire.ts";
 import type { SeatRow } from "../../shared/relationships-team-wire.ts";
@@ -111,7 +106,7 @@ const detail = {
   thread: [],
   plan: { phases: [], rows: [] },
 };
-const paths: Record<RelationshipContext, string> = {
+const paths: Record<RecordBody["context"], string> = {
   client: `/clients?all=true&record=${party.id}&mode=live`,
   vendor: `/vendors?all=true&record=${party.id}&mode=live`,
   lead: `/leads/${party.id}?mode=live`,
@@ -129,9 +124,9 @@ const bodies = {
   },
   vendor: { context: "vendor", level: 2, owner: "dell", credit: { credited: 0, to_confirm: 3 }, contact },
   lead: { context: "lead", holder: "dell", route: null, contact },
-} satisfies Partial<Record<RelationshipContext, RecordBody>>;
+} satisfies Partial<Record<RecordBody["context"], RecordBody>>;
 
-function decision(context: RelationshipContext, origin = unanswered): Decision<RecordBody> {
+function decision(context: RecordBody["context"], origin = unanswered): Decision<RecordBody> {
   const subject: Subject =
     context === "deal" ? { kind: "deal", id: deal.id } : { kind: "party", id: party.id, context };
   return {

@@ -676,6 +676,7 @@ export async function markPartnerAsksRead(tx: Transaction<DB>) {
 	return Number(result.numAffectedRows ?? 0);
 }
 
+// Home in an App released before #4358 refuses the whole page unless this is the address it builds itself.
 function askDestination(target: AskTarget, result: AskSource | AskResolution) {
 	const url =
 		target.kind === "deal"

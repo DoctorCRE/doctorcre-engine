@@ -7,6 +7,7 @@ import {
 	isVendorFocusTarget,
 	type HomeDocNoteTarget as Target,
 } from "../shared/home-doc-note.ts";
+import { partyMapHref } from "../shared/relationships-core-wire.ts";
 import {
 	type Intro,
 	type VendorFocusRead,
@@ -181,7 +182,9 @@ function sourceHref({ subject, activity_id, target }: HomeDocBinding) {
 			: `/deals?deal=${subject.id}`;
 	if (subject?.kind === "lead") return `/leads?lead=${subject.id}`;
 	if (subject?.kind === "client") return `/clients?client=${subject.id}`;
-	if (subject?.kind === "vendor" || subject?.kind === "party")
+	if (subject?.kind === "vendor") return partyMapHref(subject.id, "vendor");
+	// This party holds several roles or none, so the App settles which one to open.
+	if (subject?.kind === "party")
 		return `/relationships?node=party:${subject.id}`;
 	return activity_id ? `/doc-chats?email=${activity_id}` : null;
 }

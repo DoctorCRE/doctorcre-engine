@@ -3116,7 +3116,7 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
         [
           relationshipStep,
           "Send the floor plan",
-          `/relationships?node=party:${person}&step=${relationshipStep}&mode=live`,
+          `/relationships?node=party:${person}&view=ref&context=contact&step=${relationshipStep}&mode=live`,
         ],
         [
           completedStep,
@@ -3239,35 +3239,24 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
           },
         });
       });
-      let olderEngine = false;
-      await page.route("**/api/v1/business/relationships?*", (route) => {
-        const step = new URL(route.request().url()).searchParams.get("step");
-        if (olderEngine && step) return route.fulfill({ status: 400, json: { error: "QUERY_INVALID" } });
-        return route.fulfill({
-          json: {
-            schema: "carr-relationship-network.v1",
-            observed_at: at,
-            valid_until: new Date(NOW.getTime() + 120_000).toISOString(),
-            nodes: [{ id: `party:${person}`, kind: "contact", name: "Example Contact", verticals: [] }],
-            referrals: [],
-            edges: [],
-            suggestions: [],
-            ...(step === relationshipStep && {
-              focused_step: {
-                id: step,
-                party_id: person,
-                what: required(required(tasks[1])[1]),
-                status: "open",
-                ...origin,
-                set_from: "meeting",
+      let gone = false;
+      await page.route(`**/api/engine/next-steps/${relationshipStep}`, (route) =>
+        route.fulfill(
+          gone
+            ? { status: 404, json: { error: "not_found" } }
+            : {
+                json: {
+                  id: relationshipStep,
+                  what: required(required(tasks[1])[1]),
+                  party: { id: person, name: "Example Contact" },
+                  due: "2026-11-03",
+                  status: "open",
+                  cadence: null,
+                  change_id: 3,
+                },
               },
-            }),
-          },
-        });
-      });
-
-      // A contact opens beside the map, or in a sheet on a phone.
-      const contactView = () => page.getByRole(width < 760 ? "dialog" : "complementary", { name: "Example Contact" });
+        ),
+      );
       for (const [id, title] of tasks) {
         const isProspect = id !== relationshipStep;
         await open("/?mode=live");
@@ -3284,26 +3273,27 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
             .getByRole("link", { name: /^Open (deal|record)$/ })
             .click();
         }
-        const dialog = isProspect ? page.getByRole("dialog", { name: "Example Practice" }) : contactView();
+        if (!isProspect) {
+          const step = page.getByRole("region", { name: "Next step" });
+          await step.getByText("Due Nov 3, 2026").waitFor();
+          assert.match(await renderedText(step), new RegExp(required(title)));
+          assert.equal(await step.getByRole("heading").evaluate((node) => node === document.activeElement), true);
+          continue;
+        }
+        const dialog = page.getByRole("dialog", { name: "Example Practice" });
         const step = dialog.locator(":focus");
-        await step.getByText(/Set by Example Partner · Nov 3.*10:00 AM · From an? (email|meeting)/).waitFor();
+        await step.getByText(/Set by Example Partner · Nov 3.*10:00 AM · From an email/).waitFor();
         assert.match(await renderedText(step), new RegExp(required(title)));
-        assert.match(await renderedText(step), isProspect ? /From an email/ : /From a meeting/);
         if (id === completedStep) assert.match(await renderedText(step), /Done/);
         await animationsSettled(page);
         const box = await step.boundingBox();
         assert.ok(box && box.y >= 0 && box.y + box.height <= 900);
-        if (isProspect) {
-          const unknown = dialog.getByRole("listitem").filter({ hasText: "Older step with no recorded origin" });
-          assert.doesNotMatch(await renderedText(unknown), /Set |From /);
-        }
+        const unknown = dialog.getByRole("listitem").filter({ hasText: "Older step with no recorded origin" });
+        assert.doesNotMatch(await renderedText(unknown), /Set |From /);
       }
-      olderEngine = true;
+      gone = true;
       await open(required(required(tasks[1])[2]));
-      const contact = contactView();
-      await contact.waitFor();
-      assert.equal(await contact.getByText(required(required(tasks[1])[1]), { exact: true }).count(), 0);
-      assert.equal(await page.getByText("Connections temporarily unavailable").isVisible(), false);
+      await page.getByRole("heading", { name: "This next step didn’t load" }).waitFor();
     });
 
   for (const fragment of [

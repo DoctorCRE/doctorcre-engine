@@ -5,6 +5,7 @@ import type {
 	OpportunityOutcomes,
 } from "../../shared/opportunities.ts";
 import type { DB } from "../next-database.d.ts";
+import { partyMapUrl } from "../relationships/party-link.ts";
 
 import { sharedConversation } from "./reviewed-activity.ts";
 import { supportedTrialTiming } from "./week.ts";
@@ -98,7 +99,7 @@ export async function readOpportunityOutcomes(
 			order by link.deal_id, s.enrollment_id, s.sent_at, s.id
 		), introduction_origins as (
 			select i.deal_id, i.id::text, i."on", 'Introduction' as label,
-				'/relationships?node=party:' || v.vendor_id as href, t.arm as offer, t.timing,
+				${partyMapUrl(sql.ref("v.vendor_id"))} as href, t.arm as offer, t.timing,
 				case when t.id is not null then 'email' end as channel, i.name as introducer, t.id as touch_id
 			from introductions i join introduction v on v.id = i.id
 			left join lateral (

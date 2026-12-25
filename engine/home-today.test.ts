@@ -154,7 +154,7 @@ test("Today shows plain reminder titles and flags ended deals for Deals", async 
 	const row = (i: Row) =>
 		`${i.id}|${i.title}|${i.late_label}|${i.owner}|${i.home_item_id}|${i.open_url}`;
 	assert.deepEqual(body.reminders?.late.map(row), [
-		`${id(33)}|${callOffice}|6 days late|dell|null|/relationships?node=party:${id(5)}&step=${id(33)}`,
+		`${id(33)}|${callOffice}|6 days late|dell|null|/relationships?node=party:${id(5)}&view=ref&context=vendor&step=${id(33)}`,
 		`${id(32)}|Review the ended deal|5 days late|dell|null|/deals?deal=${id(9)}&focus=next-step&step=${id(32)}`,
 		`${id(21)}|send status unknown — re-touch or drop|3 days late|joe|next_action:${id(21)}|/deals?deal=${id(7)}&focus=next-step&step=${id(21)}`,
 		`${id(28)}|${reviewTitle}|2 days late|dell|null|/deals?deal=${id(8)}&focus=next-step&step=${id(28)}`,

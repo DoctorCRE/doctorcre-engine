@@ -23,6 +23,7 @@ const unrelated = randomUUID();
 const meeting = randomUUID();
 const call = randomUUID();
 const note = randomUUID();
+const dealNote = randomUUID();
 
 before(async () => {
 	await setup();
@@ -52,7 +53,8 @@ before(async () => {
 			('${ambiguous}', 'email', '2026-12-09 12:00Z', null),
 			('${unrecognized}', 'email', '2026-12-10 12:00Z', null),
 			('${unrelated}', 'email', '2026-12-05 12:00Z', null),
-			('${note}', 'note', '2026-12-13 12:00Z', 'Example internal note');
+			('${note}', 'note', '2026-12-13 12:00Z', 'Example internal note'),
+			('${dealNote}', 'note', '2026-12-13 12:00Z', 'Example deal note');
 		insert into email (activity_id, message_id, sender, subject, body) values
 			('${outbound}', '<sent@example.test>', 'dell@example.test', 'Example secret subject', 'Example secret body'),
 			('${firstReply}', '<reply-one@example.test>', 'shared@example.test', 'Example reply', 'Example private content'),
@@ -156,12 +158,28 @@ test("shared evidence names the contact and its provenance without exposing mail
 	assert.match((await retrieve("joe", call)).sentence, /Dell.*call/i);
 });
 
+test("a note about a party opens its words and never counts as contact", async () => {
+	const shown = await get("joe", `evidence/contact:${note}`);
+	assert.equal(shown.status, 200);
+	assert.deepEqual(evidence.parse(await shown.json()), {
+		id: `contact:${note}`,
+		sentence: "Example internal note",
+		on: "2026-12-13",
+		precision: "day",
+		trust: "recorded",
+		partner: null,
+		provenance: "Recorded note",
+		disagreement: null,
+		corrections: [],
+	});
+});
+
 test("a guessed evidence ID cannot reveal an ambiguous address match or an unrelated activity", async () => {
 	for (const activity of [
 		ambiguous,
 		unrecognized,
 		unrelated,
-		note,
+		dealNote,
 		randomUUID(),
 	]) {
 		const res = await get("joe", `evidence/contact:${activity}`);

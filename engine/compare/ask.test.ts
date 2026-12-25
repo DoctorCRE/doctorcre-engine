@@ -488,13 +488,13 @@ const records: Ask[] = [
 ];
 const directory = [...lists, ...records, { read: "relationships" } as const];
 
-test("asks the directory and the Relationships map as the app does, the old ones over HTTP at the old door's paths", async () => {
+test("asks the directory and the Referrals sources as the app does, the old ones over HTTP at the old door's paths", async () => {
 	const paths = [
 		"/clients?contract=vendor-directory.v1",
 		"/vendors?contract=vendor-directory.v1",
 		`/clients/${client}?contract=vendor-directory.v1`,
 		`/vendors/${vendor}?contract=vendor-directory.v2`,
-		"/relationships?contract=relationship-network.v1",
+		"/relationships/book?view=ref&mode=sources&include_contacts=1",
 	];
 	for (const [ask, prefix] of [
 		["askEngine", "/compare/joe/engine"],

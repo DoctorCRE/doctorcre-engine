@@ -7,7 +7,6 @@ import type { Decision, Evidence, Exclusions, Service } from "../../shared/relat
 import type { Candidate, SeatRow, SeatState, TeamBody, TeamBook } from "../../shared/relationships-team-wire.ts";
 import { relationshipNetworkFixture } from "../src/ui/js/relationship-network-fixture.ts";
 import { addressHref, readAddress } from "../src/ui/relationships/boot-address.ts";
-import { earlierQuery } from "../src/ui/relationships/boot-query.ts";
 import { seatBookQuery } from "../src/ui/relationships/wire.ts";
 import { animationsSettled, chromium, returnToTab, settles } from "./browser-harness.ts";
 import { ownedServer } from "./fixture-probe.ts";
@@ -257,10 +256,10 @@ type Setup = {
 
 async function open(t: TestContext, address: string, setup: Setup = {}) {
   const { width = 1440, theme = "light", readOnly = false, engine = example(), instead, failures = false } = setup;
-  const server = await ownedServer();
-  t.after(() => server.stop());
   const browser = await chromium.launch();
   t.after(() => browser.close());
+  const server = await ownedServer();
+  t.after(() => server.stop());
   const page = await browser.newPage({
     viewport: { width, height: 900 },
     reducedMotion: "reduce",
@@ -323,22 +322,6 @@ async function touchable(controls: Locator) {
     assert.ok(box && box.width >= 44 && box.height >= 44, `${await control.textContent()}: ${JSON.stringify(box)}`);
   }
 }
-
-test("an address opens the earlier page only for its own links", () => {
-  for (const [search, expected] of [
-    ["", null],
-    ["?view=team", null],
-    [`?${seatAddress}&q=Example`, null],
-    ["?view=intro&context=lead&node=party:1", "view=map&node=party%3A1"],
-    ["?view=ref&deal=1&service=lender", "view=referrals"],
-    ["?view=teams&deal=deal:1", "view=teams&deal=deal%3A1"],
-    ["?view=list&kind=vendor", "view=list&kind=vendor"],
-    ["?node=party:1", "node=party%3A1"],
-    ["?node=party:1&step=2", "node=party%3A1&step=2"],
-    ["?view=team&node=party:1&activity=2", "node=party%3A1&activity=2"],
-  ] as const)
-    assert.equal(earlierQuery(search), expected, search);
-});
 
 test("an address names its seat and filters, and refuses parts that disagree", () => {
   const seat = { kind: "deal", id: deal.id, service: "lender" } as const;
@@ -851,20 +834,12 @@ test("a link whose person and role disagree explains itself", async (t) => {
 });
 
 for (const width of [1440, 390])
-  test(`earlier links keep opening the earlier page at ${width}px`, async (t) => {
-    const { page } = await open(t, "view=list", { width });
-    await expect(page.locator("#listTab")).toHaveAttribute("aria-selected", "true");
-    await expect(page.locator("#networkNodes [data-node]").first()).toBeVisible();
-    await expect(page.locator("#rmapPanel")).toHaveCount(0);
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-    const node = "node=party:demo-lender";
-    for (const [address, tab] of [
-      [`${node}&step=${id(1)}`, "mapTab"],
-      [`${node}&activity=${id(1)}`, "mapTab"],
-      ["view=teams", "teamsTab"],
-      ["view=referrals", "referralsTab"],
-    ] as const) {
-      await page.goto(new URL(`/relationships?mode=live&${address}`, page.url()).href);
-      await expect(page.locator(`#${tab}`)).toHaveAttribute("aria-selected", "true");
-    }
+  test(`a link saved for Deal Teams opens its deal at ${width}px`, async (t) => {
+    const { page } = await open(t, `view=teams&deal=deal:${deal.id}`, { width });
+    await expect(headline(page)).toHaveText(HEADLINES.open);
+    const { searchParams } = new URL(page.url());
+    assert.deepEqual([searchParams.get("view"), searchParams.get("node")], ["team", `deal:${deal.id}`]);
+    await page.goto(new URL("/relationships?mode=live&view=teams", page.url()).href);
+    await expect(seatLink(page, /Lender/)).toBeVisible();
+    await fits(page);
   });

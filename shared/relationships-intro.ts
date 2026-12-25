@@ -2,11 +2,11 @@ import { z } from "zod";
 import {
 	commandBase,
 	commandReceipt,
-	contexts,
 	day,
 	fact,
 	named,
 	partner,
+	partyRoles,
 	recordId,
 	version,
 } from "./relationships-core.ts";
@@ -40,7 +40,7 @@ const count = z.int().nonnegative();
 const basis = z.enum(askBases);
 export const routeBasis = basis.exclude(["roster"]);
 const channel = z.enum(permissionChannels);
-const targetKind = z.enum(contexts).exclude(["deal"]);
+const targetKind = z.enum(partyRoles);
 const firmSummary = z.object({
 	people: count,
 	known_firms: count,

@@ -1,5 +1,12 @@
 import { type ReactNode, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import type { EvidenceId, Fact, Named, Service } from "../../../../shared/relationships-core-wire.ts";
+import type {
+  EvidenceId,
+  Fact,
+  Named,
+  PartyRole,
+  PartySubject,
+  Service,
+} from "../../../../shared/relationships-core-wire.ts";
 import type { Candidate, SeatRow } from "../../../../shared/relationships-team-wire.ts";
 import { RelationshipsError } from "./client.ts";
 
@@ -12,6 +19,9 @@ export const SERVICES: Readonly<Record<Service, string>> = {
   title: "Title company",
   inspector: "Inspector",
 };
+
+export const ROLES: Readonly<Record<PartyRole, string>> = { lead: "Lead", client: "Client", vendor: "Vendor" };
+export const KINDS: Readonly<Record<PartySubject["context"], string>> = { ...ROLES, contact: "Contact" };
 
 const calendarDay = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", dateStyle: "medium" });
 export const day = (value: string) => calendarDay.format(new Date(value));
