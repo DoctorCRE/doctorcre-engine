@@ -1,7 +1,12 @@
 import { type Context, Hono } from "hono";
 import type { Transaction } from "kysely";
 import { z } from "zod";
+import {
+	insightSubjectKey,
+	type RecordInsight,
+} from "../../shared/record-insight.ts";
 import { Refusal, refuse } from "../answer.ts";
+import { attempt } from "../calendar/snapshot.ts";
 import {
 	opportunityLessonDraft,
 	saveKnowledgeDraftConfirmation,
@@ -13,6 +18,7 @@ import { nextPartnerRead } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv, userStamp } from "../next-door.ts";
 import { ACTING_USER } from "../next-save.ts";
+import { readRecordInsights } from "../record-insights/read.ts";
 import { SaveRefusal } from "../save.ts";
 import {
 	comparisonAccess,
@@ -84,6 +90,14 @@ async function partner(tx: Transaction<DB>) {
 
 const invalid = (field: string) =>
 	new Refusal(400, "invalid_field_value", { fields: [field] });
+
+function withoutOpener(insight: RecordInsight): RecordInsight {
+	if (insight.kind !== "inquiry" && insight.kind !== "local_context")
+		return insight;
+	if (insight.opener_prompt === undefined) return insight;
+	const { opener_prompt: _removed, ...rest } = insight;
+	return rest;
+}
 const idOf = (c: Context<NextSaveEnv>) =>
 	z.guid().safeParse(c.req.param("id")).data?.toLowerCase();
 const period = z
@@ -158,6 +172,28 @@ opportunityRoutes.get(
 			const { warm_paths, referral_gaps, ...practice } = profile;
 			const lead = await readComparisonLead(tx, viewer, id, at);
 			const outreach_restriction = lead ? lead.blocked : "research_only";
+			const subject = { kind: "lead", id: practice.id } as const;
+			const rawInsight =
+				practice.contact !== "do_not_contact" &&
+				outreach_restriction !== "do_not_contact" &&
+				practice.href === `/leads/${practice.id}`
+					? (
+							await attempt(tx, () =>
+								readRecordInsights(tx, viewer, [subject], at),
+							)
+						)?.get(insightSubjectKey(subject))
+					: undefined;
+			// Comparison drafts restrict non-qualified stages as contact_restricted; keep
+			// verified-route openers on eligible stages while honoring research-only states.
+			const restrictOpener =
+				practice.contact !== "reachable" ||
+				(outreach_restriction !== null &&
+					outreach_restriction !== "contact_restricted");
+			const insight = rawInsight
+				? restrictOpener
+					? withoutOpener(rawInsight)
+					: rawInsight
+				: undefined;
 			return {
 				practice:
 					outreach_restriction && practice.contact !== "do_not_contact"
@@ -171,6 +207,7 @@ opportunityRoutes.get(
 					practice.contact === "do_not_contact"
 						? []
 						: await readOpportunityReviewSources(tx, viewer, id),
+				...(insight && { insight }),
 			};
 		});
 	},
