@@ -175,3 +175,51 @@ test("a guessed evidence ID cannot reveal an ambiguous address match or an unrel
 		null,
 	);
 });
+
+test("a partner who wrote an email sent it, whichever mailbox kept it", async () => {
+	const practice = randomUUID();
+	const copied = randomUUID();
+	const both = randomUUID();
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${practice}', 'person', 'Example Practice Owner');
+		insert into party_email (party_id, address, label) values ('${practice}', 'owner@example.test', 'work');
+		set local engine.job = 'mail_capture';
+		insert into activity (id, kind, happened_at) values
+			('${copied}', 'email', '2026-12-11 18:00Z'), ('${both}', 'email', '2026-12-10 18:00Z');
+		insert into email (activity_id, message_id, sender, subject, body) values
+			('${copied}', '<copied@example.test>', 'dell@example.test', 'Example update', ''),
+			('${both}', '<both@example.test>', 'joe@example.test', 'Example update', '');
+		insert into email_recipient (activity_id, position, address, kind) values
+			('${copied}', 0, 'owner@example.test', 'to'), ('${copied}', 1, 'joe@example.test', 'cc'),
+			('${both}', 0, 'owner@example.test', 'to'), ('${both}', 1, 'dell@example.test', 'to');
+		insert into email_mailbox (activity_id, user_id) values
+			('${copied}', '${joe}'), ('${both}', '${joe}'), ('${both}', '${dell}');
+		commit;`);
+	for (const user of ["joe", "dell"] as const) {
+		assert.deepEqual(
+			await nextPartnerRead(readerUrl, user, (tx) =>
+				readLastContact(tx, practice),
+			),
+			{
+				id: `contact:${copied}`,
+				kind: "email",
+				on: "2026-12-11",
+				direction: "from_us",
+				partner: "dell",
+				count: 2,
+			},
+		);
+		for (const [activity, sentence, partner] of [
+			[copied, "Dell sent an email.", "dell"],
+			[both, "Joe sent an email.", "joe"],
+		] as const) {
+			const shown = await get(user, `evidence/contact:${activity}`);
+			assert.partialDeepStrictEqual(evidence.parse(await shown.json()), {
+				sentence,
+				partner,
+				provenance: "Joe's mailbox",
+			});
+		}
+	}
+});
