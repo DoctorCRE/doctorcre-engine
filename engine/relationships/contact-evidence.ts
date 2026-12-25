@@ -1,5 +1,5 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
-import { PARTNERS } from "../../shared/directory.ts";
+import { PARTNERS, type Partner } from "../../shared/directory.ts";
 import type { Evidence, Fact } from "../../shared/relationships-core.ts";
 import type { ContactEvidence } from "../../shared/relationships-record.ts";
 import { Refusal } from "../answer.ts";
@@ -14,10 +14,14 @@ const addressHasOneParty = uniqueAddressOwner(
 	sql.ref("pe.party_id"),
 );
 
+const isPartner = (user: string) =>
+	sql`${sql.ref(`${user}.is_account_partner`)} and ${sql.ref(`${user}.slug`)} = any(${PARTNERS}::text[])`;
+
+/** A partner who wrote an email is its partner, whichever partner's mailbox kept it. */
 export function touches(ids: RawBuilder<unknown>) {
-	return sql<Touch>`
+	return sql<Touch & { mailbox: Partner | null }>`
 		select a.id as activity_id, a.kind, ${chicagoDay(sql.ref("a.happened_at"))}::text as "on",
-			a.happened_at, coalesce(mail.partner, recorder.slug) as partner,
+			a.happened_at, coalesce(mail.partner, recorder.slug) as partner, mail.mailbox,
 			case a.kind
 				when 'meeting' then 'together'
 				when 'email' then case when mail.sent then 'from_us' else 'from_them' end
@@ -28,26 +32,29 @@ export function touches(ids: RawBuilder<unknown>) {
 		join activity a on a.id = matched.activity_id
 		left join email e on e.activity_id = a.id
 		left join lateral (
-			select u.slug as partner,
-				coalesce(a.from_party_id = u.id, false) or exists (
+			select u.slug as partner, holder.slug as mailbox, author.sent
+			from email_mailbox m
+			join app_user holder on holder.id = m.user_id and ${isPartner("holder")}
+			join app_user u on ${isPartner("u")}
+			cross join lateral (
+				select coalesce(a.from_party_id = u.id, false) or exists (
 					select from party_email pe
 					where pe.party_id = u.id and pe.address = e.sender and ${addressHasOneParty}
 				) as sent
-			from email_mailbox m
-			join app_user u on u.id = m.user_id and u.is_account_partner and u.slug = any(${PARTNERS}::text[])
-			where m.activity_id = e.activity_id
-			order by sent desc, exists (
+			) author
+			where m.activity_id = e.activity_id and (author.sent or u.id = holder.id)
+			order by author.sent desc, exists (
 				select from email_recipient r join party_email pe on pe.address = r.address
 				where r.activity_id = e.activity_id and r.kind = 'to'
 					and pe.party_id = u.id and ${addressHasOneParty}
-			) desc, u.slug
+			) desc, u.slug, u.id = holder.id desc
 			limit 1
 		) mail on true
 		left join app_user recorder
 			on a.kind in ('call', 'meeting')
 			and recorder.id = coalesce(a.call_owner_user_id, a.calendar_review_user_id, a.changed_for_user_id,
 				a.changed_by_user_id)
-			and recorder.is_account_partner and recorder.slug = any(${PARTNERS}::text[])
+			and ${isPartner("recorder")}
 		where knowledge_partner() is not null and coalesce(mail.partner, recorder.slug) is not null
 	`;
 }
@@ -79,12 +86,14 @@ export async function readLastContact(
 	return { id: `contact:${activity_id}`, ...contact };
 }
 
+const partnerNames: Record<Partner, string> = { joe: "Joe", dell: "Dell" };
+
 function sentence({
 	kind,
 	direction,
 	partner,
 }: Pick<Touch, "kind" | "direction" | "partner">) {
-	const name = partner === "joe" ? "Joe" : "Dell";
+	const name = partnerNames[partner];
 	if (kind === "email") {
 		return direction === "from_us"
 			? `${name} sent an email.`
@@ -127,8 +136,7 @@ export async function readContactEvidence(
 		rows: [contact],
 	} = await touches(matched).execute(db);
 	if (!contact) return new Refusal(404, "not_found");
-	const { kind, on, partner } = contact;
-	const name = partner === "joe" ? "Joe" : "Dell";
+	const { mailbox, on, partner } = contact;
 	return {
 		id: `contact:${activityId}`,
 		sentence: sentence(contact),
@@ -136,7 +144,9 @@ export async function readContactEvidence(
 		precision: "day",
 		trust: "observed",
 		partner,
-		provenance: kind === "email" ? `${name}'s mailbox` : "Recorded activity",
+		provenance: mailbox
+			? `${partnerNames[mailbox]}'s mailbox`
+			: "Recorded activity",
 		disagreement: null,
 		corrections: [],
 	};
