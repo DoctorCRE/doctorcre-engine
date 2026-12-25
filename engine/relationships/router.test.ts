@@ -48,7 +48,7 @@ const post = async (path: string, body: object) =>
 const invalid = [400, "invalid_field_value"];
 const mismatched = [400, "context_mismatch"];
 const missing = [404, "not_found"] as const;
-const unavailable = [404, "view_unavailable"];
+const unavailable = [404, "view_unavailable"] as const;
 const answered = [200, undefined];
 
 // Each command names a version that was never current.
@@ -63,6 +63,12 @@ const seat = { ...command, service: "lender" };
 const introduction = {
 	idempotency_key: randomUUID(),
 	version: "a".repeat(64),
+};
+const reply = {
+	...introduction,
+	party_id: party,
+	about_party_id: provider,
+	happened_on: "2026-12-24",
 };
 type Refused = readonly [status: number, error: string];
 const writes: [path: string, body: object, refused: Refused][] = [
@@ -88,6 +94,12 @@ const writes: [path: string, body: object, refused: Refused][] = [
 	],
 	[`name-permission/${provider}/end`, { ...introduction, as: "used" }, missing],
 	[`review/${provider}`, { ...introduction, decision: "confirm" }, missing],
+	["outcome", { ...reply, kind: "interested" }, unavailable],
+	[
+		"off-system",
+		{ ...introduction, party_id: party, off_system: true },
+		unavailable,
+	],
 ];
 
 test("a book read names a known view and mode, and one value for each filter", async () => {
@@ -95,6 +107,14 @@ test("a book read names a known view and mode, and one value for each filter", a
 		["view=team&mode=seats", answered],
 		["view=team&mode=seats&q=Example&kind=lender&owner=dell", answered],
 		["view=team&mode=coverage", unavailable],
+		[
+			`view=team&mode=coverage&q=Example&kind=lender&owner=joe&exclude_people=${party}&exclude_firms=${provider}&exclude_firms=${party}`,
+			unavailable,
+		],
+		["view=team&mode=coverage&kind=vendor", invalid],
+		["view=team&mode=coverage&exclude_firms=example", invalid],
+		["view=team&mode=coverage&example=1", invalid],
+		[`view=team&mode=seats&exclude_firms=${provider}`, invalid],
 		["view=intro&mode=targets", answered],
 		["view=intro&mode=targets&q=Example&kind=lead&owner=joe", answered],
 		["view=intro&mode=targets&kind=deal", invalid],
@@ -103,6 +123,11 @@ test("a book read names a known view and mode, and one value for each filter", a
 		["view=intro&mode=targets&example=1", invalid],
 		["view=intro&mode=seats", invalid],
 		["view=ref&mode=sources", unavailable],
+		["view=ref&mode=sources&q=Example&kind=vendor&owner=dell", unavailable],
+		["view=ref&mode=sources&kind=lender", invalid],
+		["view=ref&mode=sources&kind=deal", invalid],
+		["view=ref&mode=sources&example=1", invalid],
+		["view=ref&mode=coverage", invalid],
 		["", invalid],
 		["view=team", invalid],
 		["view=team&mode=targets", invalid],
@@ -125,6 +150,10 @@ test("a decision read needs a subject that exists and holds the role it names", 
 		[`view=team&${person}&context=client`, answered],
 		[`view=intro&${person}&context=client`, answered],
 		[`view=ref&${person}&context=vendor`, unavailable],
+		[`view=ref&${person}&context=client`, unavailable],
+		[`view=ref&${person}&context=lead`, mismatched],
+		[`view=ref&${onDeal}`, mismatched],
+		[`view=ref&node=party:${randomUUID()}&context=vendor`, missing],
 		[`view=intro&${person}&context=client&form=record`, answered],
 		[`view=ref&${person}&context=vendor&form=record`, answered],
 		[`view=intro&${person}&context=client&${exclusions}`, answered],
@@ -164,6 +193,7 @@ test("an evidence read takes a record id or a deal and service", async () => {
 		[`permission:${provider}`, missing],
 		[`outcome:${provider}`, unavailable],
 		["introduction:example", invalid],
+		["outcome:example", invalid],
 		[`seat:${deal}`, invalid],
 		[`seat:${deal}:architect`, invalid],
 		[`origin:${deal}:lender`, invalid],
@@ -179,6 +209,9 @@ test("a review read names what to review", async () => {
 		[`mode=claims&cursor=${provider}`, answered],
 		["mode=claims&cursor=example", invalid],
 		["mode=origins", unavailable],
+		["mode=origins&cursor=example", unavailable],
+		["mode=origins&cursor=", invalid],
+		["mode=origins&example=1", invalid],
 		["", invalid],
 		["mode=example", invalid],
 		["mode=claims&cursor=", invalid],
@@ -194,6 +227,24 @@ test("each command checks its own body and leaves no receipt when it is refused"
 		assert.deepEqual(await post(path, { ...body, example: 1 }), invalid, path);
 	}
 	assert.equal((await db.query("select from save_receipt")).rowCount, 0);
+});
+
+test("a reply is about someone else, and a thank-you names a deal's milestone", async () => {
+	const { about_party_id: _about, ...thanks } = reply;
+	for (const [body, expected] of [
+		[{ ...reply, kind: "not_now" }, unavailable],
+		[{ ...reply, kind: "not_now", about_party_id: party }, invalid],
+		[
+			{ ...thanks, kind: "thanked", deal_id: deal, milestone: "opened" },
+			unavailable,
+		],
+		[{ ...thanks, kind: "thanked", deal_id: deal }, invalid],
+	] as const)
+		assert.deepEqual(
+			await post("outcome", body),
+			expected,
+			JSON.stringify(body),
+		);
 });
 
 test("a command on one row needs that row's id in its path, and only there", async () => {

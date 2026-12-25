@@ -116,6 +116,12 @@
 
 **Either partner reviews an introduction found in either mailbox (2026-12-24, #4354).** Under the owner's ruling, both read a finished introduction finding and its quote. Every other mail judgment stays with the mailbox owner. A dismissal belongs to the email and the people in it, so a later job cannot bring it back. [Introductions migration](../schema/add-relationships-introductions.sql)
 
+**Silence about a source is never a conclusion (2026-12-24, #4356).** Referrals shows the last contact on record. A vendor known outside recorded calls and mail is marked off the system, which replaces that wording and never creates a Home step. [Referrals migration](../schema/add-relationships-referrals.sql)
+
+**After a call, a partner saves only what was said (2026-12-24, #4356).** A deal's opening and its closing are each thanked once. A source has one current answer about each person or firm, and it creates no introduction, lead stage, vendor level or credit. [Referrals migration](../schema/add-relationships-referrals.sql)
+
+**Coverage and the origin review never save a guess (2026-12-24, #4356).** Leaving a person or firm out of Coverage changes nothing on a record. Skipping a deal in the origin review leaves it unanswered. **Don't know** counts as answered and never as resolved.
+
 ## Home Desk and Memo
 
 **Lead selection keeps the queue order.** A higher-priority move can open farther down the list, so partners can keep scanning moves in the same order.

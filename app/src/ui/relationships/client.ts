@@ -1,3 +1,4 @@
+import type { MouseEvent } from "react";
 import type { z } from "zod";
 import {
   type CommandReceipt,
@@ -11,7 +12,13 @@ import {
   type RelationshipRefusal,
   recordViews,
   type Subject,
+  type View,
 } from "../../../../shared/relationships-core-wire.ts";
+import type {
+  CoverageBook,
+  CoverageBookQuery,
+  OriginReviewPage,
+} from "../../../../shared/relationships-coverage-wire.ts";
 import type {
   ActiveAsk,
   ActivePermission,
@@ -27,12 +34,20 @@ import type {
 } from "../../../../shared/relationships-intro-wire.ts";
 import type { DealOriginCommand } from "../../../../shared/relationships-origin-wire.ts";
 import type { RecordBody } from "../../../../shared/relationships-record-wire.ts";
+import type {
+  OffSystemCommand,
+  OutcomeCommand,
+  RefBody,
+  RefBook,
+  RefBookQuery,
+} from "../../../../shared/relationships-ref-wire.ts";
 import type { ReviewDecisionCommand, ReviewPage } from "../../../../shared/relationships-review-wire.ts";
 import type {
   SeatAnswerCommand,
   SeatBookQuery,
   SeatChoiceCommand,
   SeatOfferCommand,
+  SeatRow,
   TeamBody,
   TeamBook,
 } from "../../../../shared/relationships-team-wire.ts";
@@ -40,10 +55,14 @@ import {
   askReceipt,
   askResponseReceipt,
   commandReceipt,
+  coverageBook,
   evidence,
   introBook,
   introDecision,
+  originReviewPage,
   recordDecision,
+  refBook,
+  refDecision,
   refusal,
   reviewPage,
   teamBook,
@@ -57,6 +76,8 @@ type CommandBodies = {
   "seat-choice": SeatChoiceCommand;
   "deal-origin": DealOriginCommand;
 };
+
+type CoverageFilters = Omit<CoverageBookQuery, "view" | "mode" | "exclude_people" | "exclude_firms">;
 
 const unavailable = "Relationships is unavailable right now. Try again.";
 const refusalMessages: Readonly<Record<RefusalCode, string>> = {
@@ -90,19 +111,27 @@ async function sessionRequest(path: string, init: RequestInit): Promise<Response
   return sessionFetch(path, init);
 }
 
-function decisionQuery(about: Subject, more: Record<string, string>, exclusions?: Exclusions) {
+function leaveOut(query: URLSearchParams, { people, firms }: Exclusions) {
+  for (const id of people) query.append("exclude_people", id);
+  for (const id of firms) query.append("exclude_firms", id);
+  return query;
+}
+
+function decisionQuery(
+  about: Subject,
+  more: Record<string, string>,
+  exclusions: Exclusions = { people: [], firms: [] },
+) {
   const query = new URLSearchParams({
     node: `${about.kind}:${about.id}`,
     context: about.kind === "deal" ? "deal" : about.context,
     ...(about.kind === "deal" && about.service && { service: about.service }),
     ...more,
   });
-  for (const id of exclusions?.people ?? []) query.append("exclude_people", id);
-  for (const id of exclusions?.firms ?? []) query.append("exclude_firms", id);
-  return query;
+  return leaveOut(query, exclusions);
 }
 
-function bookQuery(view: IntroBookQuery["view"] | SeatBookQuery["view"], mode: string, filters: object) {
+function bookQuery(view: View, mode: string, filters: object) {
   const query = new URLSearchParams({ view, mode });
   for (const [name, value] of Object.entries(filters)) if (value) query.set(name, String(value));
   return query;
@@ -141,11 +170,20 @@ export function createRelationshipsClient(request: SessionRequest = sessionReque
     introBook(filters: Omit<IntroBookQuery, "view" | "mode">, signal: AbortSignal): Promise<IntroBook> {
       return send(`book?${bookQuery("intro", "targets", filters)}`, introBook, { signal });
     },
+    refBook(filters: Omit<RefBookQuery, "view" | "mode">, signal: AbortSignal): Promise<RefBook> {
+      return send(`book?${bookQuery("ref", "sources", filters)}`, refBook, { signal });
+    },
+    coverageBook(filters: CoverageFilters, exclusions: Exclusions, signal: AbortSignal): Promise<CoverageBook> {
+      return send(`book?${leaveOut(bookQuery("team", "coverage", filters), exclusions)}`, coverageBook, { signal });
+    },
     teamDecision(about: Subject, exclusions: Exclusions, signal: AbortSignal): Promise<Decision<TeamBody>> {
       return send(`decision?${decisionQuery(about, { view: "team" }, exclusions)}`, teamDecision, { signal });
     },
     introDecision(target: PartySubject, exclusions: Exclusions, signal: AbortSignal): Promise<Decision<IntroBody>> {
       return send(`decision?${decisionQuery(target, { view: "intro" }, exclusions)}`, introDecision, { signal });
+    },
+    refDecision(source: PartySubject, signal: AbortSignal): Promise<Decision<RefBody>> {
+      return send(`decision?${decisionQuery(source, { view: "ref" })}`, refDecision, { signal });
     },
     recordDecision(about: Subject, signal: AbortSignal): Promise<Decision<RecordBody>> {
       const view = recordViews[about.kind === "deal" ? "deal" : about.context];
@@ -159,6 +197,11 @@ export function createRelationshipsClient(request: SessionRequest = sessionReque
       const query = new URLSearchParams({ mode: "claims", ...(cursor && { cursor }) });
       return send(`review?${query}`, reviewPage, { signal });
     },
+    /** The next deal whose origin nobody answered. Its cursor skips a deal without answering it. */
+    originReview(cursor: string | null, signal: AbortSignal): Promise<OriginReviewPage> {
+      const query = new URLSearchParams({ mode: "origins", ...(cursor && { cursor }) });
+      return send(`review?${query}`, originReviewPage, { signal });
+    },
     save<Name extends keyof CommandBodies>(command: Name, body: CommandBodies[Name]): Promise<CommandReceipt> {
       return post(command, commandReceipt, body);
     },
@@ -170,6 +213,12 @@ export function createRelationshipsClient(request: SessionRequest = sessionReque
     },
     endNamePermission(permissionId: string, body: NamePermissionEndCommand): Promise<CommandReceipt> {
       return post(`name-permission/${permissionId}/end`, commandReceipt, body);
+    },
+    saveOutcome(body: OutcomeCommand): Promise<CommandReceipt> {
+      return post("outcome", commandReceipt, body);
+    },
+    saveOffSystem(body: OffSystemCommand): Promise<CommandReceipt> {
+      return post("off-system", commandReceipt, body);
     },
     reviewClaim(claimId: string, body: ReviewDecisionCommand): Promise<CommandReceipt> {
       return post(`review/${claimId}`, commandReceipt, body);
@@ -195,3 +244,16 @@ export type HandoffProps = SheetProps & {
 };
 /** To confirm, one claim at a time. */
 export type ReviewProps = SheetProps;
+
+/** Attribute origins, one deal at a time. Each answer is a `deal-origin` save. */
+export type AttributeOriginsProps = SheetProps;
+/** Coverage, in place of one seat's decision. The page keeps the filters and who is left out. Nothing here is saved. */
+export type CoverageProps = {
+  api: SheetProps["api"];
+  filters: Omit<CoverageFilters, "cursor">;
+  excluded: Exclusions;
+  onExclude: (next: Exclusions) => void;
+  /** The Deal team address of one affected seat. */
+  hrefOf: (seat: Pick<SeatRow, "deal" | "service">) => string;
+  onSeat: (event: MouseEvent, seat: Pick<SeatRow, "deal" | "service">) => void;
+};

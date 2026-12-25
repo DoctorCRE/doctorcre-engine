@@ -71,6 +71,8 @@ export const commands = [
 	"ask-response",
 	"name-permission-end",
 	"review",
+	"outcome",
+	"off-system",
 ] as const;
 export type Command = (typeof commands)[number];
 export type Action = {

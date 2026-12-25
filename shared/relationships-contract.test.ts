@@ -11,6 +11,11 @@ import {
 	subject,
 } from "./relationships-core.ts";
 import {
+	coverageBook,
+	coverageBookQuery,
+	originReviewPage,
+} from "./relationships-coverage.ts";
+import {
 	askCommand,
 	askReceipt,
 	askResponseCommand,
@@ -22,6 +27,13 @@ import {
 } from "./relationships-intro.ts";
 import { dealOriginCommand, origin } from "./relationships-origin.ts";
 import { recordBody } from "./relationships-record.ts";
+import {
+	offSystemCommand,
+	outcomeCommand,
+	refBody,
+	refBook,
+	refBookQuery,
+} from "./relationships-ref.ts";
 import {
 	reviewDecisionCommand,
 	reviewPage,
@@ -56,6 +68,14 @@ const ask = {
 	assigned_to_user_id: other,
 	basis: "offer",
 };
+
+const outcome = {
+	...introduction,
+	party_id: provider,
+	happened_on: "2026-12-24",
+};
+const thanked = { kind: "thanked", deal_id: deal, milestone: "opened" };
+const interested = { kind: "interested", about_party_id: client };
 
 const accepts = (schema: z.ZodType, value: unknown) =>
 	schema.safeParse(value).success;
@@ -242,6 +262,47 @@ test("commands accept only their own subject and change", () => {
 			],
 			[introduction, { ...introduction, decision: "skip" }],
 		],
+		[
+			outcomeCommand,
+			[
+				{ ...outcome, ...thanked },
+				{ ...outcome, ...thanked, milestone: "closed" },
+				{ ...outcome, ...interested },
+				{ ...outcome, ...interested, kind: "not_now" },
+			],
+			[
+				{ ...outcome, kind: "thanked" },
+				{ ...outcome, kind: "thanked", deal_id: deal },
+				{ ...outcome, ...thanked, milestone: "signed" },
+				{ ...outcome, ...thanked, about_party_id: client },
+				{ ...outcome, kind: "interested" },
+				{ ...outcome, ...interested, deal_id: deal },
+				{ ...outcome, ...interested, milestone: "opened" },
+				{ ...outcome, ...interested, about_party_id: provider },
+				{
+					...outcome,
+					...interested,
+					party_id: "0000000a-0000-4000-8000-000000000001",
+					about_party_id: "0000000A-0000-4000-8000-000000000001",
+				},
+				{ ...outcome, ...interested, happened_on: "2026-12-32" },
+				{ ...outcome, ...interested, happened_on: undefined },
+				{ ...outcome, ...interested, kind: "will_introduce" },
+			],
+		],
+		[
+			offSystemCommand,
+			[true, false].map((off_system) => ({
+				...introduction,
+				party_id: provider,
+				off_system,
+			})),
+			[
+				{ ...introduction, party_id: provider },
+				{ ...introduction, party_id: provider, off_system: "true" },
+				{ ...introduction, off_system: true },
+			],
+		],
 	];
 	for (const [schema, accepted, refused] of cases) {
 		for (const value of accepted)
@@ -253,6 +314,8 @@ test("commands accept only their own subject and change", () => {
 
 test("a list or review query takes its own filters only", () => {
 	const targets = { view: "intro", mode: "targets" };
+	const sources = { view: "ref", mode: "sources" };
+	const coverage = { view: "team", mode: "coverage" };
 	for (const [schema, value, accepted] of [
 		[introBookQuery, targets, true],
 		[
@@ -264,6 +327,32 @@ test("a list or review query takes its own filters only", () => {
 		[introBookQuery, { ...targets, kind: "deal" }, false],
 		[introBookQuery, { ...targets, q: " " }, false],
 		[introBookQuery, { ...targets, mode: "seats" }, false],
+		[refBookQuery, sources, true],
+		[
+			refBookQuery,
+			{ ...sources, q: "Example", kind: "vendor", owner: "joe", cursor: "1" },
+			true,
+		],
+		[refBookQuery, { ...sources, kind: "deal" }, false],
+		[refBookQuery, { ...sources, exclude_firms: [spare] }, false],
+		[refBookQuery, { ...sources, mode: "coverage" }, false],
+		[coverageBookQuery, coverage, true],
+		[
+			coverageBookQuery,
+			{
+				...coverage,
+				q: "Example",
+				kind: "lender",
+				owner: "dell",
+				exclude_people: [provider],
+				exclude_firms: [other, spare],
+				cursor: "1",
+			},
+			true,
+		],
+		[coverageBookQuery, { ...coverage, kind: "vendor" }, false],
+		[coverageBookQuery, { ...coverage, exclude_firms: "example" }, false],
+		[coverageBookQuery, { ...coverage, mode: "seats" }, false],
 		[reviewQuery, { mode: "claims" }, true],
 		[reviewQuery, { mode: "origins", cursor: "1" }, true],
 		[reviewQuery, { mode: "example" }, false],
@@ -430,6 +519,115 @@ const contact = {
 	count: 3,
 };
 
+const counts = { offered: 1, chosen: 1, referred: 2, to_confirm: 0 };
+const strip = Array.from({ length: 24 }, (_, index) => ({
+	month: `${index < 12 ? 2025 : 2026}-${String((index % 12) + 1).padStart(2, "0")}`,
+	marks: index === 23 ? ["referral", "contact", "offer", "outcome"] : [],
+	summary: "Nothing recorded",
+}));
+const [source, clientX, clientY] = [
+	named(provider, "Avery Example"),
+	named(client, "Example Practice"),
+	named(other, "Example Clinic"),
+];
+const line = (kind: string, chips: object[] = []) => ({
+	kind,
+	text: "Thank them for Example Deal.",
+	fact: { ...fact, id: `origin:${deal}` },
+	chips,
+});
+const brief = {
+	lines: [
+		line("thank", [{ label: "Thanked", outcome: thanked }]),
+		line("reply", [
+			{ label: "Interested", outcome: interested },
+			{ label: "Not now", outcome: { ...interested, kind: "not_now" } },
+		]),
+		line("check_in"),
+	],
+	off_system: false,
+};
+const savedOutcome = { id: id(16), happened_on: "2026-12-24", partner: "joe" };
+const referral = {
+	source: {
+		...source,
+		firms: [named(spare, "Example Firm")],
+		owner: "joe",
+		level: 3,
+		off_system: false,
+		counts,
+	},
+	strip,
+	lineage: {
+		root: {
+			party: source,
+			repeated: false,
+			deals: [{ ...named(deal, "Example Deal"), client: clientX }],
+			children: [
+				{
+					party: clientX,
+					repeated: false,
+					deals: [{ ...named(id(17), "Example Second Deal"), client: clientY }],
+					children: [
+						{
+							party: clientY,
+							repeated: false,
+							deals: [
+								{ ...named(id(18), "Example Third Deal"), client: source },
+							],
+							children: [
+								{ party: source, repeated: true, deals: [], children: [] },
+							],
+						},
+					],
+				},
+			],
+		},
+		credited_deals: 3,
+	},
+	contact,
+	brief,
+	outcomes: [
+		{
+			...savedOutcome,
+			kind: "thanked",
+			deal: named(deal, "Example Deal"),
+			milestone: "opened",
+		},
+		{ ...savedOutcome, partner: null, kind: "not_now", about: clientX },
+	],
+	outcome_version: version,
+	off_system_version: null,
+};
+
+test("a call brief says at most one line of each kind", () => {
+	const saying = (...lines: object[]) =>
+		accepts(refBody, { ...referral, brief: { ...brief, lines } });
+	assert.ok(saying());
+	assert.ok(saying(line("check_in"), line("thank")));
+	assert.equal(saying(line("thank"), line("thank")), false);
+	assert.equal(saying(...brief.lines, line("give")), false);
+});
+
+test("a strip covers 24 months and marks each kind once a month", () => {
+	const showing = (months: object[]) =>
+		accepts(refBody, { ...referral, strip: months });
+	const [first, ...rest] = strip;
+	assert.ok(showing(strip));
+	assert.equal(showing(rest), false);
+	for (const change of [
+		{ marks: ["contact", "contact"] },
+		{ marks: ["example"] },
+		{ month: "2025-13" },
+		{ month: "2025-01-01" },
+	])
+		assert.equal(
+			showing([{ ...first, ...change }, ...rest]),
+			false,
+			JSON.stringify(change),
+		);
+});
+
 test("reads keep what they name and drop what an older App does not know", () => {
 	const candidate = {
 		id: provider,
@@ -524,6 +722,104 @@ test("reads keep what they name and drop what an older App does not know", () =>
 		[
 			reviewPage,
 			{ mode: "claims", item: null, remaining: 0, next_cursor: null },
+		],
+		[
+			refBook,
+			{
+				view: "ref",
+				mode: "sources",
+				groups: [
+					{
+						kind: "vendor",
+						count: 1,
+						rows: [
+							{
+								party: source,
+								kind: "vendor",
+								owner: "dell",
+								level: null,
+								off_system: true,
+								counts,
+								last_referral_on: null,
+								last_contact_on: "2026-08-03",
+								sentence: "Off the system",
+							},
+						],
+					},
+				],
+				total: 1,
+				next_cursor: null,
+			},
+		],
+		[
+			decisionOf(refBody),
+			{
+				...decision,
+				view: "ref",
+				subject: { kind: "party", id: provider, context: "vendor" },
+				actions: [
+					{ command: "outcome", label: "After the call", blocked: null },
+					{ command: "off-system", label: "Off the system", blocked: null },
+				],
+				body: referral,
+			},
+		],
+		[
+			coverageBook,
+			{
+				view: "team",
+				mode: "coverage",
+				firms: [
+					{
+						firm: named(other, "Example Firm"),
+						seats_dependent: 3,
+						seats_lost_if_excluded: 1,
+					},
+				],
+				impact: {
+					lost: 1,
+					already_empty: 1,
+					deals: ["lost", "already_empty"].map((status) => ({
+						deal: named(deal, "Example Deal"),
+						service: "lender",
+						client: null,
+						market: null,
+						due_on: null,
+						status,
+					})),
+				},
+				total: 1,
+				next_cursor: null,
+			},
+		],
+		[
+			originReviewPage,
+			{
+				mode: "origins",
+				item: {
+					deal: originValue.deal,
+					client: originValue.client,
+					origin: originValue,
+					facts: [fact],
+				},
+				remaining: 3,
+				answered: 1,
+				resolved: 0,
+				total: 4,
+				next_cursor: "1",
+			},
+		],
+		[
+			originReviewPage,
+			{
+				mode: "origins",
+				item: null,
+				remaining: 0,
+				answered: 4,
+				resolved: 3,
+				total: 4,
+				next_cursor: null,
+			},
 		],
 		[askReceipt, { version, ask_id: other, next_step_id: spare }],
 		[askResponseReceipt, { version }],

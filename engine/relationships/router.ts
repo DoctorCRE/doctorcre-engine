@@ -14,6 +14,7 @@ import {
 	subject,
 	views,
 } from "../../shared/relationships-core.ts";
+import { coverageBookQuery } from "../../shared/relationships-coverage.ts";
 import {
 	askCommand,
 	askResponseCommand,
@@ -21,6 +22,11 @@ import {
 	namePermissionEndCommand,
 } from "../../shared/relationships-intro.ts";
 import { dealOriginCommand } from "../../shared/relationships-origin.ts";
+import {
+	offSystemCommand,
+	outcomeCommand,
+	refBookQuery,
+} from "../../shared/relationships-ref.ts";
 import {
 	reviewDecisionCommand,
 	reviewQuery,
@@ -43,16 +49,23 @@ import { isOneOf } from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
 import { readAskEvidence, saveAskResponse, saveConnectorAsk } from "./ask.ts";
 import { readContactEvidence } from "./contact-evidence.ts";
+import { readCoverageBook, readOriginReview } from "./coverage.ts";
 import {
 	readIntroBook,
 	readIntroDecision,
 	readLinkEvidence,
 } from "./intro-routes.ts";
+import { readRefBook, readRefDecision } from "./ledger.ts";
 import {
 	readPermissionEvidence,
 	saveNamePermissionEnd,
 } from "./name-permission.ts";
 import { readOriginEvidence, saveDealOrigin } from "./origin.ts";
+import {
+	readOutcomeEvidence,
+	saveOffSystem,
+	saveReferralOutcome,
+} from "./outcome.ts";
 import { readRecordDecision } from "./record.ts";
 import {
 	readClaimReview,
@@ -73,7 +86,6 @@ type Read = (db: Transaction<DB>) => Promise<object>;
 
 const invalid = () => new Refusal(400, "invalid_field_value");
 const mismatched = () => new Refusal(400, "context_mismatch");
-const unavailable = () => new Refusal(404, "view_unavailable");
 
 const lists = new Set(["exclude_people", "exclude_firms"]);
 // A single value sent twice stays a list, which its schema refuses.
@@ -96,7 +108,14 @@ function bookRead(query: object): Read | Refusal {
 		const targets = introBookQuery.safeParse(query).data;
 		return targets ? (db) => readIntroBook(db, targets) : invalid();
 	}
-	if (data.view !== "team" || data.mode !== "seats") return unavailable();
+	if (data.view === "ref") {
+		const sources = refBookQuery.safeParse(query).data;
+		return sources ? (db) => readRefBook(db, sources) : invalid();
+	}
+	if (data.mode === "coverage") {
+		const coverage = coverageBookQuery.safeParse(query).data;
+		return coverage ? (db) => readCoverageBook(db, coverage) : invalid();
+	}
 	const seats = seatBookQuery.safeParse(query).data;
 	return seats ? (db) => readTeamBook(db, seats) : invalid();
 }
@@ -162,7 +181,9 @@ function decisionRead(given: object, viewer: Partner): Read | Refusal {
 				? checked((db) => readIntroDecision(db, about, exclusions, viewer))
 				: mismatched();
 		case "ref":
-			return unavailable();
+			return about.kind === "party"
+				? checked((db) => readRefDecision(db, about))
+				: mismatched();
 	}
 }
 
@@ -185,18 +206,11 @@ function evidenceRead(id: string): Read | Refusal {
 			return (db) => readAskEvidence(db, evidence.id);
 		case "permission":
 			return (db) => readPermissionEvidence(db, evidence.id);
-		default:
-			return unavailable();
+		case "outcome":
+			return (db) => readOutcomeEvidence(db, evidence.id);
+		case "introduction":
+			return (db) => readIntroductionEvidence(db, evidence.id);
 	}
-}
-
-function reviewRead(query: object): Read | Refusal {
-	const { data } = reviewQuery.safeParse(query);
-	if (!data) return invalid();
-	const { mode, ...page } = data;
-	return mode === "claims"
-		? (db) => readClaimReview(db, { mode, ...page })
-		: unavailable();
 }
 
 const answer = async (c: Context<NextSaveEnv>, read: Read | Refusal) =>
@@ -266,14 +280,17 @@ export const relationshipViews = new Hono<NextSaveEnv>()
 	})
 	.get("/relationships/evidence/:id", privately, (c) => {
 		const id = c.req.param("id");
-		const evidence = parseEvidenceId(id);
-		return evidence?.kind === "introduction"
-			? answerFromMail(c, (tx) => readIntroductionEvidence(tx, evidence.id))
-			: answer(c, evidenceRead(id));
+		const fromMail = parseEvidenceId(id)?.kind === "introduction";
+		return (fromMail ? answerFromMail : answer)(c, evidenceRead(id));
 	})
-	.get("/relationships/review", privately, (c) =>
-		answerFromMail(c, reviewRead(queryOf(c))),
-	)
+	.get("/relationships/review", privately, (c) => {
+		const { data } = reviewQuery.safeParse(queryOf(c));
+		if (!data) return answer(c, invalid());
+		const { mode, ...page } = data;
+		return mode === "claims"
+			? answerFromMail(c, (tx) => readClaimReview(tx, { mode, ...page }))
+			: answer(c, (db) => readOriginReview(db, { mode, ...page }));
+	})
 	.post("/relationships/seat-answer", privately, (c) =>
 		save(c, "seat-answer", seatAnswerCommand, saveSeatAnswer),
 	)
@@ -302,4 +319,10 @@ export const relationshipViews = new Hono<NextSaveEnv>()
 	)
 	.post("/relationships/review/:id", privately, (c) =>
 		saveOn(c, "review", reviewDecisionCommand, saveClaimReview),
+	)
+	.post("/relationships/outcome", privately, (c) =>
+		save(c, "outcome", outcomeCommand, saveReferralOutcome),
+	)
+	.post("/relationships/off-system", privately, (c) =>
+		save(c, "off-system", offSystemCommand, saveOffSystem),
 	);
