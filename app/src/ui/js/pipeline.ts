@@ -533,6 +533,7 @@ const dealSuggestions = createDealSuggestions({
   showToast,
 });
 
+const isReadOnly = () => Boolean(privateSession()?.readOnly);
 let commandState: CommandState = {};
 const boardSnapshotGate = createBoardSnapshotGate();
 function boardSnapshotStore() {
@@ -1163,7 +1164,7 @@ const {
   refreshBoard: (reason) => requireBoardSync().requestRefresh(reason),
   refreshPanel,
   escapeSelector: (value) => CSS.escape(value),
-  sharedNotesOn: () => sharedNotesOn(),
+  sharedNotesOn: () => sharedNotesOn() && !isReadOnly(),
   bindDraftActor,
   clearNoteDraft,
   createSharedNote: (...args) => createSharedNote(...args),
@@ -1260,6 +1261,7 @@ const dealActivityPane = createDealActivityPane<PanelDetail>({
   getPanelDeal: () => state.panelDeal,
   getNoteDraft,
   canNote: () => Boolean(state.selfActor),
+  isReadOnly,
   planTours: dealToursFromEngine,
   escapeSelector: (value) => CSS.escape(value),
   activityPorts,
@@ -1282,6 +1284,7 @@ const { workspaceHtml, overviewDialogHtml, dueDateHtml } = createDealWorkspaceVi
   document,
   state,
   engineSignIn: () => privateSession()?.engineSignIn,
+  isReadOnly,
   planTours: dealToursFromEngine,
   canEditOwnDealStep,
   canAddDealDate: (detail) => canAddDealDate(detail),

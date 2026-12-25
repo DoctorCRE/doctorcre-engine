@@ -4,6 +4,7 @@ import { recentDay } from "../plain-activity.ts";
 import type { vendorOutreachAction } from "../vendor-relationship.ts";
 import { updatedLabel } from "./auto-refresh.ts";
 import { BUSINESS_TIME_ZONE } from "./business-date.ts";
+import { READ_ONLY_REASON } from "./private-session.ts";
 import {
   type ActivityRow,
   type ActivityStateResult,
@@ -127,6 +128,7 @@ type RecordHeadPorts = {
 type RecordBodyPorts<R extends DirectoryDetailRecord = DirectoryDetailRecord> = {
   partySavesOn: () => boolean;
   vendorOutreachOn: () => boolean;
+  readOnly: boolean;
   clientNote: (record: R) => Child;
   directoryReloadButton: ReloadButton;
 };
@@ -464,7 +466,7 @@ export function recordBodyHtml<R extends DirectoryDetailRecord>(
   payload: RecordBodyPayload<R>,
   sections: ReturnType<typeof recordSectionCards>,
   referenceDetails: ReturnType<typeof recordReference>,
-  { partySavesOn, vendorOutreachOn, clientNote, directoryReloadButton }: RecordBodyPorts<R>,
+  { partySavesOn, vendorOutreachOn, readOnly, clientNote, directoryReloadButton }: RecordBodyPorts<R>,
 ) {
   const { document, el, fragment } = workspace;
   const stepSlot =
@@ -487,7 +489,12 @@ export function recordBodyHtml<R extends DirectoryDetailRecord>(
           partnershipHtml(workspace, payload.record),
           vendorClientNeedsHtml(workspace, payload.record),
           partySavesOn() && sharedNotesOn(document)
-            ? el("section", { class: "record-section" }, el("h3", null, "Shared activity"), sharedNoteForm(document))
+            ? el(
+                "section",
+                { class: "record-section" },
+                el("h3", null, "Shared activity"),
+                sharedNoteForm(document, readOnly),
+              )
             : "",
         ]
       : [
@@ -544,7 +551,7 @@ export function recordAskDoc(workspace: AskDocContext, name: string) {
 export function paintPaneChrome(
   workspace: PaneChromeContext,
   record: Pick<DirectoryDetailRecord, "id" | "name" | "party_id" | "email"> | null | undefined,
-  { presentQuery }: { presentQuery: () => ViewQuery },
+  { presentQuery, readOnly }: { presentQuery: () => ViewQuery; readOnly: boolean },
 ) {
   const { dom, el, fragment, view } = workspace;
   dom.panelOpen.href = viewHref(presentQuery(), view.recordId, { recordView: "page" });
@@ -558,7 +565,7 @@ export function paintPaneChrome(
   }
   const outreach = record && dom.panelBody.querySelector("[data-launch-vendor-email]");
   const noteForm = record && dom.panelBody.querySelector("form.activity-note");
-  const noNote = { disabled: "", title: "Notes are not saved from this record yet" };
+  const noNote = { disabled: "", title: readOnly ? READ_ONLY_REASON : "Notes are not saved from this record yet" };
   const recordEmailHref = contactEmailHref(record?.email);
   const actions = [
     outreach

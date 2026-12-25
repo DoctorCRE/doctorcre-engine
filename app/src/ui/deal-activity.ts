@@ -18,6 +18,7 @@ import {
   type QuotedEmailMessage,
 } from "./home/email-quote.ts";
 import { mapConversationParagraphs, sourceExcerptText } from "./home/source-excerpt.ts";
+import { READ_ONLY_REASON } from "./js/private-session.ts";
 import {
   activitySender,
   activityWhen,
@@ -637,6 +638,7 @@ type ActivityOptions = {
   filter?: string;
   note?: string;
   canNote?: boolean;
+  readOnly?: boolean;
   link?: (text: string) => DomChild;
   open?: string | null;
   emailNodes?: (activityId: string) => DomChild;
@@ -864,8 +866,10 @@ export function renderDealActivity(document: Document, detail: unknown, options:
   return { element, filter: selected, open };
 }
 
-function activityNoteForm(el: ElementBuilder, { note, canNote = true }: Pick<ActivityOptions, "note" | "canNote">) {
-  const disabled = canNote ? null : "";
+type NoteFormOptions = Pick<ActivityOptions, "note" | "canNote" | "readOnly">;
+
+function activityNoteForm(el: ElementBuilder, { note, canNote = true, readOnly }: NoteFormOptions) {
+  const disabled = canNote && !readOnly ? null : "";
   return el(
     "form",
     { id: "activityNoteForm", class: "activity-note" },
@@ -876,15 +880,12 @@ function activityNoteForm(el: ElementBuilder, { note, canNote = true }: Pick<Act
       note,
     ),
     el("button", { class: "btn", type: "submit", disabled }, "Add note"),
-    el("p", { id: "activityNoteStatus", role: "status" }),
+    el("p", { id: "activityNoteStatus", role: "status" }, readOnly ? READ_ONLY_REASON : null),
   );
 }
 
 /** Overview's note box, which Log update and Add note open; Enter saves it. */
-export function renderOverviewNoteForm(
-  document: Document,
-  { note, canNote = true }: Pick<ActivityOptions, "note" | "canNote">,
-) {
+export function renderOverviewNoteForm(document: Document, { note, canNote = true, readOnly }: NoteFormOptions) {
   const { el } = dom(document);
   return el(
     "form",
@@ -899,11 +900,11 @@ export function renderOverviewNoteForm(
         maxlength: 10000,
         placeholder: "Add a note",
         "data-detail-focus": "overview-note",
-        disabled: canNote ? null : "",
+        disabled: canNote && !readOnly ? null : "",
       },
       note,
     ),
-    el("p", { id: "overviewNoteStatus", role: "status" }),
+    el("p", { id: "overviewNoteStatus", role: "status" }, readOnly ? READ_ONLY_REASON : null),
   );
 }
 

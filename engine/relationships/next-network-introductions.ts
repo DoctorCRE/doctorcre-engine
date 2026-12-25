@@ -2,6 +2,7 @@ import { type RawBuilder, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import type { Partner } from "../../shared/directory.ts";
 import type { Named } from "../../shared/relationships-core.ts";
+import { quoteNames } from "../activity/introduction-judgment.ts";
 import { authoredRanges, mailRevision } from "../activity/mail-task.ts";
 import { Refusal } from "../answer.ts";
 import { completeJudgment } from "../doc-queue.ts";
@@ -28,7 +29,8 @@ const finding = z.strictObject({
 	introduced_party_id: z.guid(),
 	introduced_by_user_id: z.guid().nullable(),
 	made_by: z.enum(["vendor", "team", "client"]),
-	deal_id: z.guid(),
+	// Null when Doc judged the email before a partner filed it to a deal.
+	deal_id: z.guid().nullable(),
 	quote: z.string(),
 });
 const judgment = z.strictObject({
@@ -36,6 +38,7 @@ const judgment = z.strictObject({
 	introductions: z.tuple([finding]),
 });
 type Finding = z.infer<typeof finding>;
+type Roles = Omit<Finding, "deal_id" | "quote">;
 
 type Participant = {
 	id: string | null;
@@ -53,7 +56,6 @@ type FiledMail = {
 	date: string;
 	deal_id: string;
 	deal: string;
-	client: string | null;
 	sender: Participant;
 	recipients: Participant[];
 };
@@ -63,10 +65,15 @@ export function filedIntroductionRanges({
 	authored,
 	history,
 }: Pick<FiledMail, "body" | "authored" | "history">) {
-	if (authored !== null || history !== null)
-		return authoredRanges(body, authored, history) ?? [];
-	const end = beforeEmailHistory(body).length;
-	return end ? [{ start: 0, end }] : [];
+	const boundary = beforeEmailHistory(body).length;
+	const ranges =
+		authored === null && history === null
+			? [{ start: 0, end: boundary }]
+			: (authoredRanges(body, authored, history) ?? []);
+	// A stored split can run past the reply marker into an earlier sender's words.
+	return ranges
+		.map(({ start, end }) => ({ start, end: Math.min(end, boundary) }))
+		.filter(({ start, end }) => start < end);
 }
 
 const filing = sql`
@@ -78,8 +85,7 @@ const filing = sql`
 	join deal d on d.id = filed.id
 	cross join lateral (select (a.happened_at at time zone 'America/Chicago')::date as date) sent
 	left join lateral (
-		select p.id, p.name from deal_party dp join party p on p.id = dp.party_id
-		where dp.deal_id = d.id and dp.role = 'client'
+		select dp.party_id as id from deal_party dp where dp.deal_id = d.id and dp.role = 'client'
 	) client on true
 	cross join lateral (
 		select jsonb_agg(to_jsonb(p) order by position) as entries from (
@@ -107,7 +113,7 @@ const filing = sql`
 `;
 
 const filedFields = sql`e.body, e.authored, e.history, sent.date::text as date,
-	d.id as deal_id, d.name as deal, client.name as client,
+	d.id as deal_id, d.name as deal,
 	people.entries->0 as sender, people.entries - 0 as recipients`;
 
 const prefix = String.raw`(?:I(?:['’]m| am)[ \t]+)?(?:looping in|connecting you with|introducing you to)[ \t]+(?:(?:my|our|your|the)[ \t]+(?:lender|attorney|broker|contractor|architect|advisor)[ \t]+)?`;
@@ -138,11 +144,20 @@ function findIntroduction(
 	);
 	const people = new Set(named.map(({ id }) => id));
 	const [person] = named;
-	if (people.size !== 1 || !person?.mail_name || !person.id || !mail.sender.id)
-		return;
+	if (people.size !== 1 || !person?.mail_name) return;
 	const quote = quotesFor(mail, person.mail_name).find(accepts)?.quote;
-	if (!quote) return;
-	const fields = { quote, deal_id: mail.deal_id, introduced_by_user_id: null };
+	const roles = introductionOf(mail, person);
+	return quote && roles
+		? { ...roles, quote, deal_id: mail.deal_id }
+		: undefined;
+}
+
+/** Who introduced whom when the email names `person`, from the roles on its current filing. */
+function introductionOf(
+	mail: FiledMail,
+	person: Participant,
+): Roles | undefined {
+	if (!person.id || !mail.sender.id || person.id === mail.sender.id) return;
 	const recipients = mail.recipients.filter(({ id }) => id !== mail.sender.id);
 	const team = recipients.some(({ partner }) => partner);
 	const clients = new Set(
@@ -157,12 +172,11 @@ function findIntroduction(
 		client !== person.vendor_id
 	)
 		return {
-			...fields,
 			made_by: "team",
 			vendor_id: person.vendor_id,
 			introduced_party_id: client,
 			introduced_by_user_id: mail.sender.partner,
-		} satisfies Finding;
+		};
 	if (
 		team &&
 		mail.sender.client_id &&
@@ -170,11 +184,11 @@ function findIntroduction(
 		mail.sender.client_id !== person.vendor_id
 	)
 		return {
-			...fields,
 			made_by: "client",
+			introduced_by_user_id: null,
 			vendor_id: person.vendor_id,
 			introduced_party_id: mail.sender.client_id,
-		} satisfies Finding;
+		};
 	if (
 		team &&
 		mail.sender.vendor_id &&
@@ -182,11 +196,11 @@ function findIntroduction(
 		mail.sender.vendor_id !== person.id
 	)
 		return {
-			...fields,
 			made_by: "vendor",
+			introduced_by_user_id: null,
 			vendor_id: mail.sender.vendor_id,
 			introduced_party_id: person.id,
-		} satisfies Finding;
+		};
 }
 
 const notFound = () => new SaveRefusal(new Refusal(404, "not_found"));
@@ -278,38 +292,39 @@ type Candidate = FiledMail & {
 	dismissed: boolean;
 };
 
+/** The saved introduction as its email supports it now. Doc's quotes need not use the phrases `quotesFor` finds. */
 function review(mail: Candidate) {
 	const saved = judgment.safeParse(mail.result).data;
 	if (!saved || saved.introduced_on !== mail.date) return;
-	const [expected] = saved.introductions;
-	const fields = findIntroduction(
-		mail,
-		({ quote }) => quote === expected.quote,
+	const [{ quote, deal_id: _savedDeal, ...expected }] = saved.introductions;
+	const written = filedIntroductionRanges(mail).some(({ start, end }) =>
+		mail.body.slice(start, end).includes(quote),
 	);
-	if (!fields || sortedHash(fields) !== sortedHash(expected)) return;
-	const vendor =
-		mail.sender.vendor_id === fields.vendor_id
-			? mail.sender
-			: mail.recipients.find((person) => person.vendor_id === fields.vendor_id);
-	if (!vendor) return;
-	const inbound = fields.made_by === "vendor";
-	const person = inbound
-		? mail.recipients.find(({ id }) => id === fields.introduced_party_id)?.name
-		: mail.client;
+	if (!written) return;
+	const inbound = expected.made_by === "vendor";
+	const person = mail.recipients.find((recipient) => {
+		const roles = introductionOf(mail, recipient);
+		if (!roles || sortedHash(roles) !== sortedHash(expected)) return false;
+		// Doc may name the vendor's firm rather than its contact.
+		return [recipient.mail_name, inbound ? null : mail.vendor.name].some(
+			(name) => name && quoteNames(quote, name),
+		);
+	});
 	if (!person) return;
+	const fields = { ...expected, quote, deal_id: mail.deal_id };
 	return {
 		mail,
 		fields,
 		suggestion: {
 			id: mail.id,
-			version: sortedHash(saved),
+			version: sortedHash({ on: mail.date, ...fields }),
 			maker: mail.sender.name,
 			direction: fields.made_by,
 			date: mail.date,
 			deal: mail.deal,
-			quote: fields.quote,
-			from: inbound ? vendor.name : person,
-			to: inbound ? person : vendor.name,
+			quote,
+			from: inbound ? mail.sender.name : mail.introduced_party.name,
+			to: person.name,
 			recipients: mail.recipients.map(({ name }) => name),
 		},
 	};

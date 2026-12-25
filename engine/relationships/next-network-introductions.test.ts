@@ -118,11 +118,17 @@ test("either partner reviews an introduction filed from either mailbox and concu
 });
 
 test("co-recipients, forward history, unfiled mail, and names absent from the recipients add nothing", async () => {
+	const reply = `Thanks, both.\n\n-----Original Message-----\n${quote}`;
 	const cases = {
 		copied: await file("joe", `${beforeQuote}Avery Reed.`, {
 			phrase: "Avery Reed.",
 		}),
 		history: await file("joe", "Hello 👋", { history: quote }),
+		"below the reply marker": {
+			...(await file("joe", reply, { history: "" })),
+			start: reply.indexOf(quote),
+			end: reply.length,
+		},
 		unfiled: await file("joe", `${body}\nUnfiled example.`, { filed: false }),
 		absent: await file("joe", `${body}\nMissing recipient example.`, {
 			recipients: ["client", "dell"],

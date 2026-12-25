@@ -437,3 +437,40 @@ test("a read-only deal shows the saved fact and disables origin writes", async (
   assert.equal(posts, 0);
   assert.deepEqual(errors, []);
 });
+
+for (const readOnly of [true, false]) {
+  test(`${readOnly ? "a read-only" : "a writable"} session ${readOnly ? "turns off" : "offers"} shared notes on vendors and deals`, async (t) => {
+    const app = await fixture(t);
+    const { page, errors } = await pageFor(t, app.browser, { width: 1440, readOnly });
+    await page.goto(app.origin + paths.vendor);
+    const activity = page.locator(".record-section", { hasText: "Shared activity" });
+    await expect(activity).toBeVisible({ timeout: 5_000 });
+    const vendorForm = page.locator("#recordPanel form.activity-note");
+    const footer = page.locator("#recordFooter");
+    for (const name of ["Log a call", "Add note"])
+      await expect(footer.getByRole("button", { name, exact: true })).toBeEnabled({ enabled: !readOnly });
+    if (readOnly) {
+      await expect(activity.getByText("Changes are not saved in read-only view.")).toBeVisible();
+      await expect(footer.getByRole("button", { name: "Add note" })).toHaveAttribute(
+        "title",
+        "Changes are not saved in read-only view.",
+      );
+      await expect(vendorForm).toHaveCount(0);
+    } else {
+      await expect(vendorForm.getByRole("button", { name: "Add note" })).toBeEnabled();
+      await footer.getByRole("button", { name: "Log a call" }).click();
+      await expect(vendorForm.getByRole("button", { name: "Log a call" })).toBeEnabled();
+      await expect(vendorForm.getByRole("textbox")).toBeFocused();
+    }
+
+    await page.goto(app.origin + paths.deal);
+    await expect(summary(page)).toBeVisible({ timeout: 5_000 });
+    await expect(page.locator("#overviewNote")).toBeEnabled({ enabled: !readOnly });
+    await expect(page.locator("#activityNote")).toBeEnabled({ enabled: !readOnly });
+    await expect(page.locator("#activityNoteForm button[type=submit]")).toBeEnabled({ enabled: !readOnly });
+    await expect(page.locator("#activityNoteStatus")).toHaveText(
+      readOnly ? "Changes are not saved in read-only view." : "",
+    );
+    assert.deepEqual(errors, []);
+  });
+}

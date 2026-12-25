@@ -30,6 +30,9 @@ export type VerifySessionOptions = {
   signal?: AbortSignal | undefined;
 };
 
+/** Why a control that saves is off in a read-only session. */
+export const READ_ONLY_REASON = "Changes are not saved in read-only view.";
+
 export type TextDraft = {
   read(): string;
   write(text: string, options?: { evictOnFailure?: boolean | undefined }): void;

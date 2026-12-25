@@ -29,6 +29,9 @@ const words = (value: string) =>
 const containsName = (text: string, name: string) =>
 	Boolean(name) && ` ${text} `.includes(` ${name} `);
 
+export const quoteNames = (quote: string, name: string) =>
+	containsName(words(quote), words(name));
+
 const nameWords = (text: RawBuilder<unknown>) =>
 	sql`btrim(regexp_replace(lower(${text}), '[^[:alnum:]]+', ' ', 'g'))`;
 

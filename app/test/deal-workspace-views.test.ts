@@ -23,6 +23,7 @@ function render(
     engineSaves?: boolean;
     prospect?: boolean;
     pendingReason?: string;
+    readOnly?: boolean;
   } = {},
 ) {
   const { document } = new JSDOM().window;
@@ -66,6 +67,7 @@ function render(
     document,
     state,
     engineSignIn: () => options.engineMode,
+    isReadOnly: () => options.readOnly ?? false,
     planTours: () => true,
     canEditOwnDealStep: () => options.ownStep ?? false,
     canAddDealDate: () => options.canAddDate ?? false,
@@ -358,4 +360,14 @@ test("update and local step forms keep their separate labels, fields, and draft 
   required(step, "#detailUpdateDateHint[hidden]");
   assert.equal(step.querySelector("#dealStepRepeat"), null);
   assert.equal(text(required(step, 'button[type="submit"]')), "Save next step");
+});
+
+test("a read-only session keeps the deal note but turns the box off and says why", () => {
+  const note = (readOnly: boolean) => {
+    const form = required(render({ email_follow_ups: [], next_deal_saves: true }, { readOnly }), "#overviewNoteForm");
+    const box = required<HTMLTextAreaElement>(form, "#overviewNote");
+    return [box.value, box.disabled, required(form, "#overviewNoteStatus").textContent];
+  };
+  assert.deepEqual(note(false), ["Demo unsaved note", false, ""]);
+  assert.deepEqual(note(true), ["Demo unsaved note", true, "Changes are not saved in read-only view."]);
 });
