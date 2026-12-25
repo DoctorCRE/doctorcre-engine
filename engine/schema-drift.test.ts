@@ -132,6 +132,8 @@ test("the party referral migration upgrades an old catalog twice with zero drift
 				"schema/add-relationships-introductions.sql",
 				"-f",
 				"schema/add-relationships-referrals.sql",
+				"-f",
+				"schema/fix-merge-party-territory-reviews.sql",
 			]);
 			assert.deepEqual(await drift(connectionString), {
 				code: 0,
@@ -215,6 +217,38 @@ test("the referrals migration upgrades an old catalog twice with zero drift", ()
 				stderr: "",
 			});
 		}
+	}));
+
+test("the territory review merge migration upgrades an old catalog twice with zero drift", () =>
+	onCopy(async ({ db, connectionString }) => {
+		await db.query(`
+			create or replace function merge_party(duplicate uuid, survivor uuid) returns void
+			language plpgsql security definer as $$ begin null; end $$;
+			alter function merge_party(uuid, uuid) set search_path = next, pg_temp;
+		`);
+		const before = await drift(connectionString);
+		assert.equal(before.code, 1);
+		assert.match(before.stdout, /Changed: next\.merge_party\(uuid, uuid\)/);
+		for (const _ of [1, 2]) {
+			await run("psql", [
+				"-X",
+				"-d",
+				connectionString,
+				"-f",
+				"schema/fix-merge-party-territory-reviews.sql",
+			]);
+			assert.deepEqual(await drift(connectionString), {
+				code: 0,
+				stdout: "",
+				stderr: "",
+			});
+		}
+		const { rows } = await db.query(
+			`select
+				has_function_privilege('public', 'next.merge_party(uuid, uuid)', 'execute') as anyone,
+				has_function_privilege('engine', 'next.merge_party(uuid, uuid)', 'execute') as engine`,
+		);
+		assert.deepEqual(rows, [{ anyone: false, engine: true }]);
 	}));
 
 test("a dropped table, a changed column or policy and an extra table are each reported", () =>
