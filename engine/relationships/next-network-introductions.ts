@@ -1,5 +1,7 @@
-import { sql, type Transaction } from "kysely";
+import { type RawBuilder, sql, type Transaction } from "kysely";
 import { z } from "zod";
+import type { Partner } from "../../shared/directory.ts";
+import type { Named } from "../../shared/relationships-core.ts";
 import { authoredRanges, mailRevision } from "../activity/mail-task.ts";
 import { Refusal } from "../answer.ts";
 import { completeJudgment } from "../doc-queue.ts";
@@ -67,9 +69,7 @@ export function filedIntroductionRanges({
 	return end ? [{ start: 0, end }] : [];
 }
 
-const filedSource = sql`
-	from email e
-	join email_mailbox m on m.activity_id = e.activity_id and m.user_id = ${ACTING_USER}
+const filing = sql`
 	join activity a on a.id = e.activity_id
 	join lateral (
 		select min(link.deal_id::text)::uuid as id from activity_about link
@@ -199,7 +199,9 @@ export async function recordFiledIntroduction(
 		rows: [mail],
 	} =
 		await sql<FiledMail>`select ${filedFields}, ${mailRevision(sql.ref("e.activity_id"), ACTING_USER)} as revision
-		${filedSource} where e.activity_id = ${proof.activity_id} for share of e`.execute(
+		from email e
+		join email_mailbox m on m.activity_id = e.activity_id and m.user_id = ${ACTING_USER}
+		${filing} where e.activity_id = ${proof.activity_id} for share of e`.execute(
 			tx,
 		);
 	if (!mail) {
@@ -234,18 +236,46 @@ export async function recordFiledIntroduction(
 	return { found: updated.numUpdatedRows === 1n };
 }
 
-const jobSource = sql`${filedSource}
-	join doc_judgment_job j on j.activity_id = e.activity_id and j.owner_user_id = m.user_id
-		and j.kind = 'introduction' and j.state = 'answered'
+const claimSource = sql`
+	from doc_judgment_job j
+	join email e on e.activity_id = j.activity_id and j.kind = 'introduction' and j.state = 'answered'
+	${filing}
+	join app_user mailbox on mailbox.id = j.owner_user_id
 	cross join lateral (select j.result->'introductions'->0 as entry) finding
+	left join party vendor on vendor.id = (entry->>'vendor_id')::uuid
+	left join party introduced on introduced.id = (entry->>'introduced_party_id')::uuid
 	cross join lateral (select case when e.conversation_id is not null then
 		md5('filed-introduction:' || jsonb_build_array(e.conversation_id, entry->>'vendor_id',
-			entry->>'made_by', entry->>'introduced_party_id')::text)::uuid end as attribution_id) thread`;
+			entry->>'made_by', entry->>'introduced_party_id')::text)::uuid end as attribution_id) thread
+	left join lateral (
+		select i.id from introduction i where i.confirmed
+			and (i.id = thread.attribution_id or (i.vendor_id::text = entry->>'vendor_id' and i.made_by = entry->>'made_by'
+			and i.introduced_party_id::text = entry->>'introduced_party_id'
+			and (i.introduced_on is null or i.introduced_on = sent.date)))
+		order by i.id limit 1
+	) recorded on true
+	left join introduction_dismissal dismissal on dismissal.activity_id = e.activity_id
+		and dismissal.vendor_id::text = entry->>'vendor_id' and dismissal.made_by = entry->>'made_by'
+		and dismissal.introduced_party_id::text = entry->>'introduced_party_id'`;
+
+const claimFields = sql`${filedFields}, j.id, j.activity_id, j.result, mailbox.slug as mailbox_partner,
+	jsonb_build_object('id', vendor.id, 'name', vendor.name) as vendor,
+	jsonb_build_object('id', introduced.id, 'name', introduced.name) as introduced_party,
+	thread.attribution_id, recorded.id as recorded_id, dismissal.activity_id is not null as dismissed`;
+
+/** Neither recorded as an introduction nor dismissed. */
+export const undecided = sql`(recorded.id is null and dismissal.activity_id is null)`;
 
 type Candidate = FiledMail & {
 	id: string;
+	activity_id: string;
 	result: unknown;
+	mailbox_partner: Partner;
+	vendor: Named;
+	introduced_party: Named;
 	attribution_id: string | null;
+	recorded_id: string | null;
+	dismissed: boolean;
 };
 
 function review(mail: Candidate) {
@@ -268,6 +298,7 @@ function review(mail: Candidate) {
 		: mail.client;
 	if (!person) return;
 	return {
+		mail,
 		fields,
 		suggestion: {
 			id: mail.id,
@@ -295,11 +326,18 @@ export function isIntroductionRecord(
 	);
 }
 
-const unresolved = sql`not exists (select from introduction i where i.confirmed
-	and (i.id = thread.attribution_id or (i.vendor_id::text = entry->>'vendor_id' and i.made_by = entry->>'made_by'
-	and i.introduced_party_id::text = entry->>'introduced_party_id'
-	and (i.introduced_on is null or i.introduced_on = sent.date))))`;
+/** The introductions still supported by their emails, newest first, from both partners' mailboxes. */
+export async function readMailClaims(
+	tx: Transaction<DB>,
+	matches: RawBuilder<unknown>,
+) {
+	const { rows } = await sql<Candidate>`select ${claimFields} ${claimSource}
+		where jsonb_array_length(j.result->'introductions') = 1 and ${matches}
+		order by a.happened_at desc, j.id`.execute(tx);
+	return rows.flatMap((mail) => review(mail) ?? []);
+}
 
+/** Only the partner's own mailbox holds back their vendor suggestions. */
 export async function pendingIntroductionPairs(
 	tx: Transaction<DB>,
 	pairs: readonly { key: string; first: string[]; second: string[] }[],
@@ -309,12 +347,12 @@ export async function pendingIntroductionPairs(
 			select * from jsonb_to_recordset(${JSON.stringify(pairs)}::jsonb)
 				as pair(key text, first text[], second text[])
 		)
-		select ${filedFields}, j.id, j.result, pair.key as pair_key ${jobSource}
+		select ${claimFields}, pair.key as pair_key ${claimSource}
 		join pairs pair on (
 			(entry->>'vendor_id' = any(pair.first) and entry->>'introduced_party_id' = any(pair.second))
 			or (entry->>'vendor_id' = any(pair.second) and entry->>'introduced_party_id' = any(pair.first))
 		)
-		where j.owner_user_id = ${ACTING_USER} and ${unresolved}`.execute(tx);
+		where j.owner_user_id = ${ACTING_USER} and ${undecided}`.execute(tx);
 	return new Set(rows.filter(review).map((mail) => mail.pair_key));
 }
 
@@ -327,29 +365,25 @@ export async function readFiledIntroductions(
 		kind === "deal"
 			? sql`d.id = ${id}`
 			: sql`(${id}::text in (entry->>'vendor_id', entry->>'introduced_party_id', entry->>'introduced_by_user_id'))`;
-	const { rows } =
-		await sql<Candidate>`select ${filedFields}, j.id, j.result ${jobSource}
-		where ${matches} and ${unresolved}
-		order by a.happened_at desc, j.id limit 25`.execute(tx);
-	const suggestions = rows.flatMap((mail) => review(mail)?.suggestion ?? []);
-	return { suggestions };
+	const claims = await readMailClaims(tx, sql`${matches} and ${undecided}`);
+	return { suggestions: claims.slice(0, 25).map((claim) => claim.suggestion) };
 }
 
-export async function confirmFiledIntroduction(
-	tx: Transaction<DB>,
-	request: { id: string; version: string },
-) {
-	const {
-		rows: [mail],
-	} =
-		await sql<Candidate>`select ${filedFields}, j.id, j.result, thread.attribution_id ${jobSource}
-		where j.id = ${request.id} for share of j`.execute(tx);
-	if (!mail) throw notFound();
-	const candidate = review(mail);
-	if (!candidate || candidate.suggestion.version !== request.version)
-		throw new SaveRefusal(new Refusal(409, "version_conflict"));
-	const { quote: _quote, ...fields } = candidate.fields;
-	const { vendor_id, introduced_party_id, made_by } = fields;
+/** Reads a claim again under its vendor's lock. Row security lets the other partner read a judgment but never lock it. */
+export async function lockMailClaim(tx: Transaction<DB>, id: string) {
+	const read = async () => {
+		const {
+			rows: [mail],
+		} =
+			await sql<Candidate>`select ${claimFields} ${claimSource} where j.id = ${id}`.execute(
+				tx,
+			);
+		if (!mail) throw notFound();
+		return review(mail);
+	};
+	const found = await read();
+	if (!found) return;
+	const { vendor_id, introduced_party_id } = found.fields;
 	// Take the same party locks and vendor lock as the existing introduction trigger.
 	await sql`select from party where id in (${vendor_id}, ${introduced_party_id}) order by id limit 2 for key share`.execute(
 		tx,
@@ -357,33 +391,23 @@ export async function confirmFiledIntroduction(
 	await sql`select pg_advisory_xact_lock(hashtextextended('introduction:' || ${vendor_id}::uuid::text, 0))`.execute(
 		tx,
 	);
-	const recorded = await tx
-		.selectFrom("introduction")
-		.select("id")
-		.where("confirmed", "=", true)
-		.where(({ eb, or, and }) =>
-			or([
-				...(mail.attribution_id ? [eb("id", "=", mail.attribution_id)] : []),
-				and([
-					eb("vendor_id", "=", vendor_id),
-					eb("introduced_party_id", "=", introduced_party_id),
-					eb("made_by", "=", made_by),
-					or([
-						eb("introduced_on", "is", null),
-						eb("introduced_on", "=", mail.date),
-					]),
-				]),
-			]),
-		)
-		.orderBy("id")
-		.executeTakeFirst();
-	if (recorded) return { introduction_id: recorded.id };
+	return read();
+}
+
+type MailClaim = NonNullable<ReturnType<typeof review>>;
+
+/** Call under the vendor's lock. */
+export async function recordMailClaim(
+	tx: Transaction<DB>,
+	{ mail, fields: { quote: _quote, ...fields } }: MailClaim,
+) {
+	if (mail.recorded_id) return mail.recorded_id;
 	const { id } = await tx
 		.insertInto("introduction")
 		.values({
 			...fields,
 			...(mail.attribution_id && { id: mail.attribution_id }),
-			maker_client_role: made_by === "client" ? "client" : null,
+			maker_client_role: fields.made_by === "client" ? "client" : null,
 			introduced_on: mail.date,
 			source_job_id: mail.id,
 			confirmed: true,
@@ -391,5 +415,19 @@ export async function confirmFiledIntroduction(
 		})
 		.returning("id")
 		.executeTakeFirstOrThrow();
-	return { introduction_id: id };
+	return id;
+}
+
+export async function confirmFiledIntroduction(
+	tx: Transaction<DB>,
+	request: { id: string; version: string },
+) {
+	const claim = await lockMailClaim(tx, request.id);
+	if (
+		!claim ||
+		claim.mail.dismissed ||
+		claim.suggestion.version !== request.version
+	)
+		throw new SaveRefusal(new Refusal(409, "version_conflict"));
+	return { introduction_id: await recordMailClaim(tx, claim) };
 }
