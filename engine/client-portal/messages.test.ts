@@ -7,7 +7,7 @@ import {
 } from "../deals/client-portal/messages.ts";
 import { readHomeUpdates } from "../home-inbox-reviews-updates.ts";
 import { nextPartnerRead } from "../next-connection.ts";
-import { copyTest, readSchema } from "../test-copy.ts";
+import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import type { PortalViewer } from "./home.ts";
 import {

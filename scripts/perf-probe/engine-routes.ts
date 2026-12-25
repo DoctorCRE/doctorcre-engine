@@ -16,6 +16,15 @@ import { failureKind } from "../../engine/failure.ts";
 import { readSchema } from "../../engine/test-copy.ts";
 import { closeTestPools } from "../../engine/test-pool.ts";
 import { partnerApp } from "../../engine/worker.ts";
+import {
+	coverageBook,
+	originReviewPage,
+} from "../../shared/relationships-coverage.ts";
+import { introBook } from "../../shared/relationships-intro.ts";
+import { recordBody } from "../../shared/relationships-record.ts";
+import { refBook } from "../../shared/relationships-ref.ts";
+import { reviewPage } from "../../shared/relationships-review.ts";
+import { teamBook } from "../../shared/relationships-team.ts";
 import { asAdmin, loadNextSection, withSnapshot } from "../test-database.ts";
 
 const appOrigin = "https://app.example.test";
@@ -85,6 +94,72 @@ const routes = {
 		list: { path: "/vendors", reads: /\b(party_role|vendor_vertical)\b/ },
 		summary: { path: "/vendors/summary", reads: /\b(party_role|role)\b/ },
 	},
+	relationships: {
+		seats: {
+			path: "/relationships/book?view=team&mode=seats",
+			reads: /\b(deal|deal_state|deal_service_answer)\b/,
+			verify: (body: Buffer) => {
+				const { groups } = teamBook.parse(JSON.parse(body.toString()));
+				assert.equal(groups.find(({ state }) => state === "open")?.count, 80);
+				assert(groups.some(({ rows }) => rows.length > 0));
+			},
+		},
+		targets: {
+			path: "/relationships/book?view=intro&mode=targets",
+			reads: /\b(party|deal|introduction|activity)\b/,
+			verify: (body: Buffer) => {
+				const { groups, total } = introBook.parse(JSON.parse(body.toString()));
+				assert.equal(total, 260);
+				assert(groups.some(({ rows }) => rows.length > 0));
+			},
+		},
+		sources: {
+			path: "/relationships/book?view=ref&mode=sources&include_contacts=1",
+			reads: /\b(party|deal|deal_origin|activity)\b/,
+			verify: (body: Buffer) => {
+				const { groups, total } = refBook.parse(JSON.parse(body.toString()));
+				assert.equal(total, 11);
+				const contact = groups.find(({ kind }) => kind === "contact")?.rows[0];
+				assert.equal(contact?.party.id, fixtureId("source", 1));
+			},
+		},
+		record: {
+			path: `/relationships/decision?view=team&context=deal&form=record&node=deal:${deal}`,
+			reads: /\b(deal|deal_state|deal_party|next_step)\b/,
+			verify: (body: Buffer) => {
+				const record = recordBody.parse(JSON.parse(body.toString()).body);
+				assert.equal(record.context, "deal");
+				assert.equal(record.origin.deal.id, deal);
+				assert.equal(record.seats.length, 2);
+				assert(
+					record.roster.some(
+						({ id, role }) => id === client && role === "client",
+					),
+				);
+			},
+		},
+		coverage: coverageRoute(20, "&owner=joe"),
+		"coverage-scaled": coverageRoute(40),
+		origins: {
+			path: "/relationships/review?mode=origins",
+			reads: /\b(deal|deal_origin|introduction)\b/,
+			verify: (body: Buffer) => {
+				const page = originReviewPage.parse(JSON.parse(body.toString()));
+				assert.equal(page.remaining, 99);
+				assert.equal(page.item?.origin.kind, "unanswered");
+			},
+		},
+		claims: {
+			path: "/relationships/review?mode=claims",
+			reads: /\b(doc_judgment_job|app_user)\b/,
+			verify: (body: Buffer) => {
+				const page = reviewPage.parse(JSON.parse(body.toString()));
+				assert.equal(page.remaining, 1);
+				assert.equal(page.item?.id, fixtureId("claim", 1));
+				assert.equal(page.item.mailbox_partner, "dell");
+			},
+		},
+	},
 	calendar: {
 		meetings: {
 			path: "/calendar/meetings?from=2026-01-19&to=2026-02-01",
@@ -142,6 +217,30 @@ function fixtureId(kind: string, n: number) {
 	return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20)}`;
 }
 
+function coverageRoute(seats: number, filter = ""): Route {
+	return {
+		path: `/relationships/book?view=team&mode=coverage&kind=attorney${filter}`,
+		reads: /\b(deal|deal_state|party_territory|deal_service_answer)\b/,
+		verify: (body) => {
+			const page = coverageBook.parse(JSON.parse(body.toString()));
+			assert.deepEqual(
+				page.firms,
+				Array.from({ length: 10 }, (_, i) => ({
+					firm: {
+						id: fixtureId("party", 201 + i),
+						name: `Example party ${201 + i}`,
+					},
+					seats_dependent: seats,
+					seats_lost_if_excluded: 0,
+				})),
+			);
+			assert.equal(page.total, 10);
+			assert.deepEqual(page.impact, { lost: 0, already_empty: 0, deals: [] });
+			assert.equal(page.next_cursor, null);
+		},
+	};
+}
+
 function binding(url: string, user: string) {
 	const login = new URL(url);
 	login.username = user;
@@ -149,7 +248,7 @@ function binding(url: string, user: string) {
 	return { connectionString: login.href };
 }
 
-async function seed(url: string) {
+async function seed(url: string, relationships: boolean) {
 	const db = new pg.Client({
 		connectionString: url,
 		options: "-c TimeZone=UTC",
@@ -171,6 +270,14 @@ async function seed(url: string) {
 		await db.query(
 			await readFile(new URL("engine-fixture.sql", import.meta.url), "utf8"),
 		);
+		if (relationships) {
+			await db.query(
+				await readFile(
+					new URL("relationships-fixture.sql", import.meta.url),
+					"utf8",
+				),
+			);
+		}
 	} finally {
 		await db.end();
 	}
@@ -288,6 +395,7 @@ async function trace(
 		});
 		assert(!explainFailed, "EXPLAIN failed in the route transaction");
 		const bytes = Buffer.from(await response.arrayBuffer());
+		if (route.verify) assert.equal(response.status, 200, route.path);
 		if (response.ok) route.verify?.(bytes);
 		return {
 			status: response.status,
@@ -388,10 +496,10 @@ async function measure(url: string, groups: Group[], loginNames: Logins) {
 	return report;
 }
 
-async function main() {
-	const { values } = parseArgs({ options: { groups: { type: "string" } } });
-	const groups = values.groups?.split(",") ?? Object.keys(routes);
-	assert(groups.every(isGroup), "Unknown Engine performance group");
+async function measureSnapshot(
+	groups: Group[],
+	report: Awaited<ReturnType<typeof measure>>,
+) {
 	await withSnapshot(async (url, name) => {
 		const reader = `perf_${name.slice(-32)}_read`;
 		const writer = `perf_${name.slice(-32)}_writer`;
@@ -413,15 +521,25 @@ async function main() {
 				alter role ${reader} in database "${name}" set jit_inline_above_cost = -1;
 				alter role ${reader} in database "${name}" set jit_optimize_above_cost = -1`,
 			);
-			await seed(url);
-			process.stdout.write(
-				`${JSON.stringify(await measure(url, groups, logins))}\n`,
-			);
+			await seed(url, groups.includes("relationships"));
+			Object.assign(report, await measure(url, groups, logins));
 		} finally {
 			await closeTestPools(name);
 			await asAdmin(`drop role if exists ${reader}, ${writer}, ${auth}`);
 		}
 	});
+}
+
+async function main() {
+	const { values } = parseArgs({ options: { groups: { type: "string" } } });
+	const groups = values.groups?.split(",") ?? Object.keys(routes);
+	assert(groups.every(isGroup), "Unknown Engine performance group");
+	const base = groups.filter((group) => group !== "relationships");
+	const report = {};
+	if (base.length) await measureSnapshot(base, report);
+	if (groups.includes("relationships"))
+		await measureSnapshot(["relationships"], report);
+	process.stdout.write(`${JSON.stringify(report)}\n`);
 }
 
 await main().catch((error: unknown) => {

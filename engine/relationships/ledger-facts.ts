@@ -132,7 +132,7 @@ const answeredUs = sql`(
 	where ${uniqueAddressOwner(sql.ref("pe.address"), sql.ref("pe.party_id"))}
 )`;
 
-/** Everyone credited, named on a deal, offered or introduced, and every vendor we know or have heard from. */
+/** A deal roster is a listing. Source activity and vendors at Building or stronger belong in the ledger. */
 export const readMatchingSources = (
 	db: Transaction<DB>,
 	{ q, kind, owner, include_contacts }: RefBookQuery,

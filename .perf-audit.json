@@ -190,6 +190,77 @@
 					}
 				}
 			},
+			"relationships": {
+				"watchPaths": [
+					"engine/relationships/**",
+					"engine/contact-holds.ts",
+					"engine/activity/mail-task.ts",
+					"engine/calendar/scheduling.ts",
+					"engine/deals/next-board.ts",
+					"engine/deals/next-read.ts",
+					"engine/deals/plan-read.ts",
+					"engine/deals/service-needs.ts",
+					"engine/deals/shared.ts"
+				],
+				"routes": {
+					"seats": {
+						"maxDriverCalls": 8,
+						"maxGzipBytes": 2250,
+						"requireJitOff": true,
+						"maxSharedBuffers": 7500,
+						"maxSubplanLoops": 120
+					},
+					"targets": {
+						"maxDriverCalls": 15,
+						"maxGzipBytes": 1950,
+						"requireJitOff": true,
+						"maxSharedBuffers": 11000,
+						"maxSubplanLoops": 300
+					},
+					"sources": {
+						"maxDriverCalls": 10,
+						"maxGzipBytes": 760,
+						"requireJitOff": true,
+						"maxSharedBuffers": 1250,
+						"maxSubplanLoops": 300
+					},
+					"record": {
+						"maxDriverCalls": 12,
+						"maxGzipBytes": 750,
+						"requireJitOff": true,
+						"maxSharedBuffers": 245,
+						"maxSubplanLoops": 6
+					},
+					"coverage": {
+						"maxDriverCalls": 11,
+						"maxGzipBytes": 560,
+						"requireJitOff": true,
+						"maxSharedBuffers": 7500,
+						"maxSubplanLoops": 120
+					},
+					"coverage-scaled": {
+						"maxDriverCalls": 11,
+						"maxGzipBytes": 560,
+						"requireJitOff": true,
+						"maxSharedBuffers": 7500,
+						"maxSubplanLoops": 120
+					},
+					"origins": {
+						"maxDriverCalls": 9,
+						"maxGzipBytes": 390,
+						"requireJitOff": true,
+						"maxSharedBuffers": 510,
+						"maxSubplanLoops": 120
+					},
+					"claims": {
+						"maxDriverCalls": 7,
+						"maxGzipBytes": 520,
+						"requireJitOff": false,
+						"maxSharedBuffers": 75,
+						"maxSubplanLoops": 8
+					}
+				}
+			},
 			"calendar": {
 				"watchPaths": [
 					"engine/calendar/**",

@@ -20,9 +20,13 @@ import type {
 } from "../../shared/relationships-team.ts";
 import { Refusal } from "../answer.ts";
 import type { DB } from "../next-database.d.ts";
-import { notExcluded, readCandidates } from "./candidates.ts";
+import {
+	candidatesFrom,
+	notExcluded,
+	readCandidateFactsForSeats,
+} from "./candidates.ts";
 import { readNextUnanswered, readOrigins, readOriginTotals } from "./origin.ts";
-import { readSeatRecords } from "./team-seats.ts";
+import { readSeatRecords, type SeatKey } from "./team-seats.ts";
 
 const PAGE_SIZE = 50;
 const invalid = () => new Refusal(400, "invalid_field_value");
@@ -40,19 +44,28 @@ async function readCoveredSeats(
 	db: Transaction<DB>,
 	{ kind, owner }: CoverageBookQuery,
 ): Promise<CoveredSeat[]> {
-	const covered: CoveredSeat[] = [];
-	for (const { seat } of await readSeatRecords(db)) {
-		if (!needsProvider.has(seat.state)) continue;
-		if (kind && seat.service !== kind) continue;
-		if (owner && seat.owner !== owner) continue;
-		const { shown, rest } = await readCandidates(
-			db,
-			{ deal_id: seat.deal.id, service: seat.service },
-			{ people: [], firms: [] },
+	const seats = (await readSeatRecords(db)).filter(
+		({ seat }) =>
+			needsProvider.has(seat.state) &&
+			(!kind || seat.service === kind) &&
+			(!owner || seat.owner === owner),
+	);
+	const keys = seats.map(({ seat }) => ({
+		deal_id: seat.deal.id,
+		service: seat.service,
+	}));
+	const keyOf = ({ deal_id, service }: SeatKey) => `${deal_id}:${service}`;
+	const facts = Map.groupBy(await readCandidateFactsForSeats(db, keys), keyOf);
+	return seats.map(({ seat }) => {
+		const rows = facts.get(
+			keyOf({ deal_id: seat.deal.id, service: seat.service }),
 		);
-		covered.push({ seat, names: [...shown, ...rest] });
-	}
-	return covered;
+		const { shown, rest } = candidatesFrom(rows ?? [], {
+			people: [],
+			firms: [],
+		});
+		return { seat, names: [...shown, ...rest] };
+	});
 }
 
 /** Finds seats and firms before anyone is left out, so a seat an exclusion empties stays found. */

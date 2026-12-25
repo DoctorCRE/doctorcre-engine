@@ -27,7 +27,7 @@ Use the partners' words when a record or action is named. See [business record b
 - **Knows, can introduce.** An existing relationship and an offer or possibility of arranging contact, respectively. Neither alone records a completed introduction.
 - **Track record.** Observed work, including deal involvement and its evidence.
 - **Service seat.** One service a deal needs, such as a lender or an attorney, and what the client said about filling it. A deal has one seat for each service, however many steps need it.
-- **Offer.** The one to three provider names given to a client at one time for a service seat. Each name keeps the firm it had that day.
+- **Offer.** Provider names given together to a client for a service seat, with their firms at the time.
 - **Deal origin.** How a deal came to the partners: referred, returning, direct, unknown or disputed. Unanswered means nobody has said yet.
 - **Source.** The person or firm that referred a deal. Only a confirmed referral on the deal's current client earns credit.
 - **Returning client.** A client who had an earlier deal with the partners. It explains a deal's origin and credits nobody.
@@ -40,7 +40,7 @@ Use the partners' words when a record or action is named. See [business record b
 - **Deal kind.** The kind of transaction, such as leasing or purchase.
 - **Deal reason.** The business reason for the engagement, such as renewal.
 - **Deal owner.** The partner responsible for that deal. Distinct from the account owner and a step assignee.
-- **ETL.** The partners' word for the signed client representation agreement (the exclusive tenant representation letter). Say ETL on screens and in messages, never ERA or "representation agreement". Records keep the internal names `representation`, `representation_agreement` and `signed_representation_agreement`.
+- **ETL.** The partners' word for the signed exclusive tenant representation letter. Say ETL on screens and in messages.
 - **Local deal.** A deal whose client is outside a current national account membership. Geography alone does not establish the lane.
 - **Phase.** The deal's progress through the brokerage process.
 - **Deal board, deal page.** The board compares deals by phase. The deal page is the workspace for one deal.
