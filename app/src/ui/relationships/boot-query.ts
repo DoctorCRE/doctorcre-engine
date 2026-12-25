@@ -1,12 +1,14 @@
+import type { View } from "../../../../shared/relationships-core-wire.ts";
+
 const EARLIER_VIEW: Readonly<Record<string, string>> = { intro: "map", ref: "referrals" };
 
 /** The view this address opens on the new page, or null when it opens the earlier one. */
-export function mapView(search: string): "team" | "intro" | null {
+export function mapView(search: string): View | null {
   const params = new URLSearchParams(search);
   if (params.size === 0) return "team";
   if (params.has("step") || params.has("activity")) return null;
   const view = params.get("view");
-  return view === "team" || view === "intro" ? view : null;
+  return view === "team" || view === "intro" || view === "ref" ? view : null;
 }
 
 /** The query the earlier page reads for this address, or null when only Deal team can answer it. */

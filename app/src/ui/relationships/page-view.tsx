@@ -2,7 +2,7 @@ import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-qu
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { z } from "zod";
-import type { Decision, Exclusions, PartySubject, Subject } from "../../../../shared/relationships-core-wire.ts";
+import type { Decision, Exclusions, PartySubject, Subject, View } from "../../../../shared/relationships-core-wire.ts";
 import { updatedLabel } from "../js/auto-refresh.ts";
 import { BUSINESS_TIME_ZONE } from "../js/business-date.ts";
 import { privateSession } from "../js/private-session.ts";
@@ -13,7 +13,6 @@ import { recordId } from "./wire.ts";
 
 /** Every read's key starts here, so one refresh reaches them all. */
 export const everything = ["relationships"] as const;
-export type MapView = "team" | "intro";
 
 const keptView = z.object({
   scroll: z.record(z.string(), z.number()),
@@ -94,12 +93,31 @@ export type PageProps = {
   refresh: () => Promise<unknown>;
 };
 
-/** The tab's panel. `place` says whether a narrow screen shows the list or one record. */
-export function Panel({ view, place, children }: { view: MapView; place?: "list" | "record"; children: ReactNode }) {
+/** What one address has open. Going anywhere else closes it. */
+export function useOpened<Opened>(turn: number) {
+  const [held, setHeld] = useState<{ turn: number; opened: Opened } | null>(null);
+  const open = (opened: Opened | null) => setHeld(opened && { turn, opened });
+  return [held?.turn === turn ? held.opened : null, open] as const;
+}
+
+const FILTERS: Readonly<Record<View, string>> = {
+  team: "Seat filters",
+  intro: "Target filters",
+  ref: "Source filters",
+};
+
+/** The tab's panel. `place` says what a narrow screen shows in place of the list. */
+export function Panel({
+  view,
+  place,
+  children,
+}: {
+  view: View;
+  place?: "list" | "record" | "coverage";
+  children: ReactNode;
+}) {
   useEffect(() => {
-    document
-      .getElementById("relationshipsFilters")
-      ?.setAttribute("aria-label", view === "intro" ? "Target filters" : "Seat filters");
+    document.getElementById("relationshipsFilters")?.setAttribute("aria-label", FILTERS[view]);
   }, [view]);
   return (
     <div className="rmap" id="rmapPanel" role="tabpanel" aria-labelledby={`tab-${view}`} data-place={place}>
@@ -161,7 +179,7 @@ export function RoleChoice({
   failure,
   none,
 }: {
-  view: MapView;
+  view: View;
   party: string;
   roles: readonly PartySubject["context"][];
   headlineOf: (about: PartySubject, signal: AbortSignal) => Promise<string>;
@@ -215,7 +233,7 @@ export function RoleChoice({
 
 /** One record compared twice: with everybody, and with whoever is left out. */
 export function useDecision<About extends Subject, Body>(
-  view: MapView,
+  view: View,
   about: About | null,
   excluded: Exclusions,
   decide: (about: About, left: Exclusions, signal: AbortSignal) => Promise<Decision<Body>>,
@@ -293,7 +311,7 @@ export const Pending = ({
 
 /** Loads as many pages as the history entry had, so its scroll and focus have somewhere to land. */
 export function useBook<Filters extends object, Page extends { next_cursor: string | null }>(
-  view: MapView,
+  view: View,
   filters: Filters,
   read: (filters: Filters & { cursor: string }, signal: AbortSignal) => Promise<Page>,
   { kept, pages }: Pick<Here, "kept" | "pages">,

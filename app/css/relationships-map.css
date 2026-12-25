@@ -1,4 +1,4 @@
-/* Relationships, Deal team and Introductions: layout only, on css/tokens.css and css/primitives.css.
+/* Relationships, Deal team, Introductions and Referrals: layout only, on css/tokens.css and css/primitives.css.
  *
  * Wide screens show the list, one record and its evidence side by side, and each column scrolls inside itself.
  * Narrower screens show the list or one record, and evidence opens in a dialog. A phone scrolls the page and uses bottom sheets.
@@ -10,10 +10,11 @@
 .rmap-host { display: grid; flex: 1; min-block-size: 0; }
 .rmap-tabs { display: flex; gap: var(--space-1); }
 #appToolsSlot > #relationshipsFilters { flex: 1; flex-wrap: nowrap; }
+#appToolsSlot .rmap-mode { flex: none; margin: 0; border: 0; }
 #appToolsSlot .rmap-search { flex: 0 1 260px; min-inline-size: 0; max-inline-size: none; }
 
 .rmap { display: grid; grid-template-columns: minmax(0, 1fr); min-block-size: 0; min-inline-size: 0; }
-.rmap[data-place="record"] > .rmap-rail { display: none; }
+.rmap:is([data-place="record"], [data-place="coverage"]) > .rmap-rail { display: none; }
 .rmap :is(h2, h3, h4, p, ul, dl, dd), .rmap-sheet :is(h2, h3, p, ul, dl, dd) { margin: 0; }
 .rmap ul { padding: 0; list-style: none; }
 .rmap :is(h2, h3, h4) { font-size: inherit; line-height: inherit; font-weight: var(--font-weight-strong); }
@@ -38,7 +39,7 @@
 .rmap-decision { display: grid; align-content: start; justify-items: start; gap: var(--space-3); min-inline-size: 0; min-block-size: 0; overflow: auto; padding: var(--space-3) var(--space-5) var(--space-6); overflow-wrap: anywhere; }
 .rmap-back { margin-inline-start: calc(-1 * var(--space-2)); }
 .rmap #rmapHeadline { font-size: var(--font-size-figure); line-height: var(--line-height-figure); letter-spacing: var(--tracking-figure); }
-.rmap :is(#rmapHeadline, #rmapCandidates, #rmapWays):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.rmap :is(#rmapHeadline, #rmapCandidates, #rmapWays, #rmapBrief):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .rmap-subject { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .rmap-limit { padding: var(--space-2) var(--space-3); border-radius: var(--radius-2); background-color: var(--fill); }
 .rmap-actions, .rmap-action { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
@@ -58,11 +59,37 @@
 .rmap-facts { display: grid; margin-inline: calc(-1 * var(--space-3)); }
 .rmap-fact { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--space-3); }
 .rmap-fact[aria-current="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
-.rmap-left-out { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-inline-size: 0; margin: 0; padding: 0; border: 0; }
-.rmap-left-out legend { padding: 0; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.rmap-left-out, .rmap-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+:is(.rmap-left-out, .rmap-chips) legend { padding: 0; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .rmap-left-out .v2-chip { white-space: normal; }
 .rmap-plain { display: grid; gap: var(--space-2); }
 .rmap-plain li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--space-3); }
+
+/* One source: three counts, what to say, 24 months in columns, and who their referrals led to. */
+.rmap-figures { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-6); }
+.rmap-figures dt { color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.rmap-figures dd { font-size: var(--font-size-title); line-height: var(--line-height-title); font-variant-numeric: tabular-nums; }
+.rmap-brief { display: grid; gap: var(--space-4); }
+.rmap-brief > li { display: grid; gap: var(--space-2); }
+.rmap-strip { --row: 14px; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1) var(--space-3); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--row); }
+.rmap-strip ul { display: grid; grid-template-rows: repeat(4, var(--row)); }
+.rmap-strip ol { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); margin: 0; padding: 0; list-style: none; border-block-end: 1px solid var(--line-2); }
+.rmap-strip ol > li[data-month$="-01"] { box-shadow: inset 1px 0 0 var(--line-2); }
+.rmap-strip ol span { display: grid; grid-template-rows: repeat(4, var(--row)); place-items: center; block-size: 100%; }
+.rmap-strip i { inline-size: 8px; block-size: 8px; background-color: var(--fg-1); }
+.rmap-strip [data-mark="referral"] { grid-row: 1; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.rmap-strip [data-mark="contact"] { grid-row: 2; border-radius: 50%; }
+.rmap-strip [data-mark="offer"] { grid-row: 3; clip-path: polygon(0 0, 100% 0, 50% 100%); }
+.rmap-strip [data-mark="outcome"] { grid-row: 4; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.rmap-strip p { display: flex; grid-column: 2; justify-content: space-between; }
+.rmap-months summary { inline-size: fit-content; border-radius: var(--radius-1); color: var(--fg-2); cursor: pointer; }
+.rmap-months summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.rmap-months ol { margin: var(--space-2) 0 0; padding: 0; list-style: none; color: var(--fg-2); }
+.rmap-lineage strong { border-radius: var(--radius-1); font-weight: var(--font-weight-medium); }
+.rmap-lineage strong:focus { outline: 2px solid var(--focus); outline-offset: 2px; }
+.rmap-branches { display: grid; gap: var(--space-2); margin-block-start: var(--space-2); }
+.rmap-branches > li { padding-inline-start: var(--space-3); border-inline-start: 1px solid var(--line-2); }
+
 .rmap-roles { display: grid; align-content: start; gap: var(--space-3); max-inline-size: 640px; padding: var(--space-5); }
 .rmap > .rmap-block { align-self: start; margin: var(--space-5); }
 
@@ -75,9 +102,9 @@
 .rmap-evidence-detail dt { color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 
 @media (min-width: 1200px) {
-  .rmap[data-place="record"] { grid-template-columns: 264px minmax(0, 1fr); }
+  .rmap:is([data-place="record"], [data-place="coverage"]) { grid-template-columns: 264px minmax(0, 1fr); }
   .rmap[data-place="record"]:has(> .rmap-evidence) { grid-template-columns: 264px minmax(0, 1fr) 320px; }
-  .rmap[data-place="record"] > .rmap-rail { display: block; border-inline-end: 1px solid var(--line-1); }
+  .rmap:is([data-place="record"], [data-place="coverage"]) > .rmap-rail { display: block; border-inline-end: 1px solid var(--line-1); }
 }
 /* Without the list on screen its filters have nothing to change. */
 @media (max-width: 1199px) {
@@ -129,10 +156,13 @@
   .rmap-rail h3 { position: static; }
   .rmap-decision { padding-inline: var(--space-4); }
   .rmap-subject { align-items: center; }
+  .rmap-months summary { padding-block: calc((var(--touch) - 1lh) / 2); }
   .rmap-decision a:not([class]) { display: inline-flex; align-items: center; min-block-size: var(--touch); }
 }
 @media (max-width: 640px) {
   #appToolsSlot > #relationshipsFilters { flex-wrap: wrap; }
+  #appToolsSlot .rmap-mode { flex: 1 1 100%; }
+  .rmap-mode > .v2-segment { flex: 1; }
   #appToolsSlot .rmap-search { flex-basis: 100%; }
   #appToolsSlot .rmap-narrow { flex: 1 1 0; max-inline-size: none; }
   .has-app-layout dialog.rmap-sheet {

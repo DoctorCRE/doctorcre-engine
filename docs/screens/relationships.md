@@ -4,7 +4,7 @@ Relationships shows who knows whom: vendors, clients, leads, deals and contacts,
 
 ## What a partner sees and does
 
-**Relationships** in the quick switcher opens **Deal team**. **Open full map** on a client or deal record opens Deal team there. On a lead record it opens Introductions. On a vendor record it opens the earlier page.
+**Relationships** in the quick switcher opens **Deal team**. **Open full map** on a client or deal record opens Deal team there. On a lead record it opens Introductions. On a vendor record it opens Referrals.
 
 ### Deal team
 
@@ -19,6 +19,8 @@ A seat opens with one sentence that says what to do, then the reason, any limit 
 Choosing a fact shows where it came from: the sentence, date, source, partner and any record that disagrees. A date nobody recorded reads **Date unknown**, and a suggested fact counts for nothing until a partner confirms it.
 
 A wide window shows the list, the seat and the evidence side by side. A narrower one shows the list or the seat and opens evidence in a dialog. A phone stacks each seat, uses bottom sheets and scrolls the page. Escape closes only the top sheet and returns to the button that opened it. Back restores the seat, search, filters, names left out, scroll position and focus.
+
+**Coverage** shows the same open seats by the firms they depend on, in place of one seat. It answers which seats would have nobody left if a firm or person were out. It uses the list's search, service and partner. Choosing an affected seat opens it, and Back returns to Coverage with the same names left out. Coverage saves nothing, and a shared link does not say who was left out.
 
 A person who is both a client and a vendor chooses which one to open. A link whose person, deal, role or service don't go together says so and offers **All seats**.
 
@@ -49,9 +51,33 @@ Every fact, open ask, answer and permission opens its evidence, as in Deal team.
 - **Before the Engine has Introductions:** the tab and its links open the earlier Network view.
 - **A failed refresh:** the target stays on screen, says it may be out of date and turns actions off until a refresh works.
 
+### Referrals
+
+Referrals answers what to say to someone who sends us deals, and what has moved between us.
+
+The list groups sources into **Vendors**, **Clients** and **Leads**, with the exact count of each. Each source names its owner, a vendor's level, its counts, the last referral and the last contact. A vendor known outside recorded calls and email reads **Off the system** in place of the last contact. Search finds a person or firm, and the list narrows by kind and by owner.
+
+**Offered**, **Chosen** and **Referred** are separate counts over all recorded deals, and are never added into a balance. **To confirm** beside Referred counts unanswered deals with evidence that names this source. A zero is shown.
+
+**Attribute origins** shows how many deals have no answer about where they came from, and opens them one at a time. A narrower window keeps it inside **Sources**, with search and filters.
+
+**Before the call** gives at most three lines, one each to thank, reply and check in, and each opens the evidence it rests on. After the call, **Thanked**, **Interested** or **Not now** saves only that answer and sends nothing. A saved answer appears under **Saved after calls**, newest first, with its evidence. On a vendor, **Off the system** says we keep in touch outside recorded calls and email. It replaces the last contact until a partner turns it off.
+
+**Last 24 months** marks the months with a referral, contact, offer or outcome, oldest first, each kind with its own shape and row. **Read month by month** gives the same months in words, and a screen reader hears them on the marks.
+
+**Where their referrals led** shows the deals a source sent, the clients behind them and the deals those clients sent in turn. A name already shown links back to its first place. Each deal counts once in the total.
+
+Back restores the source, search, filters, scroll position and focus. A person or firm with more than one role chooses which one to open.
+
+- **Read-only:** search, filters and evidence work. Every save is off and says why.
+- **Before the Engine has Referrals:** the tab and its links open the earlier Referrals view.
+- **A failed refresh:** the source stays on screen, says it may be out of date and turns saves off until a refresh works.
+- **Someone else saved first:** nothing is saved, and the page shows the latest saved answer and waits for another tap.
+- **A save whose reply was lost:** saving the same answer again repeats the first save.
+
 ### Earlier views
 
-**Referrals** opens the earlier page until its new view ships, and its **Deal team** link returns. Saved links to Network, Deal Teams, List and Referrals, links to a next step or an activity, and links that name a record without the new view also open the earlier page.
+Saved links to Network, Deal Teams, List and Referrals, links to a next step or an activity, and links that name a record without the new view open the earlier page. Its **Deal team** link returns.
 
 **Network** opens on category tiles on computers and phones. Tiles show counts for Clients, each recorded vendor type, and any other groups in the network. Pick a tile to see the records in that category with their type, location and connection count. Pick a record to center the map on it, or use **Centered on** to find a person by name. **← All categories** returns from the category list or the focused map and clears the chosen record from the address.
 
@@ -75,4 +101,4 @@ On a phone the views sit above the content and List rows read in two lines. Netw
 
 **Introductions found in email** shows explicit introductions from messages in your mailbox that are filed to a deal. Review who introduced whom, the deal and the exact words before confirming. Confirmation adds the connection to the shared network and keeps the quote in your mailbox.
 
-Keep the chosen record and the last successful result after a failed refresh and offer Retry. A signed-out view clears every record from the page. [Deal team checks](../../app/test/relationships-team-view.browser.ts) · [Introductions checks](../../app/test/relationships-intro-view.browser.ts) · [Spatial regressions](../../app/tests/regressions/relationships-spatial.e2e.ts)
+Keep the chosen record and the last successful result after a failed refresh and offer Retry. A signed-out view clears every record from the page. [Deal team checks](../../app/test/relationships-team-view.browser.ts) · [Introductions checks](../../app/test/relationships-intro-view.browser.ts) · [Referrals checks](../../app/test/relationships-ref-view.browser.ts) · [Spatial regressions](../../app/tests/regressions/relationships-spatial.e2e.ts)

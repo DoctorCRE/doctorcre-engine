@@ -1,6 +1,6 @@
-import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
-import { type MouseEvent, useCallback, useMemo, useRef } from "react";
-import type { Exclusions, Subject } from "../../../../shared/relationships-core-wire.ts";
+import { QueryClient, QueryClientProvider, useIsFetching, useQueryClient } from "@tanstack/react-query";
+import { lazy, type MouseEvent, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Exclusions, Subject, View } from "../../../../shared/relationships-core-wire.ts";
 import type { SeatRow } from "../../../../shared/relationships-team-wire.ts";
 import { createBoundedRoot } from "../error-boundary.tsx";
 import { mountAutoRefresh, mountLiveRefresh } from "../js/auto-refresh.ts";
@@ -13,13 +13,14 @@ import { createRelationshipsClient } from "./client.ts";
 import type { RelationshipsClient } from "./evidence-pane.tsx";
 import { IntroPage } from "./page-intro.tsx";
 import { Block, Retry, refusedAs } from "./page-parts.tsx";
+import { RefPage } from "./page-ref.tsx";
 import {
   everything,
   follow,
   type Go,
+  type Here,
   into,
   isReadOnly,
-  type MapView,
   nobody,
   type PageProps,
   Panel,
@@ -37,6 +38,8 @@ import {
 import { SeatFilterBar, type SeatPlace, SeatRail, seatKey } from "./rail.tsx";
 import { TeamDecision } from "./team.tsx";
 import { refusal } from "./wire.ts";
+
+const Coverage = lazy(() => import("./coverage.tsx"));
 
 const READ_LIMIT_MS = 30_000;
 
@@ -67,8 +70,7 @@ const TAB_STEP: Readonly<Record<string, (index: number) => number>> = {
   End: () => VIEWS.length - 1,
 };
 
-/** Referrals still opens its earlier page, so arrows only move focus. */
-const Tabs = ({ shown, search, go }: { shown: MapView; search: string; go: Go }) => (
+const Tabs = ({ shown, search, go }: { shown: View; search: string; go: Go }) => (
   <div role="tablist" aria-label="Relationship views" className="rmap-tabs">
     {VIEWS.map(([view, label], index) => (
       <a
@@ -79,7 +81,7 @@ const Tabs = ({ shown, search, go }: { shown: MapView; search: string; go: Go })
         href={viewHref(search, view)}
         aria-selected={view === shown}
         tabIndex={view === shown ? 0 : -1}
-        onClick={(event) => view !== "ref" && follow(event, go, viewHref(search, view))}
+        onClick={(event) => follow(event, go, viewHref(search, view))}
         onKeyDown={(event) => {
           const next = VIEWS[TAB_STEP[event.key]?.(index) ?? -1];
           if (!next) return;
@@ -92,6 +94,37 @@ const Tabs = ({ shown, search, go }: { shown: MapView; search: string; go: Go })
     ))}
   </div>
 );
+
+const MODES = [
+  ["list", "Seats"],
+  ["coverage", "Coverage"],
+] as const;
+/** The same open seats, by where each stands or by the firms they depend on. */
+const ModeToggle = ({ covering, onMode }: { covering: boolean; onMode: (mode: "list" | "coverage") => void }) => (
+  <fieldset className="v2-segmented rmap-mode" aria-label="Deal team list">
+    {MODES.map(([mode, label]) => (
+      <button
+        key={mode}
+        id={`mode-${mode}`}
+        type="button"
+        className="v2-segment"
+        aria-pressed={covering === (mode === "coverage")}
+        onClick={() => onMode(mode)}
+      >
+        {label}
+      </button>
+    ))}
+  </fieldset>
+);
+
+/** Coverage reads for itself, so Back waits for those reads before it restores scroll and focus. */
+function CoverageArrival({ here }: { here: Here }) {
+  const [shown, setShown] = useState(false);
+  const reading = useIsFetching({ queryKey: everything }) > 0;
+  useEffect(() => setShown(true), []);
+  useArrival(shown && !reading, here);
+  return null;
+}
 
 const AllSeats = ({ href, onOpen }: { href: string; onOpen?: (event: MouseEvent<HTMLAnchorElement>) => void }) => (
   <a className="v2-btn v2-btn--quiet rmap-back" href={href} onClick={onOpen}>
@@ -178,17 +211,20 @@ function TeamPage({ api, here, refresh }: PageProps) {
   const book = useBook("team", filters, api.book, here);
   const reading = useSeat(api, place, excluded);
   const { shown } = reading;
-  useArrival(book.ready && (place.kind !== "record" || !(shown.isPending || shown.isPlaceholderData)), here);
+  const covering = place.kind === "coverage";
+  const settled = place.kind !== "record" || !(shown.isPending || shown.isPlaceholderData);
+  useArrival(!covering && book.ready && settled, here);
   useStatusLine(Math.max(book.updated, shown.dataUpdatedAt), book.rail.pages?.at(-1)?.total, "seat", readOnly);
 
   const recordHref = useCallback(
     (about: Subject) => addressHref(search, { kind: "record", about }, filters),
     [search, filters],
   );
-  const hrefOf = ({ deal, service }: SeatRow) => recordHref({ kind: "deal", id: deal.id, service });
+  const hrefOf = ({ deal, service }: Pick<SeatRow, "deal" | "service">) =>
+    recordHref({ kind: "deal", id: deal.id, service });
   const filter = useCallback(
     (next: SeatFilters) => {
-      const where = place.kind === "record" ? place : ({ kind: "list" } as const);
+      const where = place.kind === "record" || place.kind === "coverage" ? place : ({ kind: "list" } as const);
       go(addressHref(search, where, next), { replace: true });
     },
     [go, search, place],
@@ -207,10 +243,19 @@ function TeamPage({ api, here, refresh }: PageProps) {
   const back = (
     <AllSeats href={listHref} onOpen={(event) => follow(event, go, listHref, viewNow(pages.current, row))} />
   );
-  const openSeat = (event: MouseEvent, seat: SeatRow) => follow(event, go, hrefOf(seat));
+  const openSeat = (event: MouseEvent, seat: Pick<SeatRow, "deal" | "service">) => follow(event, go, hrefOf(seat));
   return (
-    <Panel view="team" place={place.kind === "list" ? "list" : "record"}>
-      {into("relationshipsFilters", <SeatFilterBar filters={filters} onFilter={filter} />)}
+    <Panel view="team" place={place.kind === "list" || covering ? place.kind : "record"}>
+      {into(
+        "relationshipsFilters",
+        <>
+          <ModeToggle
+            covering={covering}
+            onMode={(kind) => kind !== place.kind && go(addressHref(search, { kind }, filters))}
+          />
+          <SeatFilterBar filters={filters} onFilter={filter} />
+        </>,
+      )}
       <SeatRail
         book={{ ...book.rail, again }}
         filtered={Object.values(filters).some(Boolean)}
@@ -219,6 +264,19 @@ function TeamPage({ api, here, refresh }: PageProps) {
         onOpen={openSeat}
         onClear={() => filter({})}
       />
+      {covering && (
+        <Suspense fallback={<p role="status">Loading coverage…</p>}>
+          <Coverage
+            api={api}
+            filters={filters}
+            excluded={excluded}
+            onExclude={here.exclude}
+            hrefOf={hrefOf}
+            onSeat={openSeat}
+          />
+          <CoverageArrival here={here} />
+        </Suspense>
+      )}
       {place.kind === "role" && (
         <RoleChoice
           view="team"
@@ -269,7 +327,9 @@ function RelationshipsPage({ api }: { api: RelationshipsClient }) {
   return (
     <>
       {into("relationshipsTabs", <Tabs shown={view} search={here.search} go={here.go} />)}
-      {view === "intro" ? <IntroPage {...props} /> : <TeamPage {...props} />}
+      {view === "team" && <TeamPage {...props} />}
+      {view === "intro" && <IntroPage {...props} />}
+      {view === "ref" && <RefPage {...props} />}
     </>
   );
 }
