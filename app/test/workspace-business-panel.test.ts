@@ -497,6 +497,51 @@ test("the record body restores a step and note form around the new card content"
   assert.deepEqual(events, ["restore"]);
 });
 
+test("a read-only vendor says why notes are off and a writable one offers them", (t) => {
+  const { workspace, ports, nodes } = setup(t, "vendors");
+  workspace.document.documentElement.setAttribute("data-home-today-from-engine", "");
+  workspace.document.documentElement.setAttribute("data-deals-saves-from-engine", "");
+  const reason = "Changes are not saved in read-only view.";
+  const show = (readOnly: boolean) => {
+    renderRecordPanel(workspace, {
+      ...ports,
+      partySavesOn: () => true,
+      privateSession: () => ({
+        engineSignIn: false,
+        revoked: false,
+        readOnly,
+        verify: () => new Promise(() => {}),
+      }),
+    });
+    const activity = [...nodes.panelBody.querySelectorAll(".record-section")].find(
+      (section) => section.querySelector("h3")?.textContent === "Shared activity",
+    );
+    return {
+      form: Boolean(activity?.querySelector("form")),
+      text: activity?.querySelector("p")?.textContent,
+      actions: [...nodes.panelFooter.querySelectorAll<HTMLButtonElement>("button")]
+        .filter((button) => button.textContent !== "Email")
+        .map(({ textContent, disabled, title }) => [textContent, disabled, title]),
+    };
+  };
+  assert.deepEqual(show(true), {
+    form: false,
+    text: reason,
+    actions: [
+      ["Log a call", true, reason],
+      ["Add note", true, reason],
+    ],
+  });
+  assert.deepEqual(show(false), {
+    form: true,
+    text: "",
+    actions: [
+      ["Log a call", false, ""],
+      ["Add note", false, ""],
+    ],
+  });
+});
+
 test("rendering follows panel states, retains action focus, and clears record-owned content on close", (t) => {
   const { workspace, ports, nodes, select, events } = setup(t);
   workspace.view.record.status = "loading";

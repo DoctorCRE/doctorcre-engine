@@ -119,6 +119,9 @@ function present<T>(node: T | null | undefined, name: string): T {
   return node;
 }
 
+const isReadOnly = ({ privateSession }: Pick<RecordPanelPorts, "privateSession">) =>
+  Boolean(privateSession()?.readOnly);
+
 export function clientNote(
   workspace: Pick<RecordPanelContext, "document" | "el">,
   { notes, record_links }: Record<string, unknown>,
@@ -535,6 +538,7 @@ export function paintRecordBody<R extends DirectoryDetailRecord>(
     recordBodyHtml(workspace, dataset, payload, sections, referenceDetails, {
       partySavesOn: ports.partySavesOn,
       vendorOutreachOn: ports.vendorOutreachOn,
+      readOnly: isReadOnly(ports),
       clientNote: (record) => clientNote(workspace, record),
       directoryReloadButton: (area, label, className) => directoryReloadButton(workspace, area, label, className),
     }),
@@ -565,9 +569,8 @@ export function renderRecordPanel<R extends DirectoryDetailRecord>(
   }
   const dataset = ports.presentDataset();
   ports.applyPanelModality();
-  paintPaneChrome(workspace, record.status === "ready" && !view.signedOut ? record.payload?.record : null, {
-    presentQuery: ports.presentQuery,
-  });
+  const chrome = { presentQuery: ports.presentQuery, readOnly: isReadOnly(ports) };
+  paintPaneChrome(workspace, record.status === "ready" && !view.signedOut ? record.payload?.record : null, chrome);
   // A redraw keeps focus on the record action that had it, such as Edit after a save.
   const actions = () => [...(dom.panelActions?.querySelectorAll<Element>("button") ?? [])];
   const active = document.activeElement;
@@ -611,7 +614,7 @@ export function renderRecordPanel<R extends DirectoryDetailRecord>(
   const referenceDetails = recordReference(workspace, payload.record, vendor);
   const sections = recordSectionCards(workspace, dataset, payload.record, vendor);
   if (dom.panelBody) paintRecordBody(workspace, dataset, payload, sections, referenceDetails, ports);
-  paintPaneChrome(workspace, payload.record, { presentQuery: ports.presentQuery });
+  paintPaneChrome(workspace, payload.record, chrome);
   syncSinceLastVisit(workspace, view.recordId, ports);
 }
 

@@ -25,6 +25,7 @@ type DealActivityPanePorts<Detail extends ActivityDetail> = {
   getPanelDeal: () => string | null;
   getNoteDraft: (dealId: string) => string;
   canNote: () => boolean;
+  isReadOnly: () => boolean;
   planTours: () => boolean;
   escapeSelector: (value: string) => string;
   activityPorts: Activity.ActivityPorts;
@@ -86,6 +87,7 @@ export function createDealActivityPane<Detail extends ActivityDetail>(ports: Dea
       filter: activityFilter,
       note: ports.getNoteDraft(detail.deal.id),
       canNote: ports.canNote(),
+      readOnly: ports.isReadOnly(),
       link: (text) => linkedRecordNodes(document, text, detail.record_links),
       open: activityOpen,
       emailNodes: (id) => activityEmailHtml(detail, id),

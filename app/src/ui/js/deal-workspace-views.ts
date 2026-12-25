@@ -67,6 +67,7 @@ type DealWorkspacePorts<Detail extends WorkspaceDetail> = {
     readonly selfActor: string | null;
   };
   readonly engineSignIn: () => boolean | undefined;
+  readonly isReadOnly: () => boolean;
   readonly planTours: () => boolean;
   readonly canEditOwnDealStep: (detail: Detail) => boolean;
   readonly canAddDealDate: (detail: Detail) => boolean;
@@ -517,6 +518,7 @@ export function createDealWorkspaceViews<Detail extends WorkspaceDetail>(ports: 
           ports.renderOverviewNoteForm(document, {
             note: ports.getNoteDraft(d.id),
             canNote: Boolean(state.selfActor),
+            readOnly: ports.isReadOnly(),
           }),
         ),
         ownStep

@@ -969,7 +969,7 @@ export function createLeadsDetailViews<Detail extends DetailLead>(ports: LeadsDe
               "section",
               { class: "detail-panel" },
               el("h3", null, notes.length ? "Shared notes" : "Shared note"),
-              addNote ? sharedNoteForm(doc) : "",
+              addNote ? sharedNoteForm(doc, isReadOnly()) : "",
               noteHistory,
             )
           : "",

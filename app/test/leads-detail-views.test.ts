@@ -794,7 +794,12 @@ test("paintDetail wires controls, mounts notes/guidance/location, restores focus
   assert.equal(harness.locationCalls.length, 1);
   assert.equal(harness.mountStepCalls.length, 1);
   assert.equal(harness.createdNotes.length, 1);
-  assert.equal(harness.createdNotes[0]?.mountedForms.length, 2);
+  assert.equal(harness.createdNotes[0]?.mountedForms.length, 1);
+  const notes = [...harness.doc.querySelectorAll("#detailBody .detail-panel")].find((panel) =>
+    panel.querySelector("h3")?.textContent?.startsWith("Shared note"),
+  );
+  assert.equal(notes?.querySelector("form"), null);
+  assert.equal(notes?.querySelector("p")?.textContent, "Changes are not saved in read-only view.");
   assert.deepEqual(harness.visitMounts[0]?.updates, [{ mode: "overview", visible: true, readOnly: true }]);
   assert.equal(harness.doc.activeElement, harness.doc.querySelector(`details[data-entry-key='${id(940)}'] summary`));
 

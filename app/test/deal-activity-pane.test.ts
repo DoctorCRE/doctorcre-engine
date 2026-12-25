@@ -63,6 +63,7 @@ function fixture({
     getPanelDetail: () => current,
     getNoteDraft: () => "",
     canNote: () => true,
+    isReadOnly: () => false,
     planTours: () => false,
     escapeSelector: (value) => value.replaceAll(":", "\\:"),
     activityPorts: {

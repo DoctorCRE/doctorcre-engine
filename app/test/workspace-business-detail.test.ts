@@ -306,7 +306,7 @@ test("crossRoleLinkHtml, docHref, and recordAskDoc handle clients, vendors, and 
 
 test("paintPaneChrome preserves typed Ask Doc question on matching docKey and updates email and note actions", (t) => {
   const { workspace } = setup(t, { dataset: "vendors", recordId: vendorId, recordView: "beside" });
-  const ports = { presentQuery: () => defaultQuery("vendors") };
+  const ports = { presentQuery: () => defaultQuery("vendors"), readOnly: false };
   const record = { id: vendorId, party_id: partyId, name: "Sample Lending (V-SUP-001)", email: "desk@example.test" };
 
   paintPaneChrome(workspace, record, ports);
@@ -361,6 +361,7 @@ test("recordBodyHtml assembles client and vendor body sections behind ports", (t
     {
       partySavesOn: () => true,
       vendorOutreachOn: () => false,
+      readOnly: false,
       clientNote: (rec) => clientSetup.workspace.el("section", { class: "client-note" }, rec.name),
       directoryReloadButton: clientSetup.reloadButton,
     },
@@ -392,6 +393,7 @@ test("recordBodyHtml assembles client and vendor body sections behind ports", (t
     {
       partySavesOn: () => true,
       vendorOutreachOn: () => true,
+      readOnly: false,
       clientNote: () => vendorSetup.workspace.el("section", { class: "client-note" }, "Should not render"),
       directoryReloadButton: vendorSetup.reloadButton,
     },

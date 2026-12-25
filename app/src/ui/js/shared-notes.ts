@@ -1,6 +1,6 @@
 import { dom } from "../dom.ts";
 import { dealsSaveToEngine } from "./boot-mode.ts";
-import { privateSession, sessionFetch } from "./private-session.ts";
+import { privateSession, READ_ONLY_REASON, sessionFetch } from "./private-session.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
@@ -10,8 +10,9 @@ const canFocus = (node: Element | null | undefined): node is HTMLElement =>
 export const sharedNotesOn = (doc = document) =>
   dealsSaveToEngine(doc) && doc.documentElement.hasAttribute("data-home-today-from-engine");
 
-export const sharedNoteForm = (doc = document) => {
+export const sharedNoteForm = (doc: Document, readOnly: boolean) => {
   const { el } = dom(doc);
+  if (readOnly) return el("p", { class: "record-note" }, READ_ONLY_REASON);
   return el(
     "form",
     { class: "activity-note" },
