@@ -8,7 +8,7 @@ The header says Settings and shows links to the sections available to the signed
 
 App status shows the verified Outlook reply sender for the signed-in mailbox or explains why scheduling is paused. Refresh checks the mailbox and the app build again.
 
-The sections are App status, General, Notifications, Contract-date warnings, Commission splits, Sign-ins, Claude connections and, when Doc is linked, the Doc sections.
+The sections are App status, General, Notifications, Theme, Contract-date warnings, Commission splits, Sign-ins, Claude connections and, when Doc is linked, the Doc sections.
 
 ## Saving
 
@@ -21,6 +21,10 @@ Joe and Dell each have a card with their current split and closed volume. Save a
 ## Single-key shortcuts
 
 General has a Single-key shortcuts switch. It is on by default. Off, single letters such as J, K and E do nothing, while shortcuts that use Command or Control keep working. The choice is kept on this device.
+
+## Theme
+
+Your theme choice applies immediately on this device, including in read-only sessions. The account menu remembers the last light and dark theme you chose when you switch between modes.
 
 ## Phone
 

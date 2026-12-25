@@ -16,6 +16,8 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { JSDOM } from "jsdom";
+import { mountPrefs } from "../src/ui/js/shell.ts";
 
 function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("Expected test value");
@@ -453,4 +455,55 @@ test("mountPrefs migrates a legacy key exactly once, and never over a choice mad
   assert.equal(map.has("doctorcre.presentation.v1"), false);
   assert.deepEqual(migratePreferences(null, options), {}, "storage is a convenience, never a requirement");
   assert.deepEqual(migratePreferences(storage), { theme: "dark" }, "the defaults are the live page's keys");
+});
+
+test("the shell and Settings remember the last palette of each mode", () => {
+  const key = "doctorcre.visual-preferences";
+  const savedDocument = globalThis.document;
+  for (const [saved, legacy] of [
+    ['{"theme":"light"}', "night"],
+    ["{invalid", "light"],
+  ] as const) {
+    const dom = new JSDOM(
+      `<button data-pref="theme" data-on="dark" data-off="light"></button>
+      <input type="radio" name="theme-palette" value="matte-paper">
+      <input type="radio" name="theme-palette" value="midnight-slate">`,
+      { url: "https://app.test/settings" },
+    );
+    try {
+      const { document, localStorage } = dom.window;
+      Object.assign(globalThis, { document });
+      localStorage.setItem(key, saved);
+      localStorage.setItem("dealroom-theme", legacy);
+      mountPrefs({ storage: localStorage });
+      const { dataset } = document.documentElement;
+      assert.deepEqual([dataset.theme, dataset.palette], ["light", "daylight"]);
+
+      const radio = (value: string) => required(document.querySelector<HTMLInputElement>(`input[value="${value}"]`));
+      const toggle = required(document.querySelector("button"));
+      radio("matte-paper").click();
+      assert.equal(dataset.palette, "matte-paper");
+      assert.equal(localStorage.getItem("dealroom-theme"), "light");
+      radio("midnight-slate").click();
+      assert.deepEqual([dataset.theme, dataset.palette], ["dark", "midnight-slate"]);
+      assert.equal(localStorage.getItem("dealroom-theme"), "night");
+      toggle.click();
+      assert.deepEqual([dataset.theme, dataset.palette], ["light", "matte-paper"]);
+      assert.equal(radio("matte-paper").checked, true);
+      assert.equal(localStorage.getItem("dealroom-theme"), "light");
+      assert.deepEqual(JSON.parse(localStorage.getItem(key) ?? "{}"), {
+        theme: "light",
+        palettes: { dark: "midnight-slate", light: "matte-paper" },
+        density: "comfortable",
+        motion: "full",
+      });
+      toggle.click();
+      assert.deepEqual([dataset.theme, dataset.palette], ["dark", "midnight-slate"]);
+      assert.equal(radio("midnight-slate").checked, true);
+      assert.equal(localStorage.getItem("dealroom-theme"), "night");
+    } finally {
+      Object.assign(globalThis, { document: savedDocument });
+      dom.window.close();
+    }
+  }
 });

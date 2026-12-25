@@ -88,7 +88,7 @@ for (const [state, failing] of [
       expect(fit.column.width, report).toBeGreaterThanOrEqual(Math.min(720, fit.region.width - 48));
       expect(Math.abs(fit.titleLeft - fit.region.left - 24), report).toBeLessThanOrEqual(2);
       expect(Math.abs(fit.column.left - fit.titleLeft), report).toBeLessThanOrEqual(2);
-      expect(fit.bandLinks, report).toBeGreaterThanOrEqual(state === "failing" ? 8 : 12);
+      expect(fit.bandLinks, report).toBeGreaterThanOrEqual(state === "failing" ? 8 : 13);
       expect(fit.hairlines, report).toEqual([]);
       expect(fit.clipped, report).toEqual([]);
       expect(fit.overflowing, report).toEqual([]);
@@ -108,7 +108,7 @@ test("All Settings section links fit in the desktop header", options, async ({ a
         overflow: (element?.scrollWidth ?? 0) - (element?.clientWidth ?? 0),
       };
     });
-    expect(nav.links).toBe(12);
+    expect(nav.links).toBe(13);
     expect(nav.overflow, `${width}x900 Settings section links`).toBeLessThanOrEqual(0);
   }
 });
@@ -123,7 +123,7 @@ test("Settings band links jump to every section in the column", options, async (
       .filter((link) => link.checkVisibility())
       .map((link) => link.getAttribute("href") ?? ""),
   );
-  expect(links.length, links.join(" ")).toBe(12);
+  expect(links.length, links.join(" ")).toBe(13);
   for (const href of [...links].reverse()) {
     await browser.locator(`.settings-nav a[href="${href}"]`).click();
     await settled(browser);
@@ -173,6 +173,15 @@ for (const [theme, assist] of themes)
     const phone = await isPhone(browser);
     await openSettings(app, browser);
     await setTheme(browser, theme, assist);
+    await browser.locator("#themeSettings input:checked").focus();
+    await browser.keyboard.press("Tab");
+    await browser.keyboard.press("Shift+Tab");
+    await scrollSettled(browser);
+    expect(await browser.locator("#themeSettings input:checked:focus-visible").count()).toBe(1);
+    const ring = await focusRing(browser);
+    expect(ring).toMatchObject({ visible: true, clipped: false, inView: true });
+    expect(ring?.width ?? 0).toBeGreaterThanOrEqual(2);
+    expect(ring?.ratio ?? 0).toBeGreaterThanOrEqual(3);
     if (!phone) await browser.locator('.settings-nav a[href="#docLink"]').click();
     // Open the standing-job form, empty a field so its placeholder shows, and put a field in error.
     await browser
@@ -317,6 +326,10 @@ test(
           "quietStart",
           "openingPage",
           "prefSave",
+          "Warm Graphite",
+          "Midnight Slate",
+          "Daylight Light",
+          "Matte Paper",
           "date-warning-delivery-time",
           "Save job",
           "Sign out everywhere else",
@@ -726,7 +739,7 @@ function touchFit(browser: Browser) {
     const controls = [
       ...document.querySelectorAll(".settings-nav a[href]"),
       ...(surface?.querySelectorAll(
-        'button, a[href], input:not([type="checkbox"], [type="radio"], [type="hidden"]), .setting-switch, select, textarea, label:has(> input[type="checkbox"]:not(.setting-switch))',
+        'button, a[href], input:not([type="checkbox"], [type="radio"], [type="hidden"]), .setting-switch, select, textarea, label:has(> input:is([type="checkbox"]:not(.setting-switch), [type="radio"]))',
       ) ?? []),
     ].filter((node) => node.checkVisibility() && !node.closest(".sr-only"));
     const name = (node: Element) =>

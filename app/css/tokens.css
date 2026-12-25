@@ -6,6 +6,7 @@
   font-display: swap;
 }
 
+.theme-swatch[data-swatch],
 :root {
   color-scheme: dark;
   /* surfaces */
@@ -211,6 +212,7 @@
   font-variant-numeric: tabular-nums;
 }
 
+.theme-swatch:is([data-swatch="daylight"], [data-swatch="matte-paper"]),
 :root[data-theme="light"] {
   color-scheme: light;
   --bg-app: #eff1f3; --bg-sheet: #fcfcfd; --bg-raised: #fff; --bg-overlay: #fff; --bg-thumb: #fff;
@@ -267,6 +269,54 @@
   --biv-c3: #21003a; --biv-fg-c3: #ffffff;
 }
 
+.theme-swatch[data-swatch="midnight-slate"],
+:root[data-palette="midnight-slate"] {
+  --bg-app: #121923; --bg-well: #151e29; --bg-sheet: #1a2431;
+  --bg-folio: #1f2a38; --bg-raised: #222d3a; --bg-overlay: #25313e;
+  --fg-1: #f1f3f5; --fg-2: #c4ced8; --fg-3: #aebcca; --fg-4: #a0adba;
+  --line-1: rgba(218,232,248,.085); --line-2: rgba(218,232,248,.16);
+  --ring: #8293a4; --ring-on-state: #a4b3c1;
+  --edge-highlight: rgba(228,238,250,.08);
+  --edge-highlight-strong: rgba(228,238,250,.14);
+  --surface-daylight: radial-gradient(ellipse 80% 50% at 50% -10%, rgba(255,255,255,.04) 0%, transparent 78%);
+  --surface-rail-glow: none;
+  --shadow-sheet: 0 2px 10px rgba(5,9,14,.42);
+  --shadow-folio: inset 0 1px 0 var(--edge-highlight), inset 0 0 0 1px var(--line-1), 0 6px 20px rgba(5,9,14,.34);
+  --fill: rgba(255,255,255,.055); --hover: rgba(255,255,255,.05);
+  --selected: rgba(255,255,255,.075); --pressed: rgba(255,255,255,.09);
+  --accent: #ffac76; --accent-hover: #ffba8f; --accent-pressed: #f49c60;
+  --on-accent: #1b1006; --accent-ink: #ffb080; --accent-mark: var(--accent); --focus: var(--accent);
+  --danger-ink: #f8b5ac; --info-ink: #a9d1ec; --hold-ink: #d1c6ee;
+  --shadow: 0 12px 32px rgba(4,8,13,.55), 0 2px 6px rgba(4,8,13,.38);
+  --scrim: rgba(4,8,13,.62);
+  --field-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23c4ced8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+.theme-swatch[data-swatch="matte-paper"],
+:root[data-palette="matte-paper"] {
+  --bg-app: #e9e0d1; --bg-well: #ede4d6; --bg-sheet: #f7f1e7;
+  --bg-folio: #fbf5eb; --bg-raised: #fdf7ee; --bg-overlay: #fffaf2; --bg-thumb: #fdf7ee;
+  --fg-1: #28221b; --fg-2: #51453a; --fg-3: #625347; --fg-4: #6b5b4e;
+  --line-1: rgba(70,48,27,.11); --line-2: rgba(70,48,27,.20);
+  --ring: #827160; --ring-on-state: #786452;
+  --edge-highlight: rgba(255,251,244,.85);
+  --edge-highlight-strong: rgba(255,251,244,.95);
+  --shadow-sheet: 0 1px 3px rgba(60,42,23,.10);
+  --shadow-folio: inset 0 0 0 1px var(--line-1), 0 2px 8px rgba(60,42,23,.09);
+  --fill: rgba(70,48,27,.055); --hover: rgba(70,48,27,.055);
+  --card-hover: rgba(70,48,27,.035); --card-pressed: rgba(70,48,27,.075);
+  --selected: rgba(70,48,27,.065); --pressed: rgba(70,48,27,.10);
+  --accent: #8b390b; --accent-hover: #7b3109; --accent-pressed: #6d2a08;
+  --on-accent: #fffaf2; --accent-ink: #7e350d; --accent-mark: var(--accent); --focus: var(--accent);
+  --ok: #29663f; --ok-ink: #1d5030; --warn: #7a5006; --warn-ink: #654100;
+  --danger: #a0352b; --danger-ink: #84271e; --info: #285c82; --info-ink: #1e4a6d;
+  --hold: #59488e; --hold-ink: #473779;
+  --age-0: var(--fg-3); --age-1: #905442; --age-2: #a24235; --age-3: #a02e27;
+  --shadow: 0 12px 32px rgba(60,42,23,.20), 0 2px 6px rgba(60,42,23,.11);
+  --scrim: rgba(60,42,23,.35);
+  --field-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%2351453a' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
 /* Color Assist: status roles move to a colour-blind-safe set (Okabe-Ito);
    status glyphs and full rings supplement colour. */
 :root[data-color-assist="on"] {
@@ -315,6 +365,19 @@
   --biv-c1: #9e5d00; --biv-fg-c1: #ffffff;
   --biv-c2: #52300c; --biv-fg-c2: #ffffff;
   --biv-c3: #100000; --biv-fg-c3: #ffffff;
+}
+
+:root[data-palette="midnight-slate"][data-color-assist="on"] {
+  --danger: #ed8a56;
+  --danger-ink: #f6b28d;
+}
+
+:root[data-palette="matte-paper"][data-color-assist="on"] {
+  --ok: #0b649b;
+  --ok-ink: #094c77;
+  --warn: #815400;
+  --warn-ink: #654300;
+  --danger-ink: #793000;
 }
 
 [data-biv="a1"] { --biv-fill: var(--biv-a1); --biv-ink: var(--biv-fg-a1); }

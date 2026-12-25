@@ -27,6 +27,7 @@
       <a class="v2-tab" href="#app-status"><span>App status</span></a>
       <a class="v2-tab" href="#openOn"><span>General</span></a>
       <a class="v2-tab" href="#quietHoursBlock"><span>Notifications</span></a>
+      <a class="v2-tab" href="#themeSettings"><span>Theme</span></a>
       <a class="v2-tab" href="#dateReminderSettings"><span>Date reminders</span></a>
       <a class="v2-tab" href="#commissionSplits"><span>Commission splits</span></a>
       <a class="v2-tab" href="#signIns"><span>Sign-ins</span></a>
@@ -101,6 +102,36 @@
             </div>
           </form>
           <p class="caption pref-message" id="prefMessage" role="status" aria-live="polite" aria-atomic="true"></p>
+        </section>
+        <section class="settings-group" id="themeSettings" aria-labelledby="themeName">
+          <h2 id="themeName">Theme</h2>
+          <div class="setting-row">
+            <span class="setting-text">
+              <span class="setting-hint" id="themeHint">This device only</span>
+            </span>
+            <div class="theme-options" role="radiogroup" aria-labelledby="themeName" aria-describedby="themeHint">
+              <label class="theme-option">
+                <input type="radio" name="theme-palette" value="warm-graphite">
+                <span class="theme-swatch" data-swatch="warm-graphite" aria-hidden="true"></span>
+                Warm Graphite
+              </label>
+              <label class="theme-option">
+                <input type="radio" name="theme-palette" value="midnight-slate">
+                <span class="theme-swatch" data-swatch="midnight-slate" aria-hidden="true"></span>
+                Midnight Slate
+              </label>
+              <label class="theme-option">
+                <input type="radio" name="theme-palette" value="daylight">
+                <span class="theme-swatch" data-swatch="daylight" aria-hidden="true"></span>
+                Daylight Light
+              </label>
+              <label class="theme-option">
+                <input type="radio" name="theme-palette" value="matte-paper">
+                <span class="theme-swatch" data-swatch="matte-paper" aria-hidden="true"></span>
+                Matte Paper
+              </label>
+            </div>
+          </div>
         </section>
         <div id="dateReminderSettings"></div>
         <div id="commissionSplits"></div>

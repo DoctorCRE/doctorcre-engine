@@ -1,6 +1,12 @@
-// Runs in <head> before first paint: put the saved theme and Color Assist on <html>
+// Runs in <head> before first paint: put the saved palette and Color Assist on <html>
 // so css/tokens.css paints the right ground at once. js/shell.js keeps them current.
-export {};
+import {
+  LEGACY_PREFERENCE_KEYS,
+  LEGACY_THEME_KEY,
+  PREFERENCES_KEY,
+  parsePreferenceRecord,
+  resolveThemePreferences,
+} from "./theme-preferences.ts";
 
 const errorName = (error: unknown) =>
   typeof error === "object" && error !== null && "name" in error ? error.name : undefined;
@@ -42,20 +48,30 @@ if (location.pathname === "/search") {
   document.addEventListener("compositionend", markComposing(false), true);
 }
 const root = document.documentElement;
-let theme = "dark";
-let assist = false;
+function readPreferences(key: string) {
+  try {
+    return parsePreferenceRecord(localStorage.getItem(key));
+  } catch (error) {
+    if (errorName(error) === "SyntaxError") return {};
+    throw error;
+  }
+}
+
+let preferences = resolveThemePreferences({});
 try {
-  const saved: unknown = JSON.parse(localStorage.getItem("doctorcre.visual-preferences") || "{}");
-  const savedTheme = typeof saved === "object" && saved !== null ? Reflect.get(saved, "theme") : undefined;
-  if (savedTheme === "light" || savedTheme === "dark") theme = savedTheme;
-  else if (localStorage.getItem("dealroom-theme") === "light") theme = "light";
-  assist = localStorage.getItem("dealroom-color-assist") === "on";
+  let saved = readPreferences(PREFERENCES_KEY);
+  for (const key of LEGACY_PREFERENCE_KEYS) {
+    if (Object.keys(saved).length > 0) break;
+    saved = readPreferences(key);
+  }
+  preferences = resolveThemePreferences(saved, localStorage.getItem(LEGACY_THEME_KEY));
+  if (localStorage.getItem("dealroom-color-assist") === "on") root.dataset.colorAssist = "on";
   const sidebar = localStorage.getItem("doctorcre:sidebar-mode");
   if (sidebar === "rail" || sidebar === "expanded") root.dataset.sidebarMode = sidebar;
 } catch (error) {
   const name = errorName(error);
-  if (!["SecurityError", "QuotaExceededError", "SyntaxError"].includes(String(name)))
+  if (!["SecurityError", "QuotaExceededError"].includes(String(name)))
     console.warn("Could not read first paint preferences", { name });
 }
-root.dataset.theme = theme;
-if (assist) root.dataset.colorAssist = "on";
+root.dataset.theme = preferences.theme;
+root.dataset.palette = preferences.palettes[preferences.theme];

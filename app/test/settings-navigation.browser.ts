@@ -8,6 +8,7 @@ import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import { startWorkerFixture } from "../scripts/fixture-http.ts";
 import { createQaServer } from "../scripts/qa-fixture-server.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.ts";
+import { contrastRatio } from "../src/ui/js/visual-system.ts";
 import { chromium } from "./browser-harness.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -16,6 +17,89 @@ const buildRoot = join(outDir, "site");
 test.before(() => buildArtifact({ root, outDir }));
 
 const startSettingsFixture = async () => (await createQaServer({ buildRoot })).start();
+
+test("Settings applies all four themes on this device", async (t) => {
+  const server = await startSettingsFixture();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+
+  for (const width of [1440, 820, 390]) {
+    await t.test(`${width}px`, async (t) => {
+      const page = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: width === 390 });
+      t.after(() => page.close());
+      const errors: string[] = [];
+      const writes: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      page.on("console", (message) => {
+        if (message.type() === "error") errors.push(`${message.location().url} ${message.text()}`);
+      });
+      await signIn(page, server.origin, `themes-${width}`);
+      await page.route("**/api/engine/reply-drafts/sender", (route) => route.fulfill({ json: { state: "stale" } }));
+      page.on("request", (request) => {
+        if (!["GET", "HEAD"].includes(request.method())) writes.push(request.url());
+      });
+      await page.goto(`${server.origin}/settings`);
+      const settingsNav = page.getByRole("navigation", { name: "Settings sections" });
+      await settingsNav.getByRole("link", { name: "Theme", exact: true }).click();
+      const picker = page.getByRole("radiogroup", { name: "Theme" });
+      const names = ["Warm Graphite", "Midnight Slate", "Daylight Light", "Matte Paper"];
+      const groundColors = new Set<string>();
+      await picker.getByRole("radio", { name: "Warm Graphite" }).focus();
+      for (const [index, name] of names.entries()) {
+        const option = picker.getByRole("radio", { name, exact: true });
+        if (index > 0) await page.keyboard.press("ArrowRight");
+        const palette = name === "Daylight Light" ? "daylight" : name.toLowerCase().replace(" ", "-");
+        const theme = index < 2 ? "dark" : "light";
+        await page.locator(`html[data-theme="${theme}"][data-palette="${palette}"]`).waitFor();
+        assert.equal(await option.isChecked(), true);
+        const styles = await picker.evaluate((element, palette) => {
+          const root = document.documentElement;
+          const style = getComputedStyle(root);
+          const swatch = element.querySelector(`[data-swatch="${palette}"]`);
+          const token = (name: string) => style.getPropertyValue(`--${name}`).trim();
+          return {
+            ground: token("bg-app"),
+            swatch: swatch && getComputedStyle(swatch).getPropertyValue("--bg-app").trim(),
+            sheet: token("bg-sheet"),
+            ink: token("fg-1"),
+            accent: token("accent"),
+            onAccent: token("on-accent"),
+            scheme: style.colorScheme,
+            scroll: root.scrollWidth,
+            width: root.clientWidth,
+            swatchCount: new Set(
+              Array.from(element.querySelectorAll("[data-swatch]"), (node) => getComputedStyle(node).backgroundColor),
+            ).size,
+          };
+        }, palette);
+        assert.equal(styles.swatch, styles.ground);
+        assert.equal(styles.swatchCount, names.length);
+        groundColors.add(styles.ground);
+        assert.equal(styles.scheme, theme);
+        assert.ok(styles.scroll <= styles.width, `${name} overflows at ${width}px`);
+        assert.ok(contrastRatio(styles.ink, styles.sheet) >= 7, name);
+        assert.ok(contrastRatio(styles.onAccent, styles.accent) >= 4.5, name);
+        await page.reload();
+        await option.waitFor();
+        assert.equal(await option.isChecked(), true, `${name} survives reload`);
+        await option.focus();
+      }
+      assert.equal(groundColors.size, names.length);
+      await page.getByRole("button", { name: "Joe: account and settings" }).click();
+      const toggle = page.getByRole("button", { name: "Dark mode", exact: true });
+      await toggle.click();
+      assert.equal(await picker.getByRole("radio", { name: "Midnight Slate" }).isChecked(), true);
+      await toggle.click();
+      assert.equal(await picker.getByRole("radio", { name: "Matte Paper" }).isChecked(), true);
+      await page.getByRole("button", { name: "Color assist", exact: true }).click();
+      assert.equal(await page.locator("html").getAttribute("data-color-assist"), "on");
+      assert.equal(await picker.getByRole("radio", { name: "Matte Paper" }).isChecked(), true);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(writes, []);
+    });
+  }
+});
 
 test("Settings switch keeps its track and thumb centered inside its target", async (t) => {
   const server = await startSettingsFixture();
@@ -284,7 +368,7 @@ test("Save preferences sits above the phone navigation at 390×844", async (t) =
       const tabBar = page.getByRole("navigation", { name: "Settings sections" });
       await tabBar.getByRole("link", { name: "Commission splits" }).waitFor();
       const tabs = await tabBar.getByRole("link").all();
-      assert.equal(tabs.length, 4);
+      assert.equal(tabs.length, 5);
       assert.doesNotMatch((await page.locator("#prefSummary").textContent()) ?? "", /device push/i);
       for (const tab of tabs) {
         await tab.scrollIntoViewIfNeeded();
