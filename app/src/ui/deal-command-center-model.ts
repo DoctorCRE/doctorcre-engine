@@ -1,5 +1,6 @@
 import { criticalDateDisplayLabel } from "../../../shared/calendar.ts";
 import type { NextDealTimeline } from "../../../shared/deals.ts";
+import { decodeRecordInsight, type RecordInsight } from "../../../shared/record-insight.ts";
 import { dealPeople, type PeopleDeal } from "./deal-overview-side.ts";
 import {
   chartRow,
@@ -43,6 +44,7 @@ type StepRow = Extract<PlanRow, { kind: "step" }>;
 type OfferStatus = "unknown" | "open" | "countered" | "accepted" | "rejected" | "withdrawn" | "superseded";
 
 type DealFacts = Pick<NextDealTimeline, "before_deal" | "radar_matches"> & {
+  insight?: unknown;
   vitals?: {
     target_size_min_sf: number | null;
     target_size_max_sf: number | null;
@@ -51,6 +53,33 @@ type DealFacts = Pick<NextDealTimeline, "before_deal" | "radar_matches"> & {
   };
   deal_summary?: DealSummaryBrief | null;
 };
+
+export type DealInsightEvidence = { section: "radar" | "research"; sourceId: string; anchor: string };
+
+function dealInsightEvidence(
+  { source_id: sourceId }: RecordInsight,
+  beforeDeal: DealFacts["before_deal"],
+  radarMatches: DealFacts["radar_matches"],
+): DealInsightEvidence | undefined {
+  const isSource = ({ id }: { id: string }) => id === sourceId;
+  const section = radarMatches?.some(isSource)
+    ? "radar"
+    : beforeDeal?.research?.some(isSource)
+      ? "research"
+      : undefined;
+  if (section) return { section, sourceId, anchor: `deal-evidence-${section}-${sourceId}` };
+}
+
+function dealInsight(input: CommandCenterInput) {
+  const insight = decodeRecordInsight(input.deal.insight ?? input.insight);
+  if (!insight) return {};
+  const insightEvidence = dealInsightEvidence(
+    insight,
+    input.deal.before_deal ?? input.before_deal,
+    input.deal.radar_matches ?? input.radar_matches,
+  );
+  return { insight, ...(insightEvidence && { insightEvidence }) };
+}
 
 /** The Engine's short status brief for a deal; older reads omit the shorthand lines and the latest touchpoint stands in. */
 type DealSummaryBrief = {
@@ -253,6 +282,8 @@ export type CommandCenter = {
     lastNote: string | null;
     /** One short line of context, only when the Engine has one. */
     context: string | null;
+    insight?: RecordInsight;
+    insightEvidence?: DealInsightEvidence;
     waitingOn: WaitingView | null;
     openIssues: IssueView[];
     updated: string | null;
@@ -1060,6 +1091,7 @@ export function dealCommandCenter(input: CommandCenterInput, selectedPhase?: Tra
     openPhase,
     stand: {
       ...standing,
+      ...dealInsight(input),
       ...visibleWaiting(standing, [...playbookSteps, ...listedSteps]),
       nextSteps,
       vitals: vitals(input),

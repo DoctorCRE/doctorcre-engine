@@ -14,6 +14,7 @@ import {
   type CommandCenter,
   type CommandCenterInput,
   type ContactView,
+  type DealInsightEvidence,
   dealCommandCenter,
   draftEmailPrompt,
   type PhaseView,
@@ -31,7 +32,9 @@ import { privateSession, READ_ONLY_REASON } from "./js/private-session.ts";
 import { phoneLabel } from "./js/visual-system.ts";
 import { contactPhoneLinks } from "./js/workspace-business-model.ts";
 import { DealSurvey } from "./market-survey.tsx";
+import { RecordInsightBlock } from "./record-insight.tsx";
 import { RelationshipsRecord } from "./relationships/record.tsx";
+import { formatCentralDate } from "./territory-radar/model.ts";
 
 export type DealDocPorts = {
   request(path: string, init?: RequestInit): Promise<Response>;
@@ -216,6 +219,61 @@ function EditDealDetailsButton({ editDeal }: { editDeal(): void }) {
   );
 }
 
+const dealInsightChecks = {
+  inquiry: "Review the request",
+  warm_reply: "Review the reply",
+  public_research: "Verify location and timing",
+  post_origin: "Review the source",
+  local_context: "Verify location and timing",
+};
+
+function DealInsight({
+  insight,
+  target,
+}: {
+  insight: NonNullable<CommandCenter["stand"]["insight"]>;
+  target: DealInsightEvidence | undefined;
+}) {
+  const { opener_prompt: _opener, ...internalInsight } = insight;
+  const date = formatCentralDate(
+    insight.event_date.length === 10 ? `${insight.event_date}T12:00:00Z` : insight.event_date,
+  );
+  return (
+    <div style={{ marginBlockStart: "var(--space-2)", overflowWrap: "anywhere" }}>
+      {insight.kind !== "local_context" && <p className="dcc-caption">Client context</p>}
+      {target ? (
+        <>
+          <p>
+            {insight.headline} · {insight.date_basis === "detected" && "Detected "}
+            {date}
+          </p>
+          <p>{dealInsightChecks[insight.kind]}</p>
+          <details>
+            <summary style={{ minBlockSize: 44, alignContent: "center", cursor: "pointer" }}>Evidence</summary>
+            <p>{insight.link_reason}</p>
+            <a
+              className="v2-btn v2-btn--quiet"
+              style={{ minBlockSize: 44, minInlineSize: 44 }}
+              href={`#${encodeURIComponent(target.anchor)}`}
+              onClick={(event) => {
+                // A fragment navigation makes the Deals router reopen the workspace.
+                event.preventDefault();
+                const row = event.currentTarget.ownerDocument.getElementById(target.anchor);
+                row?.focus({ preventScroll: true });
+                row?.scrollIntoView({ block: "center" });
+              }}
+            >
+              {target.section === "radar" ? "View Territory Radar match" : "View earlier research"}
+            </a>
+          </details>
+        </>
+      ) : (
+        <RecordInsightBlock insight={internalInsight} />
+      )}
+    </div>
+  );
+}
+
 function Stand({ view, ports, phaseKey }: { view: CommandCenter; ports: CommandCenterPorts; phaseKey: TrackPhase }) {
   const {
     nextSteps,
@@ -229,6 +287,8 @@ function Stand({ view, ports, phaseKey }: { view: CommandCenter; ports: CommandC
     suggested,
     waitingAction,
     unanswered,
+    insight,
+    insightEvidence,
   } = view.stand;
   const openItem = (action: StandAction) =>
     action.kind === "proposal" ? ports.openProposal(action.id) : ports.openStep(action.id);
@@ -362,6 +422,7 @@ function Stand({ view, ports, phaseKey }: { view: CommandCenter; ports: CommandC
             </button>
           )}
         </div>
+        {insight && <DealInsight key={insight.source_id} insight={insight} target={insightEvidence} />}
       </div>
     </section>
   );
@@ -1115,6 +1176,7 @@ function Rail({
       <DealLeadContext
         before_deal={input.deal.before_deal ?? input.before_deal}
         radar_matches={input.deal.radar_matches ?? input.radar_matches}
+        insightEvidence={view.stand.insightEvidence}
       />
     </aside>
   );
