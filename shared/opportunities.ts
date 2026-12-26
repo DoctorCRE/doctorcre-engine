@@ -56,7 +56,7 @@ export type OpportunityPractice = {
 	} | null;
 	suggestion: { deliverable: DeliverableName; reason: string } | null;
 	research: string[];
-	insight?: RecordInsight;
+	insight?: RecordInsight | undefined;
 };
 
 export type OpportunityReminder = {

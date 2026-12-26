@@ -1,8 +1,23 @@
 import { useCallback, useState } from "react";
 import type { OpportunityPractice } from "../../../../shared/opportunities.ts";
-import { createOpportunityClient, useLeadRead } from "../lead-management/client.ts";
+import { publicInsightUrl } from "../../../../shared/record-insight.ts";
+import { contactLabel, createOpportunityClient, timingLabel, useLeadRead } from "../lead-management/client.ts";
+import { RecordInsightBlock } from "../record-insight.tsx";
 
 const defaultClient = createOpportunityClient();
+
+function insightCitesLatestChange({ insight, changes: [change] }: OpportunityPractice): boolean {
+  if (!insight || !change) return false;
+  const { kind, source_id, evidence } = insight;
+  if (change.id === source_id) return true;
+  if (kind === "warm_reply") return change.kind === "response";
+  // Practice changes are identified by story fingerprint, so only the source URL ties one to its Radar item.
+  return (
+    change.kind === "practice_change" &&
+    "radar_item_id" in evidence &&
+    publicInsightUrl(change.href) === publicInsightUrl(evidence.source_url)
+  );
+}
 
 export function WeeklyReview({
   client = defaultClient,
@@ -61,7 +76,8 @@ export function WeeklyReview({
               <span>
                 {timingLabel[practice.timing.band]} · {contactLabel[practice.contact]}
               </span>
-              {practice.changes[0] && <span>{practice.changes[0].text}</span>}
+              {practice.changes[0] && !insightCitesLatestChange(practice) && <span>{practice.changes[0].text}</span>}
+              {practice.insight && <RecordInsightBlock insight={practice.insight} />}
               {practice.review?.reviewer && <span>Reviewed by {practice.review.reviewer}</span>}
               {practice.review && (!practice.review.reviewer || practice.review.own) && (
                 <button type="button" disabled={pending !== undefined} onClick={() => void mark(practice, week_of)}>
@@ -155,14 +171,3 @@ export function WeeklyReview({
     </div>
   );
 }
-
-export const timingLabel = {
-  confirmed: "Confirmed timing",
-  possible: "Possible timing",
-  unknown: "Timing unknown",
-} as const;
-export const contactLabel = {
-  reachable: "Reachable",
-  research: "Research needed",
-  do_not_contact: "Do not contact",
-} as const;

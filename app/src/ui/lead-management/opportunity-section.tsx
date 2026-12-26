@@ -1,9 +1,8 @@
 import { useCallback, useState } from "react";
 import { type DeliverableName, deliverables } from "../../../../shared/opportunities.ts";
 import { openDoc } from "../doc-companion.ts";
-import { contactLabel, timingLabel } from "../home/weekly-review.tsx";
 import { RecordInsightBlock } from "../record-insight.tsx";
-import { type OpportunityClient, useLeadRead } from "./client.ts";
+import { contactLabel, type OpportunityClient, timingLabel, useLeadRead } from "./client.ts";
 
 function CompareOutreach({
   client,

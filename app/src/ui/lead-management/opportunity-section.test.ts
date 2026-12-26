@@ -105,7 +105,7 @@ test("S09/S10 week decodes the valid proof and keeps old and malformed rows usab
   const malformed = { ...practice, id: "00000000-0000-4000-8000-000000000012" };
   const { practices } = await weeklyClient([
     older,
-    { ...malformed, insight: { ...inquiry, source_id: "broken" } },
+    { ...malformed, insight: { ...inquiry, source_id: "" } },
     { ...practice, insight: inquiry },
   ]).week(new AbortController().signal);
   assert.deepEqual(

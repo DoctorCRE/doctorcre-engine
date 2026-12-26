@@ -224,7 +224,7 @@ test("S09/S10 review facts retain a valid proof, skip malformed additions and pr
   assert.equal(original.ball, "joe");
   assert.deepEqual(original.since?.highlights, ["1 call"]);
   assert.equal("insight" in original && original.insight !== undefined, false);
-  const broken = parseReviewFacts({ ...reviewDeal, insight: { ...personal, source_id: "bad" } });
+  const broken = parseReviewFacts({ ...reviewDeal, insight: { ...personal, source_id: "" } });
   assert.deepEqual(broken, original);
   const prior = parseReview({ week_of: "2026-12-21", items: [reviewDeal] });
   assert.deepEqual(prior.items[0]?.facts, original);

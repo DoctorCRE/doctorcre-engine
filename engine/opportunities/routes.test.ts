@@ -832,6 +832,7 @@ test("S09/S10 a colleague's reply cannot follow the firm or pass to the other vi
 		update lead_sequence_enrollment set stopped_at='2026-12-24T15:00Z' where party_id='${f.coastal}';
 		update party_role set estimated_lease_on='2027-03-01', lease_estimate_source='Example estimate',changed_at='2026-12-20'
 			where party_id='${f.emerald}';
+		update territory_radar_item set detected_at='2026-10-01', updated_at='2026-10-01';
 		set session_replication_role = origin`);
 	const first = await week();
 	const reply = first.replies.find((r) => r.href === `/leads/${f.coastal}`);
