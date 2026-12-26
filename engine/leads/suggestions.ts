@@ -125,6 +125,23 @@ const hasRoute = ({ reachability }: SuggestionLead) =>
 		reachability.source_inputs?.phone,
 	].some((route) => key(route ?? null) !== "");
 
+function localContextReason(
+	insight: RecordInsight | undefined,
+	meta: LocalContextMeta | undefined,
+): Reason | null {
+	if (insight?.kind !== "local_context") return null;
+	const title = insight.evidence.radar_item_title;
+	const summary =
+		meta?.category && title
+			? `Territory Radar (${meta.category.replaceAll("_", " ")}): ${title}`
+			: insight.headline;
+	return {
+		kind: "territory_radar_signal",
+		summary: shorten(summary),
+		rank: [-Date.parse(insight.event_date)],
+	};
+}
+
 // One rule per reason, strongest first; a lead shows the first that applies.
 function strongestReason(
 	lead: SuggestionLead,
@@ -175,19 +192,7 @@ function strongestReason(
 			summary: `Estimated lease window ${lease}`,
 			rank: [leaseDay],
 		};
-	if (insight?.kind === "local_context") {
-		const title = insight.evidence.radar_item_title;
-		const summary =
-			meta?.category && title
-				? `Territory Radar (${meta.category.replaceAll("_", " ")}): ${title}`
-				: insight.headline;
-		return {
-			kind: "territory_radar_signal",
-			summary: shorten(summary),
-			rank: [-Date.parse(insight.event_date)],
-		};
-	}
-	return quietReason(lead, today);
+	return localContextReason(insight, meta) ?? quietReason(lead, today);
 }
 
 function quietReason(lead: SuggestionLead, today: number): Reason | null {
