@@ -106,6 +106,7 @@ type Options = {
   heldSearch?: string;
   failChanges?: boolean;
   failOlder?: boolean;
+  readOnly?: boolean;
   pageSize?: number;
   open?: { chat: string } | { share: string };
   seed?: (chats: Chat[]) => void;
@@ -119,6 +120,7 @@ async function docPage(
     heldSearch,
     failChanges,
     failOlder,
+    readOnly = false,
     pageSize = 30,
     open = { chat: lease },
     seed,
@@ -150,7 +152,8 @@ async function docPage(
         async fetch(request: Request) {
           const url = new URL(request.url);
           const path = url.pathname;
-          if (path === "/auth/session") return Response.json({ actor: { slug: "joe" }, csrf_token: "joe-test" });
+          if (path === "/auth/session")
+            return Response.json({ actor: { slug: "joe" }, csrf_token: "joe-test", read_only: readOnly });
           if (path === "/api/engine/doc/shares")
             return Response.json({
               shares: "share" in open ? [{ share_id: shareId, created_at: "2026-01-01T15:00:00Z" }] : [],
@@ -190,6 +193,7 @@ async function docPage(
           if (!kind) return Response.json({ conversation: row(chat), turns: [turn(chat)] });
           const body: Record<string, unknown> = await request.json();
           changes.push({ id: chat.id, kind, body });
+          if (readOnly) return Response.json({ error: "read_only_session" }, { status: 403 });
           await gate(kind);
           if (failChanges && kind !== "seen") return Response.json({ error: "unavailable" }, { status: 503 });
           change(chat, kind, body);
@@ -215,6 +219,11 @@ async function docPage(
     }
   });
   const page = await context.newPage();
+  const seenRequests: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === "POST" && path.endsWith("/seen")) seenRequests.push(path);
+  });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => {
@@ -251,6 +260,7 @@ async function docPage(
     served,
     arrived,
     errors,
+    seenRequests,
     hold,
     failRereads: () => {
       failRereads = true;
@@ -402,6 +412,15 @@ test("Unread answers show a still dot, opening a chat marks it seen, and Mark un
   await expect.poll(() => changes.at(-1)).toEqual({ id: rent, kind: "seen", body: { unseen: false } });
   await expect(chatRow(page, "What is the example rent?").locator(".doc-chat__unread")).toHaveCount(0);
   assert.deepEqual(errors, []);
+});
+
+test("Opening an unread answer in a read-only session sends no seen write and logs no errors", async (t) => {
+  const { page, seenRequests, errors } = await docPage(t, { readOnly: true });
+  await expect(page.getByText("The example lease runs ten years.", { exact: true })).toBeVisible();
+  await expect(chatRow(page, "Summarize the example lease.")).toBeVisible();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  assert.deepEqual({ seenRequests, errors }, { seenRequests: [], errors: [] });
+  await expect(chatRow(page, "Summarize the example lease.").locator(".doc-chat__unread")).toBeVisible();
 });
 
 test("A chat change the Engine refuses puts the row back and says so", async (t) => {
