@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
+import { recordInsightRadarHref } from "../../../shared/record-insight.ts";
 import {
   type AskDocSkill,
   type CommandCenter,
@@ -252,20 +253,35 @@ function DealInsight({
             <summary style={{ minBlockSize: 44, alignContent: "center", cursor: "pointer" }}>Evidence</summary>
             <p>{insight.link_reason}</p>
             <p>Source ID · {insight.source_id}</p>
-            <a
-              className="v2-btn v2-btn--quiet"
-              style={{ minBlockSize: 44, minInlineSize: 44 }}
-              href={`#${encodeURIComponent(target.anchor)}`}
-              onClick={(event) => {
-                // A fragment navigation makes the Deals router reopen the workspace.
-                event.preventDefault();
-                const row = event.currentTarget.ownerDocument.getElementById(target.anchor);
-                row?.focus({ preventScroll: true });
-                row?.scrollIntoView({ block: "center" });
-              }}
-            >
-              {target.section === "radar" ? "View Territory Radar match" : "View earlier research"}
-            </a>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--space-2)" }}>
+              <a
+                className="v2-btn v2-btn--quiet"
+                style={{ minBlockSize: 44, minInlineSize: 44 }}
+                href={`#${encodeURIComponent(target.anchor)}`}
+                onClick={(event) => {
+                  // A fragment navigation makes the Deals router reopen the workspace.
+                  event.preventDefault();
+                  const row = event.currentTarget.ownerDocument.getElementById(target.anchor);
+                  row?.focus({ preventScroll: true });
+                  row?.scrollIntoView({ block: "center" });
+                }}
+              >
+                {target.section === "radar" ? "View Territory Radar match" : "View earlier research"}
+              </a>
+              {target.section === "research" &&
+                insight.kind === "public_research" &&
+                "radar_item_id" in insight.evidence && (
+                  <a
+                    className="v2-btn v2-btn--quiet"
+                    style={{ minBlockSize: 44, minInlineSize: 44 }}
+                    href={recordInsightRadarHref(insight.evidence)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    All Signals
+                  </a>
+                )}
+            </div>
           </details>
         </>
       ) : (

@@ -482,6 +482,7 @@ export type DealLeadHistory = {
 		source_name: string;
 		source_url: NullableText;
 		date: NullableText;
+		radar_item_id?: string;
 	}[];
 };
 

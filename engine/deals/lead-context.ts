@@ -75,14 +75,15 @@ const leadHistoryOf = (
 				and not exists (select from document filed where filed.deal_id = ${deal}::uuid and filed.sha256 = doc.sha256)
 			group by doc.id, doc.name order by at desc, doc.id desc limit ${HISTORY_LIMIT}
 		), research_page as (
-			select signal.id, signal.summary, source.name as source_name, signal.source_url, signal.signal_date as date
+			select signal.id, signal.summary, source.name as source_name, signal.source_url, signal.signal_date as date,
+				case when signal.signal_kind = 'practice_location_added' then nullif(btrim(signal.payload->>'radar_item_id'), '') end as radar_item_id
 			from parties join candidate c on c.promoted_party_id = parties.party_id
 			join candidate_signal signal on signal.candidate_id = c.id
 			join lead_radar_source source on source.id = signal.source_id
 			where signal.signal_date is null or signal.signal_date < (${opened} at time zone 'America/Chicago')::date
 			union all
 			select r.id, replace(initcap(r.kind), '_', ' ') || case when r.found then '' else ' · No findings' end,
-				r.source, null, (r.observed_at at time zone 'America/Chicago')::date
+				r.source, null, (r.observed_at at time zone 'America/Chicago')::date, null::text as radar_item_id
 			from clients join client_research r using (party_id)
 			where r.observed_at < ${opened}
 				and (r.changed_for_user_id is null or r.changed_for_user_id = ${userId}::uuid)
@@ -110,10 +111,14 @@ export function linkLeadResearch(
 		return;
 	return {
 		...history,
-		research: history.research.map((record) => ({
-			...record,
-			source_url: sourceUrl(record.source_url),
-		})),
+		research: history.research.map(({ radar_item_id, ...record }) => {
+			const url = sourceUrl(record.source_url);
+			return {
+				...record,
+				source_url: url,
+				...(radar_item_id && url && { radar_item_id }),
+			};
+		}),
 	};
 }
 

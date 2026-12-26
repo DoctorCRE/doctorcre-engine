@@ -777,3 +777,66 @@ test("S10 losing the seven-day query omits insight without changing the deal or 
 	assert.deepEqual(await effects(db), snapshot);
 	assert.equal(insight?.source_id, audit);
 });
+
+for (const deferred of [false, true]) {
+	test(`S10 revoking marketing_attribution omits insight without failing Overview (${deferred ? "deferred" : "full"})`, async (t) => {
+		const { db, read, target } = await convertedDeal(t);
+		const snapshot = await effects(db);
+		const { insight, ...original } = await read("joe", target, deferred);
+		await db.query(
+			"revoke select on table marketing_attribution from public,engine_reader",
+		);
+		const degraded = await read("joe", target, deferred);
+		assert.equal(degraded.insight, undefined);
+		assert.deepEqual(degraded, original);
+		assert.deepEqual(await effects(db), snapshot);
+		assert.equal(insight?.source_id, audit);
+	});
+}
+
+test("S07 pre-opening practice_location_added exposes radar_item_id on earlier research when space use differs", async (t) => {
+	const { db, read, target } = await convertedDeal(t);
+	const practiceItem = id(77);
+	const practiceSignal = id(78);
+	const practiceUrl = "https://permits.example.test/practice-location";
+	const practiceFingerprint = "9".repeat(64);
+	await db.query(`
+		insert into marketing_inquiry_response(inquiry_id,revision,responder_id,action,recorded_at)
+		select i.id,r.n,'${a}',r.action,'2026-12-28T16:00Z'::timestamptz + r.n * interval '1 minute'
+		from marketing_inquiry i cross join (values(1,'claim'),(2,'email')) r(n,action);
+		update space_need set space_type = 'Veterinary' where deal_id = '${target}';
+		with run as (
+			insert into territory_radar_run(run_key,collector_version,started_at,finished_at,request_hash,items_received)
+			values (gen_random_uuid(),'example','2026-12-25T16:00Z','2026-12-25T17:00Z',repeat('d',64),1) returning id
+		)
+		insert into territory_radar_item(id,fingerprint,story_key,source_id,first_run_id,last_run_id,
+			external_id,corridor,market_id,jurisdiction,category,stage,signal_tier,confidence,relevance,
+			title,summary,source_url,source_name,published_at,detected_at,updated_at)
+		select '${practiceItem}','${practiceFingerprint}',repeat('e',64),'civicclerk-escambiacofl',run.id,run.id,
+			'practice-1','pensacola','${market}','Example Inlet','medical','filed',1,'official',85,
+			'Example Lead dental clinic filed','Permitted use: Dental.','${practiceUrl}','Example permits',
+			'2026-12-25T15:00Z','2026-12-25T16:00Z','2026-12-25T16:00Z'
+		from run;
+		insert into candidate_signal(id,candidate_id,source_id,signal_kind,signal_date,summary,source_url,payload)
+		select '${practiceSignal}',c.id,'fixture','practice_location_added',date '2026-12-25',
+			'Example Lead dental clinic filed','${practiceUrl}',
+			jsonb_build_object('radar_item_id','${practiceItem}','fingerprint','${practiceFingerprint}')
+		from candidate c where c.promoted_party_id='${lead}'`);
+	const host = await read();
+	assert.equal(host.radar_matches, undefined);
+	assert.partialDeepStrictEqual(host.insight, {
+		kind: "public_research",
+		headline: "Possible practice match",
+		source_id: practiceItem,
+		evidence: {
+			radar_item_id: practiceItem,
+			source_url: practiceUrl,
+		},
+	});
+	const row = host.before_deal?.research.find(
+		(entry) => entry.id === practiceSignal,
+	);
+	assert.ok(row);
+	assert.equal(row.source_url, practiceUrl);
+	assert.equal(row.radar_item_id, practiceItem);
+});

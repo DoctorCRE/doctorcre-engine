@@ -2827,7 +2827,12 @@ test("closed won and lost deals show outcome-aware Ask Doc prompts, dates and pl
   }
 });
 
-const { inquiry, local_context: local, public_research: registry } = recordInsightExamples;
+const {
+  inquiry,
+  local_context: local,
+  practice_match: practiceMatch,
+  public_research: registry,
+} = recordInsightExamples;
 const { opener_prompt: leadQuestion, ...requestFact } = inquiry;
 const { opener_prompt: areaQuestion, ...localFact } = local;
 const longLabel = `Example registry ${"longsource".repeat(26)}`;
@@ -3030,4 +3035,72 @@ for (const width of [1440, 728, 390]) {
       });
     }
   }
+}
+
+for (const { width, theme, withRadarItemId } of [
+  { width: 1440, theme: "light" as const, withRadarItemId: true },
+  { width: 390, theme: "dark" as const, withRadarItemId: false },
+]) {
+  test(`S07 pre-opening practice match with distinct research ID jumps once and keeps All Signals (${width}px ${theme}, radar_item_id=${withRadarItemId})`, async (t) => {
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const distinctSignalId = id(0xf901);
+    const deal = detail(siteDeal, "site_selection");
+    const payload = {
+      ...deal,
+      insight: practiceMatch,
+      before_deal: {
+        activities: [],
+        documents: [],
+        research: [
+          {
+            id: distinctSignalId,
+            summary: "Example earlier practice location filing",
+            date: "2026-12-25",
+            source_name: practiceMatch.evidence.source_label,
+            source_url: practiceMatch.evidence.source_url,
+            ...(withRadarItemId && { radar_item_id: practiceMatch.evidence.radar_item_id }),
+          },
+        ],
+      },
+    };
+    const screen = { width, height: width === 390 ? 844 : 900, theme, touch: width === 390 };
+    const { page, errors, writes } = await openDeal(t, browser, siteDeal, screen, {
+      payload: () => payload,
+      readOnly: true,
+    });
+    const stand = page.getByRole("region", { name: "Where we stand" });
+    await expect(stand).toContainText("Client context");
+    await expect(stand).toContainText("Possible practice match");
+    const summary = stand.getByText("Evidence", { exact: true });
+    await checkTarget(summary, width);
+    await summary.focus();
+    await page.keyboard.press("Enter");
+    await expect(stand.getByText(practiceMatch.source_id, { exact: false }).first()).toBeVisible();
+
+    const jump = stand.getByRole("link", { name: "View earlier research", exact: true });
+    await expect(jump).toHaveCount(1);
+    await checkTarget(jump, width);
+    await expect(jump).toHaveAttribute("href", `#deal-evidence-research-${distinctSignalId}`);
+
+    const allSignals = stand.getByRole("link", { name: "All Signals", exact: true });
+    await expect(allSignals).toHaveCount(1);
+    await checkTarget(allSignals, width);
+    await expect(allSignals).toHaveAttribute(
+      "href",
+      /\/territory-radar\?.*view=all.*item=00000000-0000-4000-8000-000000000005/,
+    );
+
+    const externalLinks = page.locator(`a[href="${practiceMatch.evidence.source_url}"]`);
+    await expect(externalLinks).toHaveCount(1);
+    await checkTarget(externalLinks, width);
+
+    await jump.click();
+    const targetRow = page.locator(`#deal-evidence-research-${distinctSignalId}`);
+    await expect(targetRow).toBeFocused();
+
+    assert.equal((await overflow(page)).horizontal, 0);
+    assert.deepEqual(writes, []);
+    assert.deepEqual(errors, []);
+  });
 }

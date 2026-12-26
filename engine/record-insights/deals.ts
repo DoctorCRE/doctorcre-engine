@@ -36,7 +36,7 @@ import {
 
 export type DealInsightScope = {
 	eligible: true;
-	has_personal_candidates: boolean;
+	has_sole_parties: boolean;
 };
 
 type DealPartyRow = {
@@ -263,25 +263,12 @@ export const dealInsightScopeOf = (
 				select from app_user u where u.id = ${viewer}::uuid and u.is_account_partner
 			)
 	),
-	${soleOpenDealPartiesCtes},
-	eligible_sole_parties as materialized (
-		select sp.party_id
-		from sole_open_parties sp
-		join deal_source_links dsl on dsl.party_id = sp.party_id and dsl.deal_id = sp.deal_id
-	)
+	${soleOpenDealPartiesCtes}
 	select jsonb_build_object(
 		'eligible', true,
-		'has_personal_candidates', (
-			exists (select from marketing_inquiry i join eligible_sole_parties sp on sp.party_id = i.party_id)
-			or exists (select from marketing_attribution a join eligible_sole_parties sp on sp.party_id = a.party_id)
-			or exists (
-				select from lead_sequence_enrollment e join eligible_sole_parties sp on sp.party_id = e.party_id
-				where e.status = 'stopped_reply'
-			)
-			or exists (
-				select from candidate c join eligible_sole_parties sp on sp.party_id = c.promoted_party_id
-				where c.status = 'promoted'
-			)
+		'has_sole_parties', exists (
+			select from sole_open_parties sp
+			join deal_source_links dsl on dsl.party_id = sp.party_id and dsl.deal_id = sp.deal_id
 		)
 	)
 	from eligible_deals
@@ -705,7 +692,7 @@ export async function readDealRecordInsight(
 	const windowStart = shiftDay(today, -29);
 	const normalizedId = dealId.toLowerCase();
 
-	if (!scope.has_personal_candidates) {
+	if (!scope.has_sole_parties) {
 		const local = buildDealLocalContextInsights(
 			preloadedRadar,
 			asOf,

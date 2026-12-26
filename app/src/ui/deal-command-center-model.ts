@@ -1,6 +1,6 @@
 import { criticalDateDisplayLabel } from "../../../shared/calendar.ts";
 import type { NextDealTimeline } from "../../../shared/deals.ts";
-import { decodeRecordInsight, type RecordInsight } from "../../../shared/record-insight.ts";
+import { decodeRecordInsight, publicInsightUrl, type RecordInsight } from "../../../shared/record-insight.ts";
 import { dealPeople, type PeopleDeal } from "./deal-overview-side.ts";
 import {
   chartRow,
@@ -56,18 +56,43 @@ type DealFacts = Pick<NextDealTimeline, "before_deal" | "radar_matches"> & {
 
 export type DealInsightEvidence = { section: "radar" | "research"; sourceId: string; anchor: string };
 
+function matchingResearchRow(
+  insight: RecordInsight,
+  research: NonNullable<DealFacts["before_deal"]>["research"] | undefined,
+) {
+  if (!research?.length) return undefined;
+  const direct = research.find(({ id }) => id === insight.source_id);
+  if (direct) return direct;
+  if (insight.kind !== "public_research" || !("radar_item_id" in insight.evidence)) return undefined;
+  const insightUrl = publicInsightUrl(insight.evidence.source_url);
+  if (!insightUrl) return undefined;
+  const { radar_item_id: radarItemId } = insight.evidence;
+  return (
+    research.find((row) => row.radar_item_id === radarItemId && publicInsightUrl(row.source_url) === insightUrl) ??
+    research.find((row) => row.radar_item_id === undefined && publicInsightUrl(row.source_url) === insightUrl)
+  );
+}
+
 function dealInsightEvidence(
-  { source_id: sourceId }: RecordInsight,
+  insight: RecordInsight,
   beforeDeal: DealFacts["before_deal"],
   radarMatches: DealFacts["radar_matches"],
 ): DealInsightEvidence | undefined {
-  const isSource = ({ id }: { id: string }) => id === sourceId;
-  const section = radarMatches?.some(isSource)
-    ? "radar"
-    : beforeDeal?.research?.some(isSource)
-      ? "research"
-      : undefined;
-  if (section) return { section, sourceId, anchor: `deal-evidence-${section}-${sourceId}` };
+  if (radarMatches?.some(({ id }) => id === insight.source_id)) {
+    return {
+      section: "radar",
+      sourceId: insight.source_id,
+      anchor: `deal-evidence-radar-${insight.source_id}`,
+    };
+  }
+  const researchRow = matchingResearchRow(insight, beforeDeal?.research);
+  if (researchRow) {
+    return {
+      section: "research",
+      sourceId: researchRow.id,
+      anchor: `deal-evidence-research-${researchRow.id}`,
+    };
+  }
 }
 
 function dealInsight(input: CommandCenterInput) {
