@@ -11,8 +11,8 @@ import {
   readHomeStepDirection,
 } from "../../../../shared/home.ts";
 import { LEAD_CALL_LIST_VERSION, type LeadCallListItem } from "../../../../shared/leads.ts";
+import { decodeRecordInsight } from "../../../../shared/record-insight.ts";
 import { reportAppFailure } from "../failure-report.ts";
-import { saveStepItemProgress } from "../step-item-progress.ts";
 import type { RankedRow, ReadyDocWork } from "./doc-work-client.ts";
 import { parseHomeDocNotes, parseHomeDocNotice } from "./home-doc-note.ts";
 import {
@@ -65,23 +65,56 @@ export async function request(path: string, init: RequestInit): Promise<Response
 
 export type DailyCallTarget = Omit<LeadCallListItem, "reason_kind" | "owner_slug">;
 const CALL_LIST = "/leads?view=calls";
-const nullableFields = ["practice_name", "market_name", "specialty", "city", "state", "phone", "email"];
+const CALL_LIST_LIMIT = 10;
+const nullableString = (value: unknown): value is string | null => value === null || typeof value === "string";
 
-function isCallListItem(item: unknown): item is DailyCallTarget {
-  return (
-    object(item) &&
-    typeof item.lead_id === "string" &&
-    typeof item.party_id === "string" &&
-    typeof item.name === "string" &&
-    typeof item.stage === "string" &&
-    typeof item.reason_summary === "string" &&
-    item.href === `${CALL_LIST}&lead=${encodeURIComponent(item.lead_id)}` &&
-    nullableFields.every((key) => item[key] === null || typeof item[key] === "string") &&
-    (item.radar_signal == null ||
-      (object(item.radar_signal) &&
-        typeof item.radar_signal.title === "string" &&
-        typeof item.radar_signal.source_url === "string"))
-  );
+function parseRadarSignal(value: unknown): DailyCallTarget["radar_signal"] | "invalid" {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (object(value) && typeof value.title === "string" && typeof value.source_url === "string") {
+    return { title: value.title, source_url: value.source_url };
+  }
+  return "invalid";
+}
+
+function parseCallListItem(item: unknown): DailyCallTarget | null {
+  if (
+    !object(item) ||
+    typeof item.lead_id !== "string" ||
+    typeof item.party_id !== "string" ||
+    typeof item.name !== "string" ||
+    typeof item.stage !== "string" ||
+    typeof item.reason_summary !== "string" ||
+    item.href !== `${CALL_LIST}&lead=${encodeURIComponent(item.lead_id)}` ||
+    !nullableString(item.practice_name) ||
+    !nullableString(item.market_name) ||
+    !nullableString(item.specialty) ||
+    !nullableString(item.city) ||
+    !nullableString(item.state) ||
+    !nullableString(item.phone) ||
+    !nullableString(item.email)
+  )
+    return null;
+  const radarSignal = parseRadarSignal(item.radar_signal);
+  if (radarSignal === "invalid") return null;
+  const insight = decodeRecordInsight(item.insight);
+  return {
+    lead_id: item.lead_id,
+    party_id: item.party_id,
+    name: item.name,
+    practice_name: item.practice_name,
+    stage: item.stage,
+    market_name: item.market_name,
+    specialty: item.specialty,
+    city: item.city,
+    state: item.state,
+    phone: item.phone,
+    email: item.email,
+    reason_summary: item.reason_summary,
+    href: item.href,
+    ...(radarSignal !== undefined && { radar_signal: radarSignal }),
+    ...(insight && { insight }),
+  };
 }
 
 export async function readDailyCallList(signal: AbortSignal): Promise<DailyCallTarget[]> {
@@ -89,7 +122,7 @@ export async function readDailyCallList(signal: AbortSignal): Promise<DailyCallT
   if (!response.ok) return [];
   const body: unknown = await response.json();
   return object(body) && body.schema_version === LEAD_CALL_LIST_VERSION && Array.isArray(body.items)
-    ? body.items.filter(isCallListItem).slice(0, 10)
+    ? body.items.flatMap((item) => parseCallListItem(item) ?? []).slice(0, CALL_LIST_LIMIT)
     : [];
 }
 
@@ -147,19 +180,28 @@ export function deskRowMatches(row: DeskRow, filter: MoveFilter | "leads") {
 
 type CallListLead = Pick<DailyCallTarget, "lead_id" | "party_id">;
 
+function shownCallLeadIds(row: DeskRow): readonly string[] {
+  if (row.kind !== "move") return [];
+  if (row.move.kind === "quiet" && row.move.quiet.subject_type === "lead") {
+    return [row.move.quiet.subject_id, row.move.quiet.party_id];
+  }
+  if (row.move.kind === "warm_reply") {
+    if (row.move.partyId) return [row.move.partyId];
+    const match = /^\/leads\/([^/?#]+)$/.exec(row.move.openHref);
+    return match?.[1] ? [match[1]] : [];
+  }
+  return [];
+}
+
 /** All lists a lead once: a lead already in Your Moves stays there and leaves the Call list. */
 export function callListBeyondMoves<Lead extends CallListLead>(
   rows: readonly DeskRow[],
   callList: readonly Lead[],
 ): Lead[] {
-  const shown = new Set(
-    rows.flatMap((row) =>
-      row.kind === "move" && row.move.kind === "quiet" && row.move.quiet.subject_type === "lead"
-        ? [row.move.quiet.subject_id, row.move.quiet.party_id]
-        : [],
-    ),
-  );
-  return callList.filter(({ lead_id, party_id }) => !shown.has(lead_id) && !shown.has(party_id));
+  const shown = new Set(rows.flatMap(shownCallLeadIds));
+  return callList
+    .slice(0, CALL_LIST_LIMIT)
+    .filter(({ lead_id, party_id }) => !shown.has(lead_id) && !shown.has(party_id));
 }
 
 /** One count for a filter, shared by its tab, Doc's read and the Home badge. */
@@ -169,7 +211,7 @@ export function queueCount(
   outreachDrafts: number,
   callList: readonly CallListLead[] = [],
 ) {
-  if (filter === "leads") return outreachDrafts + callList.length;
+  if (filter === "leads") return outreachDrafts + Math.min(callList.length, CALL_LIST_LIMIT);
   const visible = rows.filter(
     (row) => deskRowMatches(row, filter) && !(row.kind === "move" && row.move.kind === "weekly_review"),
   );
@@ -177,13 +219,14 @@ export function queueCount(
   return groupDeskRows(visible).length + leads;
 }
 
-export function saveHomeStepItem(
+export async function saveHomeStepItem(
   actor: string,
   stepId: string,
   itemId: string,
   base_version: number,
   completed: boolean,
 ) {
+  const { saveStepItemProgress } = await import("../step-item-progress.ts");
   return saveStepItemProgress(actor, stepId, itemId, { base_version, completed }, request);
 }
 
