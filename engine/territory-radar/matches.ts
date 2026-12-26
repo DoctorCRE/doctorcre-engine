@@ -25,7 +25,7 @@ export type MatchSignal = Pick<
 	| "detected_at"
 >;
 
-export type LiveMatchTarget = RadarLiveMatches["targets"][number];
+type LiveMatchTarget = RadarLiveMatches["targets"][number];
 
 export type LiveMatchSignalDetail = {
 	signal: MatchSignal;

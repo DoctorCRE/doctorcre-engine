@@ -21,7 +21,14 @@ const insightChecks = {
 const recordInsightStyles = {
   section: { minInlineSize: "0", overflowWrap: "anywhere" },
   summary: { minBlockSize: "44px", alignContent: "center", cursor: "pointer" },
-  link: { maxInlineSize: "100%" },
+  link: {
+    display: "inline-grid",
+    alignContent: "center",
+    minBlockSize: "44px",
+    minInlineSize: "44px",
+    maxInlineSize: "100%",
+    overflowWrap: "anywhere",
+  },
 } as const;
 
 type Citation = { text: string; href?: string };
@@ -50,7 +57,7 @@ function wholePostMetricsText(metrics: NonNullable<InsightPost["whole_post_metri
 function postCitation(post: InsightPost, sourceId: string, channel: string): Citation[] {
   const citation: Citation[] = [{ text: `${channel} · Published ${formatInsightDate(post.published_on)}` }];
   if (post.post_id !== sourceId) citation.push({ text: `Post ID · ${post.post_id}` });
-  if (post.source_url && !/^\/go\/[a-z0-9]{7}\/?$/.test(new URL(post.source_url).pathname)) {
+  if (post.source_url && !/^\/go(?:\/|$)/i.test(new URL(post.source_url).pathname)) {
     citation.push({ text: "Open post", href: post.source_url });
   }
   if (post.whole_post_metrics) {

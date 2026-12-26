@@ -26,6 +26,7 @@ import {
   type FocusIdentity,
   focusIdentity,
   LANE_LIMIT,
+  ownerName,
 } from "./leads-board-views.ts";
 import {
   callOpenerLaunch,
@@ -522,7 +523,8 @@ export function mountLeadsWorkspace(
     glyph,
     followUp,
     foldMarkets,
-    ownerMark: (lead): Child => ownerMark(lead),
+    ownerMark: (lead): Child =>
+      lead.owner ? el("span", { class: "lead-owner-name" }, ownerName(lead.owner)) : ownerMark(lead),
     resetFilters,
     showBoard: () => changeView("board"),
     draftCall(entry) {

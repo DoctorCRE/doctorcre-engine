@@ -24,7 +24,10 @@ import {
 } from "../../shared/record-insight.ts";
 import { heldParties } from "../contact-holds.ts";
 import type { DB as NextDB } from "../next-database.d.ts";
-import { readRecordInsights } from "../record-insights/read.ts";
+import {
+	type LocalContextMeta,
+	readRecordInsights,
+} from "../record-insights/read.ts";
 import { leadGroupFilter } from "./counts.ts";
 import {
 	copiedLeadIdentities,
@@ -335,15 +338,15 @@ async function readLeadInsights(
 	asOf: string,
 ): Promise<LeadSuggestionInsights | undefined> {
 	if (viewer === undefined) return undefined;
-	const localContextCorridors = new Map<InsightSubjectKey, string>();
+	const localContextMeta = new Map<InsightSubjectKey, LocalContextMeta>();
 	const winners = await readRecordInsights(
 		db,
 		viewer,
 		leads.map(({ party_id }) => ({ kind: "lead", id: party_id })),
 		asOf,
-		localContextCorridors,
+		localContextMeta,
 	);
-	return { winners, localContextCorridors };
+	return { winners, localContextMeta };
 }
 
 type CallListInputs = {

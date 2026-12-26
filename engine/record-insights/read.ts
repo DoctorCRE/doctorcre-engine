@@ -8,11 +8,26 @@ import {
 	type RecordInsight,
 } from "../../shared/record-insight.ts";
 import { contactHolds, refusedPhone } from "../contact-holds.ts";
+import { centralDay, shiftDay } from "../opportunities/timing.ts";
 import type { Reader } from "../reader.ts";
+import {
+	leadRadarMatchCtes,
+	type MatchInputs,
+} from "../territory-radar/match-read.ts";
 import { isUuid } from "../uuid.ts";
-import { readMarketingInsights } from "./marketing.ts";
-import { readLocalContextInsights } from "./radar.ts";
-import { readResearchInsights } from "./research.ts";
+import {
+	buildMarketingInsights,
+	type InquiryRow,
+	marketingInsightCtes,
+	type PostOriginRow,
+} from "./marketing.ts";
+import { buildLocalContextInsights } from "./radar.ts";
+import {
+	buildResearchInsights,
+	type ResearchBundleRow,
+	researchBaseCtes,
+	researchPracticeCtes,
+} from "./research.ts";
 
 const ELIGIBLE_LEAD_STAGES = [
 	"new",
@@ -28,9 +43,23 @@ type EligibleLeadRow = {
 	opener_allowed: boolean;
 };
 
+type RecordInsightBundleRow = ResearchBundleRow & {
+	eligible: EligibleLeadRow[];
+	inquiries: InquiryRow[];
+	origins: PostOriginRow[];
+	radar_signals: MatchInputs["signals"];
+	radar_needs: MatchInputs["needs"];
+};
+
+export type LocalContextMeta = {
+	category: string;
+	corridor: string;
+};
+
 type InsightCandidate = {
 	partyId: string;
 	insight: RecordInsight;
+	category?: string | null;
 	corridor?: string | null;
 };
 
@@ -38,7 +67,10 @@ function bestInsightsByParty(
 	candidates: readonly InsightCandidate[],
 	eligible: ReadonlySet<string>,
 ) {
-	const best = new Map<string, Omit<InsightCandidate, "partyId">>();
+	const best = new Map<
+		string,
+		{ insight: RecordInsight; meta?: LocalContextMeta }
+	>();
 	for (const candidate of candidates) {
 		const partyId = candidate.partyId.toLowerCase();
 		if (!eligible.has(partyId)) continue;
@@ -46,7 +78,16 @@ function bestInsightsByParty(
 		if (!insight) continue;
 		const current = best.get(partyId);
 		if (!current || compareRecordInsights(insight, current.insight) < 0) {
-			best.set(partyId, { insight, corridor: candidate.corridor ?? null });
+			best.set(partyId, {
+				insight,
+				...(insight.kind === "local_context" &&
+					candidate.category && {
+						meta: {
+							category: candidate.category,
+							corridor: candidate.corridor ?? "",
+						},
+					}),
+			});
 		}
 	}
 	return best;
@@ -68,16 +109,20 @@ function leadKeysByPartyId(subjects: readonly InsightSubject[]) {
 	return keysByParty;
 }
 
-async function readEligibleLeads(
+async function readInsightBundle(
 	tx: Pick<Reader, "getExecutor">,
 	viewer: string,
 	partyIds: readonly string[],
 	asOf: string,
-): Promise<EligibleLeadRow[]> {
+	windowStart: string,
+	today: string,
+): Promise<RecordInsightBundleRow | undefined> {
 	const at = sql`${asOf}::timestamptz`;
 	const partner = sql`${viewer}::uuid`;
 	const parties = sql`${partyIds}::uuid[]`;
-	const { rows } = await sql<EligibleLeadRow>`
+	const {
+		rows: [bundle],
+	} = await sql<RecordInsightBundleRow>`
 		with requested as materialized (
 			select distinct id
 			from unnest(${parties}) as id
@@ -98,7 +143,7 @@ async function readEligibleLeads(
 			where ds.cohort = 'open'
 				or (ds.cohort = 'closed_won' and dp.role in ('client', 'client_contact'))
 		), eligible as materialized (
-			select r.party_id, r.owner_user_id
+			select r.party_id, r.owner_user_id, r.disposition, r.estimated_lease_on, r.segment
 			from party_role r
 			left join merged_party old on old.id = r.party_id
 			left join client c on c.party_id = r.party_id
@@ -147,14 +192,29 @@ async function readEligibleLeads(
 			select a.party_id from contacts a
 			where (a.kind = 'meeting' or (a.kind = 'call' and a.reached))
 				and a.happened_at between ${at} - interval '90 days' and ${at}
-		)
-		select q.party_id,
-			(coalesce(r.verified, false) or q.party_id in (select party_id from reached))
-				and q.party_id not in (select party_id from recent_partner_contact)
-				as opener_allowed
-		from eligible q left join routes r using (party_id)
+		), eligible_leads as (
+			select q.party_id,
+				(coalesce(r.verified, false) or q.party_id in (select party_id from reached))
+					and q.party_id not in (select party_id from recent_partner_contact)
+					as opener_allowed
+			from eligible q left join routes r using (party_id)
+		),
+		${marketingInsightCtes(viewer, at)},
+		${researchBaseCtes(viewer, asOf, windowStart, today)},
+		${leadRadarMatchCtes(partner)},
+		${researchPracticeCtes()}
+		select
+			(select coalesce(jsonb_agg(e), '[]'::jsonb) from eligible_leads e) as eligible,
+			(select coalesce(jsonb_agg(i), '[]'::jsonb) from inquiries i) as inquiries,
+			(select coalesce(jsonb_agg(o), '[]'::jsonb) from origins o) as origins,
+			(select coalesce(jsonb_agg(w), '[]'::jsonb) from warm_replies w) as warm_replies,
+			(select coalesce(jsonb_agg(r), '[]'::jsonb) from registry_events r) as registry_events,
+			(select coalesce(jsonb_agg(vp), '[]'::jsonb) from visible_practice vp) as practice_matches,
+			(select coalesce(jsonb_agg(ps), '[]'::jsonb) from practice_signals ps) as practice_signals,
+			(select coalesce(jsonb_agg(rs), '[]'::jsonb) from radar_signals rs) as radar_signals,
+			(select coalesce(jsonb_agg(ln order by ln.id), '[]'::jsonb) from lead_needs ln) as radar_needs
 	`.execute(tx);
-	return rows;
+	return bundle;
 }
 
 export async function readRecordInsights(
@@ -162,57 +222,65 @@ export async function readRecordInsights(
 	viewer: string,
 	subjects: readonly InsightSubject[],
 	asOf: string,
-	localContextCorridors?: Map<InsightSubjectKey, string>,
+	localContextMeta?: Map<InsightSubjectKey, LocalContextMeta>,
 ): Promise<Map<InsightSubjectKey, RecordInsight>> {
 	const winners = new Map<InsightSubjectKey, RecordInsight>();
-	if (subjects.length === 0 || !isUuid(viewer)) return winners;
+	if (
+		subjects.length === 0 ||
+		!isUuid(viewer) ||
+		!Number.isFinite(Date.parse(asOf))
+	)
+		return winners;
 
 	const keysByParty = leadKeysByPartyId(subjects);
 	const requestedIds = [...keysByParty.keys()];
 	if (requestedIds.length === 0) return winners;
 
+	const today = centralDay(asOf);
+	const windowStart = shiftDay(today, -29);
+
 	// Commit releases the savepoint without another round trip on the successful path.
 	await sql`savepoint record_insights`.execute(tx);
 	try {
-		const eligible = await readEligibleLeads(tx, viewer, requestedIds, asOf);
-		if (eligible.length === 0) return winners;
+		const bundle = await readInsightBundle(
+			tx,
+			viewer,
+			requestedIds,
+			asOf,
+			windowStart,
+			today,
+		);
+		if (!bundle?.eligible.length) return winners;
 
-		const eligibleIds: string[] = [];
 		const eligibleSet = new Set<string>();
 		const openerAllowedPartyIds = new Set<string>();
-		for (const row of eligible) {
+		for (const row of bundle.eligible) {
 			const partyId = row.party_id.toLowerCase();
-			eligibleIds.push(partyId);
 			eligibleSet.add(partyId);
 			if (row.opener_allowed) openerAllowedPartyIds.add(partyId);
 		}
 
-		const marketing = await readMarketingInsights(
-			tx,
-			viewer,
-			eligibleIds,
-			asOf,
-			{ openerAllowedPartyIds },
+		const marketing = buildMarketingInsights(
+			bundle.inquiries,
+			bundle.origins,
+			openerAllowedPartyIds,
 		);
-		const research = await readResearchInsights(tx, viewer, eligibleIds, asOf);
-		const local = await readLocalContextInsights(
-			tx,
-			viewer,
-			eligibleIds,
+		const research = buildResearchInsights(bundle, asOf, windowStart, today);
+		const local = buildLocalContextInsights(
+			{ signals: bundle.radar_signals, needs: bundle.radar_needs },
 			asOf,
-			{
-				openerAllowedPartyIds,
-			},
+			windowStart,
+			today,
+			openerAllowedPartyIds,
 		);
 		const resolved = bestInsightsByParty(
 			[...marketing, ...research, ...local],
 			eligibleSet,
 		);
-		for (const [partyId, { insight, corridor }] of resolved) {
+		for (const [partyId, { insight, meta }] of resolved) {
 			for (const key of keysByParty.get(partyId) ?? []) {
 				winners.set(key, insight);
-				if (insight.kind === "local_context" && corridor)
-					localContextCorridors?.set(key, corridor);
+				if (meta) localContextMeta?.set(key, meta);
 			}
 		}
 	} catch {

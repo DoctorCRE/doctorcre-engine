@@ -9,16 +9,12 @@ import {
 	warmReplyLastSentStep,
 	warmReplyUnanswered,
 } from "../lead-management/warm-replies.ts";
-import {
-	centralDay,
-	practiceRadar,
-	shiftDay,
-} from "../opportunities/timing.ts";
+import { practiceRadar } from "../opportunities/timing.ts";
 import {
 	registrySignalKey,
 	registrySignalKinds,
 } from "../opportunities/week.ts";
-import type { Reader } from "../reader.ts";
+import { asText } from "../reader.ts";
 import {
 	closedDevelopment,
 	developmentStage,
@@ -56,7 +52,7 @@ type PracticeMatchRow = {
 	story_key: string;
 };
 
-type ResearchBundleRow = {
+export type ResearchBundleRow = {
 	warm_replies: WarmReplyRow[];
 	registry_events: RegistryRow[];
 	practice_matches: PracticeMatchRow[];
@@ -198,34 +194,26 @@ function buildPracticeMatches(
 	return [...byPartyStory.values()];
 }
 
-export async function readResearchInsights(
-	db: Pick<Reader, "getExecutor">,
+// Expects upstream CTE `eligible` (party_id) and produces `promoted_candidates`, `warm_replies`, `registry_events`, and `verified_practice`.
+export function researchBaseCtes(
 	viewer: string,
-	partyIds: readonly string[],
 	asOf: string,
-): Promise<ResearchInsightCandidate[]> {
-	if (partyIds.length === 0) return [];
-	if (!Number.isFinite(Date.parse(asOf))) return [];
-	const ids = [...new Set(partyIds)];
-	const today = centralDay(asOf);
-	const windowStart = shiftDay(today, -29);
-
-	// One set-based query shares promoted_candidates across warm replies, registry events, and practice radar matches.
-	const {
-		rows: [bundle],
-	} = await sql<ResearchBundleRow>`
-		with promoted_candidates as materialized (
+	windowStart: string,
+	today: string,
+) {
+	return sql`
+		promoted_candidates as materialized (
 			select c.id, c.promoted_party_id
 			from candidate c
+			join eligible el on el.party_id = c.promoted_party_id
 			where c.status = 'promoted'
-				and c.promoted_party_id = any(${ids}::uuid[])
 		),
 		matched_enrollments as (
 			select e.id, e.sequence_id, e.stopped_at, e.party_id as resolved_party_id
 			from lead_sequence_enrollment e
+			join eligible el on el.party_id = e.party_id
 			left join candidate c on c.id = e.candidate_id
-			where e.party_id = any(${ids}::uuid[])
-				and coalesce(c.promoted_party_id, e.party_id) = e.party_id
+			where coalesce(c.promoted_party_id, e.party_id) = e.party_id
 				and e.owner_user_id = ${viewer}::uuid
 				and e.status = 'stopped_reply'
 				and e.stopped_at >= (${windowStart}::timestamp at time zone 'America/Chicago')
@@ -285,8 +273,9 @@ export async function readResearchInsights(
 		matched_practice as (
 			select r.promoted_party_id as party_id, r.id as radar_item_id, r.fingerprint
 			from (${practiceRadar(sql`any(select promoted_party_id from promoted_candidates)`)}) r
+			where exists (select from promoted_candidates)
 		),
-		verified_practice as (
+		verified_practice as materialized (
 			select
 				mp.party_id,
 				i.id as radar_item_id,
@@ -302,19 +291,17 @@ export async function readResearchInsights(
 					and signal.source_url = i.source_url
 					and signal.payload->>'fingerprint' = i.fingerprint
 			)
-		),
-		partner_state as (
-			select distinct on (i.story_key) i.story_key, s.state
-			from territory_radar_partner_state s
-			join territory_radar_item i on i.id = s.item_id
-			where s.user_id = ${viewer}::uuid
-				and i.story_key in (select story_key from verified_practice)
-			order by i.story_key, s.updated_at desc, s.item_id
-		),
-		visible_practice as (
+		)
+	`;
+}
+
+// Expects upstream CTEs `verified_practice` and `radar_partner_state`.
+export function researchPracticeCtes() {
+	return sql`
+		visible_practice as materialized (
 			select vp.party_id, vp.radar_item_id, vp.story_key
 			from verified_practice vp
-			left join partner_state ps on ps.story_key = vp.story_key
+			left join radar_partner_state ps on ps.story_key = vp.story_key
 			where ps.state is distinct from 'dismissed'
 		),
 		practice_signals as (
@@ -330,22 +317,21 @@ export async function readResearchInsights(
 				i.summary,
 				i.source_name,
 				i.source_url,
-				case when i.published_at is not null
-					then (to_jsonb(i.published_at at time zone 'UTC')#>>'{}') || 'Z'
-				end as published_at,
-				(to_jsonb(i.detected_at at time zone 'UTC')#>>'{}') || 'Z' as detected_at
+				${asText(sql.ref("i.published_at"))} as published_at,
+				${asText(sql.ref("i.detected_at"))} as detected_at
 			from territory_radar_item i
 			where i.story_key in (select story_key from visible_practice)
 				and ${activeRadar}
 		)
-		select
-			(select coalesce(jsonb_agg(w), '[]'::jsonb) from warm_replies w) as warm_replies,
-			(select coalesce(jsonb_agg(r), '[]'::jsonb) from registry_events r) as registry_events,
-			(select coalesce(jsonb_agg(vp), '[]'::jsonb) from visible_practice vp) as practice_matches,
-			(select coalesce(jsonb_agg(ps), '[]'::jsonb) from practice_signals ps) as practice_signals
-	`.execute(db);
+	`;
+}
 
-	if (!bundle) return [];
+export function buildResearchInsights(
+	bundle: ResearchBundleRow,
+	asOf: string,
+	windowStart: string,
+	today: string,
+): ResearchInsightCandidate[] {
 	const warmReplies = buildWarmReplies(bundle.warm_replies);
 	const registryEvents = buildRegistryEvents(bundle.registry_events);
 	const practiceMatches = buildPracticeMatches(

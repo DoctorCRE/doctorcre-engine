@@ -1,11 +1,18 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import {
+	insightSubjectKey,
+	type RecordInsight,
+	recordInsightExamples,
+} from "../../shared/record-insight.ts";
+import type { LocalContextMeta } from "../record-insights/read.ts";
 import { doorTest } from "../test-door.ts";
 import {
 	buildLeadSuggestions,
 	buildOwnerLeadSuggestions,
 	centralDay,
+	type LeadSuggestionInsights,
 	type RadarItem,
 	type SuggestionLead,
 } from "./suggestions.ts";
@@ -65,12 +72,57 @@ const reachable = {
 	},
 } satisfies Partial<SuggestionLead>;
 
+function localInsight(
+	id: string,
+	fields: {
+		title?: string;
+		event_date?: string;
+		date_basis?: "published" | "detected";
+	} = {},
+): Extract<RecordInsight, { kind: "local_context" }> {
+	return {
+		...recordInsightExamples.local_context,
+		source_id: id,
+		event_date: fields.event_date ?? "2026-12-01T00:00:00+00:00",
+		date_basis: fields.date_basis ?? "published",
+		evidence: {
+			...recordInsightExamples.local_context.evidence,
+			radar_item_id: id,
+			radar_item_title: fields.title ?? `Example project ${id}`,
+			source_url: `https://news.example.test/${id}`,
+		},
+	};
+}
+
+function insightsOf(
+	entries: readonly [
+		lead: SuggestionLead,
+		insight: RecordInsight,
+		meta?: LocalContextMeta,
+	][],
+): LeadSuggestionInsights {
+	const winners = new Map<
+		ReturnType<typeof insightSubjectKey>,
+		RecordInsight
+	>();
+	const localContextMeta = new Map<
+		ReturnType<typeof insightSubjectKey>,
+		LocalContextMeta
+	>();
+	for (const [row, insight, meta] of entries) {
+		const subject = insightSubjectKey({ kind: "lead", id: row.party_id });
+		winners.set(subject, insight);
+		if (meta) localContextMeta.set(subject, meta);
+	}
+	return { winners, localContextMeta };
+}
+
 const pick = (
 	leads: SuggestionLead[],
-	items: RadarItem[] = [],
+	evidence: LeadSuggestionInsights | RadarItem[] = [],
 	limit?: number,
 ) =>
-	buildLeadSuggestions(leads, items, today, limit).map(
+	buildLeadSuggestions(leads, evidence, today, limit).map(
 		({ lead_id, reason_kind, reason_summary }) => [
 			lead_id,
 			reason_kind,
@@ -94,17 +146,27 @@ test("each lead shows its strongest recorded reason, strongest kind first", () =
 	const { next_action_date: ____, ...noStep } = noEmail;
 	const { est_lease_event: _____, ...noLease } = noStep;
 	const { city: ______, ...noRadar } = noLease;
+	const a = lead("a", all);
+	const b = lead("b", noInquiry);
+	const c = lead("c", noEmail);
+	const d = lead("d", noStep);
+	const e = lead("e", noLease);
+	const f = lead("f", noRadar);
+	const radarMatch = localInsight("r1");
+	const radarMeta: LocalContextMeta = {
+		category: "retail",
+		corridor: "pensacola",
+	};
 	assert.deepEqual(
 		pick(
-			[
-				lead("f", noRadar),
-				lead("e", noLease),
-				lead("d", noStep),
-				lead("c", noEmail),
-				lead("b", noInquiry),
-				lead("a", all),
-			],
-			[radar("r1")],
+			[f, e, d, c, b, a],
+			insightsOf([
+				[a, recordInsightExamples.inquiry],
+				[b, radarMatch, radarMeta],
+				[c, radarMatch, radarMeta],
+				[d, radarMatch, radarMeta],
+				[e, radarMatch, radarMeta],
+			]),
 		),
 		[
 			["a", "new_inquiry", "Unseen inquiry: Lease timeline audit"],
@@ -197,63 +259,50 @@ test("only valid lease dates within the next 540 days count", () => {
 	);
 });
 
-test("Territory Radar prefers an exact market, then medical, relevance, tier, recency and ID", () => {
-	const inMarket = {
+test("only verified local context fills the Radar slot while raw Radar items and other insights do not", () => {
+	const candidate = lead("a", {
 		market: { id: "m1", name: "Example Market" },
 		city: "Harbor City",
-	};
-	const signalFor = (items: RadarItem[]) =>
-		buildLeadSuggestions([lead("a", inMarket)], items, today)[0]?.radar_signal
-			?.item_id;
-	const cityMedical = radar("city", { category: "medical", relevance: 99 });
-	const marketRetail = radar("market", {
-		market_id: "m1",
-		corridor: "bay",
-		jurisdiction: "Elsewhere",
 	});
-	assert.equal(signalFor([cityMedical, marketRetail]), "market");
-	assert.equal(
-		signalFor([
-			radar("r", { market_id: "m1" }),
-			radar("m", { market_id: "m1", category: "medical" }),
+	assert.deepEqual(
+		buildLeadSuggestions([candidate], [radar("r", { market_id: "m1" })], today),
+		[],
+	);
+	assert.deepEqual(
+		buildLeadSuggestions(
+			[candidate],
+			insightsOf([[candidate, recordInsightExamples.warm_reply]]),
+			today,
+		),
+		[],
+	);
+	const matched = localInsight("m");
+	const [suggested] = buildLeadSuggestions(
+		[candidate],
+		insightsOf([
+			[candidate, matched, { category: "medical", corridor: "bay" }],
 		]),
-		"m",
-	);
-	assert.equal(
-		signalFor([
-			radar("low", { relevance: 10 }),
-			radar("high", { relevance: 90 }),
-		]),
-		"high",
-	);
-	assert.equal(
-		signalFor([
-			radar("t3", { signal_tier: 3 }),
-			radar("t1", { signal_tier: 1 }),
-		]),
-		"t1",
-	);
-	assert.equal(
-		signalFor([
-			radar("old", { published_at: "2026-11-01T00:00:00Z" }),
-			radar("new", { published_at: null, detected_at: "2026-12-05T00:00:00Z" }),
-		]),
-		"new",
-	);
-	assert.equal(signalFor([radar("b"), radar("a")]), "a");
-	assert.equal(
-		signalFor([radar("other", { market_id: "m2", jurisdiction: "Elsewhere" })]),
-		undefined,
-	);
-});
-
-test("a city matches a radar corridor or jurisdiction ignoring case and spaces", () => {
-	const [byCorridor] = buildLeadSuggestions(
-		[lead("a", { city: "  PENSACOLA " })],
-		[radar("r", { jurisdiction: "Elsewhere", category: "medical" })],
 		today,
 	);
-	assert.deepEqual(byCorridor?.radar_signal, {
+	assert.equal(suggested?.reason_kind, "territory_radar_signal");
+	assert.equal(suggested?.radar_signal?.item_id, "m");
+	assert.deepEqual(suggested?.insight, matched);
+});
+
+test("verified local context populates radar_signal and omits published_at when detected", () => {
+	const target = lead("a", { city: "  PENSACOLA " });
+	const [published] = buildLeadSuggestions(
+		[target],
+		insightsOf([
+			[
+				target,
+				localInsight("r"),
+				{ category: "medical", corridor: "pensacola" },
+			],
+		]),
+		today,
+	);
+	assert.deepEqual(published?.radar_signal, {
 		item_id: "r",
 		title: "Example project r",
 		category: "medical",
@@ -261,46 +310,68 @@ test("a city matches a radar corridor or jurisdiction ignoring case and spaces",
 		source_url: "https://news.example.test/r",
 		published_at: "2026-12-01T00:00:00+00:00",
 	});
-	assert.deepEqual(
-		pick(
-			[lead("a", { city: "harbor city" }), lead("blank", { city: " " })],
+	const [detected] = buildLeadSuggestions(
+		[target],
+		insightsOf([
 			[
-				radar("r", { corridor: "bay" }),
-				radar("blank", { corridor: "bay", jurisdiction: " " }),
+				target,
+				localInsight("d", { date_basis: "detected" }),
+				{ category: "medical", corridor: "pensacola" },
 			],
-		).map(([id]) => id),
-		["a"],
+		]),
+		today,
 	);
+	assert.equal(detected?.radar_signal?.published_at, null);
 });
 
-test("Territory Radar leads rank medical, then relevance, then tier, then name", () => {
-	const item = (city: string, fields: Partial<RadarItem>) =>
-		radar(city, { jurisdiction: city, ...fields });
+test("verified local context leads rank newest event date first, then name, then ID", () => {
+	const newest = lead("newest", { name: "Example 2" });
+	const olderA = lead("older-a", { name: "Example 0" });
+	const olderB = lead("older-b", { name: "Example 1" });
+	const oldest = lead("oldest", { name: "Example 0" });
+	const meta: LocalContextMeta = { category: "medical", corridor: "pensacola" };
 	assert.deepEqual(
 		pick(
-			[
-				lead("tier", { city: "c4" }),
-				lead("plain", { city: "c3", name: "Example 0" }),
-				lead("relevant", { city: "c2" }),
-				lead("medical", { city: "c1" }),
-				lead("plain2", { city: "c3", name: "Example 1" }),
-			],
-			[
-				item("c1", { category: "medical", relevance: 1 }),
-				item("c2", { relevance: 90 }),
-				item("c3", { relevance: 50, signal_tier: 2 }),
-				item("c4", { relevance: 50, signal_tier: 4 }),
-			],
+			[oldest, olderB, newest, olderA],
+			insightsOf([
+				[
+					newest,
+					localInsight("n", { event_date: "2026-12-08T12:00:00Z" }),
+					meta,
+				],
+				[
+					olderA,
+					localInsight("a", { event_date: "2026-12-05T12:00:00Z" }),
+					meta,
+				],
+				[
+					olderB,
+					localInsight("b", { event_date: "2026-12-05T12:00:00Z" }),
+					meta,
+				],
+				[
+					oldest,
+					localInsight("o", { event_date: "2026-12-01T12:00:00Z" }),
+					meta,
+				],
+			]),
 		).map(([id]) => id),
-		["medical", "relevant", "plain", "plain2", "tier"],
+		["newest", "older-a", "older-b", "oldest"],
 	);
 });
 
 test("a long radar title is cut at a word to keep the reason within 120 characters", () => {
 	const title = `${"Example medical office building ".repeat(6)}phase two`;
+	const target = lead("a", { city: "Harbor City" });
 	const [only] = buildLeadSuggestions(
-		[lead("a", { city: "Harbor City" })],
-		[radar("r", { title, category: "mixed_use" })],
+		[target],
+		insightsOf([
+			[
+				target,
+				localInsight("r", { title }),
+				{ category: "mixed_use", corridor: "pensacola" },
+			],
+		]),
 		today,
 	);
 	assert.ok(only);

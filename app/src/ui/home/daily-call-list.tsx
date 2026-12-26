@@ -82,7 +82,7 @@ export default function DailyCallList({
       <ol className="home-call-list">
         {items.slice(0, CALL_LIST_LIMIT).map((item, index) => {
           const insight = decodeRecordInsight(item.insight);
-          const source = leadCallRadarSource(item.radar_signal?.source_url);
+          const source = !insight && leadCallRadarSource(item.radar_signal?.source_url);
           const phone = contactPhoneLinks(item.phone)?.tel;
           const email = contactEmailHref(item.email);
           return (

@@ -7,9 +7,8 @@ import {
 	recordInsightOpeners,
 	recordInsightPriority,
 } from "../../shared/record-insight.ts";
-import { centralDay, shiftDay } from "../opportunities/timing.ts";
-import type { Reader } from "../reader.ts";
-import { leadRadarMatchInputs } from "../territory-radar/match-read.ts";
+import { centralDay } from "../opportunities/timing.ts";
+import type { MatchInputs } from "../territory-radar/match-read.ts";
 import {
 	closedDevelopment,
 	type LiveMatchSignalDetail,
@@ -22,6 +21,7 @@ export type LocalContextCandidate = {
 	partyId: string;
 	insight: Extract<RecordInsight, { kind: "local_context" }>;
 	radarItemTitle: string;
+	category: string;
 	corridor: string | null;
 	marketName: string | null;
 };
@@ -173,6 +173,7 @@ function buildLocalContextCandidate(
 		partyId: detail.target.id,
 		insight: decoded,
 		radarItemTitle: title,
+		category: signal.category,
 		corridor: signal.corridor ?? null,
 		marketName: detail.need.market_name ?? null,
 	};
@@ -207,23 +208,14 @@ function bestLocalContextForDetail(
 	return best;
 }
 
-export async function readLocalContextInsights(
-	db: Pick<Reader, "getExecutor">,
-	viewer: string,
-	partyIds: readonly string[],
+export function buildLocalContextInsights(
+	inputs: MatchInputs,
 	asOf: string,
-	options?: { openerAllowedPartyIds?: ReadonlySet<string> },
-): Promise<LocalContextCandidate[]> {
-	if (partyIds.length === 0 || !Number.isFinite(Date.parse(asOf))) return [];
-
-	const ids = [...new Set(partyIds)];
-	const today = centralDay(asOf);
-	const windowStart = shiftDay(today, -29);
-
-	const {
-		rows: [inputs],
-	} = await leadRadarMatchInputs(viewer, ids).execute(db);
-	if (!inputs?.needs.length || !inputs.signals.length) return [];
+	windowStart: string,
+	today: string,
+	openerAllowedPartyIds?: ReadonlySet<string>,
+): LocalContextCandidate[] {
+	if (!inputs.needs.length || !inputs.signals.length) return [];
 
 	const stories = Map.groupBy(inputs.signals, (signal) => signal.story_key);
 	const byPartyStory = new Map<string, LocalContextCandidate>();
@@ -235,7 +227,7 @@ export async function readLocalContextInsights(
 		for (const detail of details.targets) {
 			const candidate = bestLocalContextForDetail(
 				detail,
-				options?.openerAllowedPartyIds,
+				openerAllowedPartyIds,
 				asOf,
 				windowStart,
 				today,

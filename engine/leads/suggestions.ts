@@ -12,6 +12,7 @@ import {
 	insightSubjectKey,
 	type RecordInsight,
 } from "../../shared/record-insight.ts";
+import type { LocalContextMeta } from "../record-insights/read.ts";
 
 export type SuggestionLead = Pick<
 	NextLeadWorkspaceRow,
@@ -66,7 +67,7 @@ export type RadarItem = {
 
 export type LeadSuggestionInsights = {
 	winners: ReadonlyMap<InsightSubjectKey, RecordInsight>;
-	localContextCorridors: ReadonlyMap<InsightSubjectKey, string>;
+	localContextMeta: ReadonlyMap<InsightSubjectKey, LocalContextMeta>;
 };
 
 type SuggestionEvidence = LeadSuggestionInsights | RadarItem[] | undefined;
@@ -129,6 +130,7 @@ function strongestReason(
 	lead: SuggestionLead,
 	today: number,
 	insight: RecordInsight | undefined,
+	meta: LocalContextMeta | undefined,
 	useLegacyInquiry: boolean,
 ): Reason | null {
 	const newest = [-Date.parse(lead.updated_at)];
@@ -173,12 +175,18 @@ function strongestReason(
 			summary: `Estimated lease window ${lease}`,
 			rank: [leaseDay],
 		};
-	if (insight?.kind === "local_context")
+	if (insight?.kind === "local_context") {
+		const title = insight.evidence.radar_item_title;
+		const summary =
+			meta?.category && title
+				? `Territory Radar (${meta.category.replaceAll("_", " ")}): ${title}`
+				: insight.headline;
 		return {
 			kind: "territory_radar_signal",
-			summary: shorten(insight.headline),
+			summary: shorten(summary),
 			rank: [-Date.parse(insight.event_date)],
 		};
+	}
 	return quietReason(lead, today);
 }
 
@@ -214,7 +222,7 @@ const KIND_ORDER: LeadTargetReasonKind[] = [
 function radarSignal(
 	reason: Reason,
 	insight: RecordInsight | undefined,
-	corridor = "",
+	meta?: LocalContextMeta,
 ): LeadTargetRadarSignal | null {
 	if (
 		reason.kind !== "territory_radar_signal" ||
@@ -224,8 +232,8 @@ function radarSignal(
 	return {
 		item_id: insight.source_id,
 		title: insight.evidence.radar_item_title ?? insight.headline,
-		category: insight.kind,
-		corridor,
+		category: meta?.category ?? insight.kind,
+		corridor: meta?.corridor ?? "",
 		source_url: insight.evidence.source_url,
 		published_at:
 			insight.date_basis === "published" ? insight.event_date : null,
@@ -251,7 +259,8 @@ function rankLeadSuggestions(
 		.flatMap((lead) => {
 			const subject = insightSubjectKey({ kind: "lead", id: lead.party_id });
 			const insight = insights?.winners.get(subject);
-			const reason = strongestReason(lead, today, insight, !insights);
+			const meta = insights?.localContextMeta.get(subject);
+			const reason = strongestReason(lead, today, insight, meta, !insights);
 			if (!reason) return [];
 			const rank = [
 				KIND_ORDER.indexOf(reason.kind),
@@ -259,11 +268,7 @@ function rankLeadSuggestions(
 				lead.name,
 				lead.id,
 			];
-			const radar = radarSignal(
-				reason,
-				insight,
-				insights?.localContextCorridors.get(subject),
-			);
+			const radar = radarSignal(reason, insight, meta);
 			return [{ lead, reason, rank, insight, radar }];
 		})
 		.sort((a, b) => compare(a.rank, b.rank));

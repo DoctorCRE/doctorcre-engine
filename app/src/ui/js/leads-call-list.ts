@@ -130,9 +130,59 @@ const insightDay = new Intl.DateTimeFormat("en-US", {
 const formatInsightDate = (date: string) =>
   insightDay.format(new Date(date.length === 10 ? `${date}T12:00:00Z` : date));
 
+const insightPlatforms = { facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", x: "X" };
+const insightChecks: Record<RecordInsight["kind"], string> = {
+  inquiry: "Review the request",
+  warm_reply: "Review the reply",
+  public_research: "Verify location and timing",
+  post_origin: "Review the source",
+  local_context: "Verify location and timing",
+};
+
+type InsightPost =
+  | NonNullable<Extract<RecordInsight, { kind: "inquiry" }>["evidence"]["post"]>
+  | Extract<RecordInsight, { kind: "post_origin" }>["evidence"];
+
+function wholePostMetricsText(metrics: NonNullable<InsightPost["whole_post_metrics"]>): string {
+  const { reactions, reactions_measured_on, comments, comments_measured_on, measured_on, window_days } = metrics;
+  const reactionsDate = formatInsightDate(reactions_measured_on ?? measured_on);
+  const commentsDate = formatInsightDate(comments_measured_on ?? measured_on);
+  if (reactions !== undefined && comments !== undefined && reactionsDate !== commentsDate) {
+    return `Whole post · ${reactions} reactions (measured ${reactionsDate}) · ${comments} comments (measured ${commentsDate}) · ${window_days}-day window`;
+  }
+  const measuredDate = reactions !== undefined ? reactionsDate : commentsDate;
+  return [
+    "Whole post",
+    reactions === undefined ? "" : `${reactions} reactions`,
+    comments === undefined ? "" : `${comments} comments`,
+    `Measured ${measuredDate} · ${window_days}-day window`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function postCitations(el: El, post: InsightPost, sourceId: string): Child[] {
+  const platform = insightPlatforms[post.platform];
+  const distribution = post.distribution === "paid" ? "Paid" : post.distribution === "organic" ? "Organic" : "";
+  const channel = [distribution, platform].filter(Boolean).join(" ");
+  const items: Child[] = [`${channel} · Published ${formatInsightDate(post.published_on)}`];
+  if (post.post_id !== sourceId) items.push(`Post ID · ${post.post_id}`);
+  if (post.source_url && !/^\/go(?:\/|$)/i.test(new URL(post.source_url).pathname)) {
+    items.push(insightSourceLink(el, "Open post", post.source_url));
+  }
+  if (post.whole_post_metrics) items.push(wholePostMetricsText(post.whole_post_metrics));
+  return items;
+}
+
 export function recordInsightProofLine(insight: RecordInsight) {
   const date = formatInsightDate(insight.event_date);
-  return `${insight.headline} · ${insight.date_basis === "detected" ? `Detected ${date}` : date}`;
+  const dateLabel = insight.date_basis === "detected" ? `Detected ${date}` : date;
+  const post =
+    insight.kind === "inquiry" ? insight.evidence.post : insight.kind === "post_origin" ? insight.evidence : undefined;
+  const platform = post && insightPlatforms[post.platform];
+  const distribution = post?.distribution === "paid" ? "Paid" : post?.distribution === "organic" ? "Organic" : "";
+  const channel = [distribution, platform].filter(Boolean).join(" ");
+  return [insight.headline, dateLabel, insight.kind === "inquiry" ? channel : platform].filter(Boolean).join(" · ");
 }
 
 export function insightSourceLink(el: El, label: string, href: string) {
@@ -148,23 +198,27 @@ export function insightSourceLink(el: El, label: string, href: string) {
   return link;
 }
 
-function callCitations(el: El, { kind, evidence }: RecordInsight): Child[] {
+function callCitations(el: El, insight: RecordInsight): Child[] {
+  const { kind, evidence, source_id } = insight;
   switch (kind) {
     case "inquiry":
-      return [
-        evidence.offer.label,
-        evidence.post &&
-          `${evidence.post.platform} · Published ${formatInsightDate(evidence.post.published_on)} · ${evidence.post.distribution}`,
-      ];
+      return [`Offer · ${evidence.offer.label}`, ...(evidence.post ? postCitations(el, evidence.post, source_id) : [])];
     case "warm_reply":
-      return [evidence.sequence_name, evidence.last_sent_step && `Step ${evidence.last_sent_step}`];
+      return [
+        evidence.last_sent_step === undefined
+          ? evidence.sequence_name
+          : `${evidence.sequence_name} · Step ${evidence.last_sent_step}`,
+      ];
     case "post_origin":
-      return [`${evidence.platform} · Published ${formatInsightDate(evidence.published_on)}`];
+      return postCitations(el, evidence, source_id);
     case "public_research":
     case "local_context":
       return [
         "radar_item_id" in evidence && evidence.radar_stage.replaceAll("_", " "),
         insightSourceLink(el, evidence.source_label, evidence.source_url),
+        "registry_source_id" in evidence
+          ? `Registry source ID · ${evidence.registry_source_id}`
+          : `Radar item ID · ${evidence.radar_item_id}`,
         "radar_item_id" in evidence && insightSourceLink(el, "All Signals", recordInsightRadarHref(evidence)),
       ];
   }
@@ -192,7 +246,7 @@ function callReason(el: El, leadId: string, target: CallTarget) {
   const source = !("insight" in target) && leadCallRadarSource(target.radar_signal?.source_url);
   const proof = insight && recordInsightProofLine(insight);
   const usesProof = proof && target.reason_kind === "territory_radar_signal";
-  return el(
+  const reason = el(
     "div",
     { class: "lead-call-reason" },
     el(
@@ -204,8 +258,11 @@ function callReason(el: El, leadId: string, target: CallTarget) {
       source ? [" ", actionLink(el, "Source", source, { target: "_blank", rel: "noopener noreferrer" })] : null,
     ),
     proof && !usesProof ? el("p", null, proof) : null,
+    insight ? el("p", null, insight.opener_prompt ?? insightChecks[insight.kind]) : null,
     insight ? callEvidence(el, leadId, insight) : null,
   );
+  Object.assign(reason.style, { minInlineSize: "0", overflowWrap: "anywhere" });
+  return reason;
 }
 
 // A saved route is enough to call; reachability's verified classification only shapes research.
