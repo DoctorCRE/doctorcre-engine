@@ -80,7 +80,7 @@ export function marketingInsightCtes(viewer: string, at: RawBuilder<unknown>) {
 			from marketing_inquiry i
 			join eligible el on el.party_id = i.party_id
 			join inquiry_offer o on o.slug = i.offer
-			left join marketing_inquiry_seen s on s.inquiry_id = i.id and s.seen_by_user_id = ${viewer}::uuid
+			left join marketing_inquiry_seen s on s.inquiry_id = i.id
 			left join tracked_link l on l.code = i.link_code
 			left join post p on p.id = l.post_id and p.status = 'published' and p.published_at <= ${at}
 			${responseOwners}

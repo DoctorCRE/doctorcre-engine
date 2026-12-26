@@ -6,6 +6,7 @@ import { transformSync } from "esbuild";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { LeadCallListItem } from "../../../../shared/leads.ts";
+import { recordInsightExamples } from "../../../../shared/record-insight.ts";
 import { handleDoctorcreRequest } from "../../worker.ts";
 import type { DeskRow } from "./dashboard-read.ts";
 
@@ -108,6 +109,7 @@ test("the ranked list renders links, reasons and read-only opener controls", asy
     "http://records.example.test/permit",
     "https://example@records.example.test/permit",
     "https://@records.example.test/permit",
+    "https://records.example.test/go/tracking-canary",
   ]) {
     assert.doesNotMatch(
       render({ ...lead, radar_signal: { title: "Sample permit", source_url } }),
@@ -130,6 +132,49 @@ test("the opener starts an immediate live Doc turn for the canonical lead", asyn
     send: true,
   });
   assert.equal(callListOpenerLaunch(lead, false).href, `/doc-chats?lead=${lead.party_id}`);
+
+  const dueWithRadar = callListOpenerLaunch(
+    {
+      ...lead,
+      reason_kind: "overdue_next_step",
+      reason_summary: "Next step due 2026-12-28",
+      radar_signal: null,
+      insight: recordInsightExamples.local_context,
+    },
+    true,
+  );
+  assert.ok(dueWithRadar.question.includes("Why now: Next step due 2026-12-28\n"), dueWithRadar.question);
+  assert.doesNotMatch(
+    dueWithRadar.question,
+    /Local context|00000000-0000-4000-8000-000000000005|permits\.example\.test|Would this area fit|Example permit registry/i,
+  );
+
+  const warmReply = callListOpenerLaunch(
+    {
+      ...lead,
+      reason_kind: "quiet_active_lead",
+      reason_summary: "No recorded touch in 20 days",
+      radar_signal: null,
+      insight: recordInsightExamples.warm_reply,
+    },
+    true,
+  );
+  assert.ok(warmReply.question.includes("Why now: No recorded touch in 20 days\n"), warmReply.question);
+
+  const radarLed = callListOpenerLaunch(
+    {
+      ...lead,
+      reason_kind: "territory_radar_signal",
+      reason_summary: "A practice permit was filed nearby.",
+      radar_signal: null,
+      insight: recordInsightExamples.local_context,
+    },
+    true,
+  );
+  assert.ok(radarLed.question.includes("Why now: A practice permit was filed nearby.\n"), radarLed.question);
+  assert.ok(radarLed.question.includes(recordInsightExamples.local_context.source_id), radarLed.question);
+  assert.ok(radarLed.question.includes(recordInsightExamples.local_context.evidence.source_url), radarLed.question);
+  assert.ok(!radarLed.question.includes(recordInsightExamples.local_context.evidence.source_label), radarLed.question);
 });
 
 test("the Call list proxy forwards the signed-in read and refuses writes at the App", async () => {

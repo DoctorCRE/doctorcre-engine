@@ -951,6 +951,15 @@ for (const [reason, change, target] of [
 		"category='retail', title='Example shop site plan filed', summary='Permitted use: Retail.'",
 	],
 	["unsafe URL", "source_url='http://permits.example.test/unsafe'"],
+	["tracking /go/ URL", "source_url='https://permits.example.test/go/abc1234'"],
+	[
+		"nested tracking /go/ URL",
+		"source_url='https://permits.example.test/r/go/abc1234'",
+	],
+	[
+		"tracking /go/ link in source_name",
+		"source_name='Example permits https://go.example.test/go/abc1234'",
+	],
 	["withdrawn", "stage='withdrawn'"],
 	["city without a matching market or corridor", "market_id=null"],
 	["Nov 28 Central", "published_at='2026-11-29T05:59:59Z'"],
@@ -1016,7 +1025,10 @@ test("S05 Nov 29 Central qualifies and a story dismissal is private to A", async
 
 type Story = Awaited<ReturnType<typeof dentalStory>>;
 
-async function addRequests({ db, writerUrl, a }: Story) {
+async function addRequests(
+	{ db, writerUrl, a }: Story,
+	seenBy: string | null = a,
+) {
 	const inquiry = randomUUID();
 	const seen = randomUUID();
 	const post = randomUUID();
@@ -1056,8 +1068,9 @@ async function addRequests({ db, writerUrl, a }: Story) {
 		),
 		"recorded",
 	);
-	await db.query(`insert into marketing_inquiry_seen(inquiry_id,seen_by_user_id,seen_at)
-		values ('${seen}','${a}','2026-12-24T16:00Z')`);
+	if (seenBy !== null)
+		await db.query(`insert into marketing_inquiry_seen(inquiry_id,seen_by_user_id,seen_at)
+		values ('${seen}','${seenBy}','2026-12-24T16:00Z')`);
 	return { inquiry, seen };
 }
 
@@ -1164,4 +1177,99 @@ test("S06 a conflicting unseen request cannot lend its unseen label to the seen 
 			unseen: false,
 		});
 	}
+});
+
+test("S02/S06 a newer inquiry marked seen by partner B keeps older unread inquiry I winning for owner A", async (t) => {
+	const story = await dentalStory(t);
+	const { inquiry, seen } = await addRequests(story, null);
+	const { lead, get, detail, save } = story;
+	const [seenStatus] = await save(
+		{ user: "dell" },
+		`marketing/inquiries/${seen}/seen`,
+		{ idempotency_key: randomUUID() },
+	);
+	assert.equal(seenStatus, 200);
+	assert.partialDeepStrictEqual(await detail("joe"), {
+		kind: "inquiry",
+		source_id: inquiry,
+		unseen: true,
+		evidence: { offer: { slug: "lease_timeline_audit" } },
+	});
+	// Ownership restriction stays viewer-specific: partner B still gets no personal copy of A's inquiry.
+	assert.partialDeepStrictEqual(await detail("dell"), {
+		kind: "local_context",
+		source_id: story.filing,
+	});
+	assert.equal(record(await detail("dell")).opener_prompt, undefined);
+	const detailBody = record((await get(`leads?lead_id=${lead}`, "joe")).detail);
+	assert.equal(record(detailBody.inquiry).id, seen);
+	assert.equal(record(detailBody.inquiry).seen, true);
+	for (const items of [
+		(await get("leads", "joe")).suggested_targets,
+		(await get("leads/call-list", "joe")).items,
+		record((await get("home/boot", "joe"))["/api/engine/leads/call-list"])
+			.items,
+	]) {
+		const call = onlyLead(items, lead);
+		assert.equal(call.reason_kind, "new_inquiry");
+		assert.equal(call.reason_summary, "Unseen inquiry: Lease timeline audit");
+		assert.partialDeepStrictEqual(call.insight, {
+			kind: "inquiry",
+			source_id: inquiry,
+			unseen: true,
+			evidence: { offer: { slug: "lease_timeline_audit" } },
+		});
+	}
+});
+
+test("S03/S10 a refused phone as another due lead's sole route is excluded before ranking while non-refused due work survives insight failure", async (t) => {
+	const story = await dentalStory(t);
+	const { inquiry } = await addRequests(story);
+	const { db, a, lead, neighbor, get, save } = story;
+	const cleanLead = randomUUID();
+	for (const [action, revision] of [
+		["claim", 0],
+		["opt_out", 1],
+	] as const) {
+		const [status] = await save(
+			{ user: "joe" },
+			`marketing/inquiries/${inquiry}/response`,
+			{ idempotency_key: randomUUID(), revision, action },
+		);
+		assert.equal(status, 200);
+	}
+	await db.query(`
+		delete from party_email where party_id = '${neighbor}';
+		update party_phone set number = '+12025550141' where party_id = '${neighbor}';
+		insert into next_step(party_id, what, due_on, owner_party_id)
+			values ('${neighbor}', 'Due step on refused phone', '2026-12-28', '${a}');
+		insert into party(id, kind, name, city, how_found)
+			values ('${cleanLead}', 'person', 'Example Clean Due Lead', 'Example Inlet', 'referral');
+		insert into party_role(party_id, role, stage, owner_user_id)
+			values ('${cleanLead}', 'lead', 'opportunity', '${a}');
+		insert into party_phone(party_id, number, label, is_primary)
+			values ('${cleanLead}', '+12025550149', 'work', true);
+		insert into next_step(party_id, what, due_on, owner_party_id)
+			values ('${cleanLead}', 'Due step on clean lead', '2026-12-28', '${a}')`);
+	async function checkLists(expectNoInsight = false) {
+		for (const items of [
+			(await get("leads")).suggested_targets,
+			(await get("leads/call-list")).items,
+			record((await get("home/boot"))["/api/engine/leads/call-list"]).items,
+		]) {
+			const list = rows(items);
+			assert.ok(
+				!list.some((row) => row.party_id === lead || row.party_id === neighbor),
+				"opted-out lead and lead sharing refused phone must not be ranked",
+			);
+			const clean = onlyLead(list, cleanLead);
+			assert.equal(clean.reason_kind, "overdue_next_step");
+			if (expectNoInsight) assert.equal(clean.insight, undefined);
+		}
+	}
+	await checkLists(false);
+	await db.query(
+		"revoke execute on function post_day_7(timestamptz) from public, engine_reader",
+	);
+	await checkLists(true);
 });

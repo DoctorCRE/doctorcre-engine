@@ -1,4 +1,4 @@
-import { type RecordInsight, recordInsightRadarHref } from "../../../shared/record-insight.ts";
+import { publicInsightUrl, type RecordInsight, recordInsightRadarHref } from "../../../shared/record-insight.ts";
 import { BUSINESS_TIME_ZONE } from "./js/business-date.ts";
 
 const insightDay = new Intl.DateTimeFormat("en-US", {
@@ -57,13 +57,29 @@ function wholePostMetricsText(metrics: NonNullable<InsightPost["whole_post_metri
 function postCitation(post: InsightPost, sourceId: string, channel: string): Citation[] {
   const citation: Citation[] = [{ text: `${channel} · Published ${formatInsightDate(post.published_on)}` }];
   if (post.post_id !== sourceId) citation.push({ text: `Post ID · ${post.post_id}` });
-  if (post.source_url && !/^\/go(?:\/|$)/i.test(new URL(post.source_url).pathname)) {
-    citation.push({ text: "Open post", href: post.source_url });
-  }
+  const postUrl = publicInsightUrl(post.source_url);
+  if (postUrl) citation.push({ text: "Open post", href: postUrl });
   if (post.whole_post_metrics) {
     citation.push({ text: wholePostMetricsText(post.whole_post_metrics) });
   }
   return citation;
+}
+
+function publicSourceCitations(
+  evidence: Extract<RecordInsight, { kind: "public_research" | "local_context" }>["evidence"],
+): Citation[] {
+  const sourceUrl = publicInsightUrl(evidence.source_url);
+  const first: Citation = sourceUrl
+    ? { text: evidence.source_label, href: sourceUrl }
+    : { text: evidence.source_label };
+  if ("registry_source_id" in evidence) {
+    return [first, { text: `Registry source ID · ${evidence.registry_source_id}` }];
+  }
+  return [
+    first,
+    { text: `Radar item ID · ${evidence.radar_item_id}` },
+    { text: "All Signals", href: recordInsightRadarHref(evidence) },
+  ];
 }
 
 function recordInsightView(insight: RecordInsight) {
@@ -84,17 +100,7 @@ function recordInsightView(insight: RecordInsight) {
     const { sequence_name, last_sent_step } = evidence;
     citation.push({ text: last_sent_step === undefined ? sequence_name : `${sequence_name} · Step ${last_sent_step}` });
   }
-  if (kind === "public_research" || kind === "local_context") {
-    citation.push({ text: evidence.source_label, href: evidence.source_url });
-    if ("registry_source_id" in evidence) {
-      citation.push({ text: `Registry source ID · ${evidence.registry_source_id}` });
-    } else {
-      citation.push(
-        { text: `Radar item ID · ${evidence.radar_item_id}` },
-        { text: "All Signals", href: recordInsightRadarHref(evidence) },
-      );
-    }
-  }
+  if (kind === "public_research" || kind === "local_context") citation.push(...publicSourceCitations(evidence));
   return { headline, context, citation };
 }
 

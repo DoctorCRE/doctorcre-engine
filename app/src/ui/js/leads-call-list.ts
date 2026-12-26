@@ -5,6 +5,7 @@ import {
 } from "../../../../shared/leads.ts";
 import {
   decodeRecordInsight,
+  publicInsightUrl,
   type RecordInsight,
   recordInsightOpenerFact,
   recordInsightRadarHref,
@@ -75,21 +76,25 @@ const stageName = (lead: LeadRecord) => stageLabel(String(normalizedStage(lead))
 const specialty = (lead: LeadRecord) => lead.specialty || lead.vertical;
 
 function openerEvidence(target: CallTarget) {
+  const reason = `Why now: ${target.reason_summary}`;
   if ("insight" in target) {
-    const fact = recordInsightOpenerFact(target.insight);
-    if (!fact) return [];
+    const insight = decodeRecordInsight(target.insight);
+    if (!insight) return [reason];
+    if (insight.kind === "local_context" && target.reason_kind !== "territory_radar_signal") return [reason];
+    const fact = recordInsightOpenerFact(insight);
+    if (!fact) return [reason];
     return [
-      `Why now: ${fact.headline} · ${fact.event_date}`,
+      reason,
+      `Recorded fact: ${fact.headline} · ${fact.event_date}`,
       `Source ID: ${fact.source_id}`,
       `Link reason: ${fact.link_reason}`,
       `Opening question: ${fact.opener_prompt}`,
-      fact.source_label &&
-        `Territory Radar source: ${[fact.source_label, fact.source_url].filter(Boolean).join(" · ")}`,
+      fact.source_url && `Territory Radar source: ${fact.source_url}`,
     ];
   }
   const signal = target.radar_signal;
   const radar = signal && [signal.title, leadCallRadarSource(signal.source_url)].filter(Boolean).join(" · ");
-  return [`Why now: ${target.reason_summary}`, radar && `Territory Radar source: ${radar}`];
+  return [reason, radar && `Territory Radar source: ${radar}`];
 }
 
 export function callOpenerLaunch({ lead, target }: CallListEntry<LeadRecord>, live: boolean) {
@@ -167,9 +172,8 @@ function postCitations(el: El, post: InsightPost, sourceId: string): Child[] {
   const channel = [distribution, platform].filter(Boolean).join(" ");
   const items: Child[] = [`${channel} · Published ${formatInsightDate(post.published_on)}`];
   if (post.post_id !== sourceId) items.push(`Post ID · ${post.post_id}`);
-  if (post.source_url && !/^\/go(?:\/|$)/i.test(new URL(post.source_url).pathname)) {
-    items.push(insightSourceLink(el, "Open post", post.source_url));
-  }
+  const postUrl = publicInsightUrl(post.source_url);
+  if (postUrl) items.push(insightSourceLink(el, "Open post", postUrl));
   if (post.whole_post_metrics) items.push(wholePostMetricsText(post.whole_post_metrics));
   return items;
 }
@@ -212,15 +216,17 @@ function callCitations(el: El, insight: RecordInsight): Child[] {
     case "post_origin":
       return postCitations(el, evidence, source_id);
     case "public_research":
-    case "local_context":
+    case "local_context": {
+      const sourceUrl = publicInsightUrl(evidence.source_url);
       return [
         "radar_item_id" in evidence && evidence.radar_stage.replaceAll("_", " "),
-        insightSourceLink(el, evidence.source_label, evidence.source_url),
+        sourceUrl ? insightSourceLink(el, evidence.source_label, sourceUrl) : evidence.source_label,
         "registry_source_id" in evidence
           ? `Registry source ID · ${evidence.registry_source_id}`
           : `Radar item ID · ${evidence.radar_item_id}`,
         "radar_item_id" in evidence && insightSourceLink(el, "All Signals", recordInsightRadarHref(evidence)),
       ];
+    }
   }
 }
 

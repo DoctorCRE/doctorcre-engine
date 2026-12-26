@@ -1,7 +1,8 @@
-import { leadCallRadarSource } from "../../shared/leads.ts";
 import {
 	compareRecordInsights,
 	decodeRecordInsight,
+	isSafeSourceLabel,
+	publicInsightUrl,
 	type RadarEvidence,
 	type RecordInsight,
 	recordInsightOpeners,
@@ -51,7 +52,7 @@ export function publicHttpsUrl(
 	if (!value) return null;
 	const trimmed = value.trim();
 	if (!trimmed || /[\t\r\n]/.test(trimmed)) return null;
-	return leadCallRadarSource(trimmed);
+	return publicInsightUrl(trimmed);
 }
 
 // Date.parse has millisecond precision, while PostgreSQL timestamps can carry microseconds.
@@ -141,7 +142,7 @@ function buildLocalContextCandidate(
 	const sourceUrl = publicHttpsUrl(signal.source_url);
 	const dated = radarEventDate(signal, asOf, windowStart, today);
 	const sourceLabel = cleanRadarLine(signal.source_name);
-	if (!sourceUrl || !dated || !sourceLabel) return null;
+	if (!sourceUrl || !dated || !isSafeSourceLabel(sourceLabel)) return null;
 
 	const title = cleanRadarLine(signal.title);
 	const decoded = decodeRecordInsight({

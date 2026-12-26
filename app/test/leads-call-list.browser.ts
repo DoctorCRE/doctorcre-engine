@@ -280,7 +280,7 @@ test("a read-only Call list disables writes and older workspaces offer the Board
 
 prepareHomeColumnsArtifact();
 
-const { inquiry, local_context: local } = recordInsightExamples;
+const { inquiry, local_context: local, warm_reply: warmReply } = recordInsightExamples;
 const longSource = `Example permits ${"longsource".repeat(24)}`;
 const permit = { ...local, evidence: { ...local.evidence, source_label: longSource } };
 const now = "2026-12-28T18:00:00Z";
@@ -291,20 +291,45 @@ function callFixtures() {
   const board = dailyBoard();
   const proofs = [
     permit,
+    inquiry,
+    { ...permit, evidence: { ...permit.evidence, source_url: "javascript:invalid()" } },
+    undefined,
+    permit,
+    warmReply,
+    { ...permit, evidence: { ...permit.evidence, source_url: "https://permits.example.test/go/tracking-canary" } },
     {
-      ...inquiry,
+      ...permit,
       evidence: {
-        ...inquiry.evidence,
-        post: { ...inquiry.evidence.post, source_url: "https://go.example.test/go/tracking-canary" },
+        ...permit.evidence,
+        source_label: "Example permits https://go.example.test/go/tracking-canary",
       },
     },
-    { ...permit, evidence: { ...permit.evidence, source_url: "javascript:invalid()" } },
+  ];
+  const reasons = [
+    {
+      reason_kind: "territory_radar_signal" as const,
+      reason_summary: "Territory Radar (medical): Example dental permit filed",
+    },
+    {
+      reason_kind: "new_inquiry" as const,
+      reason_summary: "Unseen inquiry: Lease timeline audit",
+    },
+    undefined,
+    undefined,
+    {
+      reason_kind: "overdue_next_step" as const,
+      reason_summary: "Next step due 2026-12-28",
+    },
+    {
+      reason_kind: "quiet_active_lead" as const,
+      reason_summary: "No recorded touch in 20 days",
+    },
   ];
   const suggested_targets = board.suggested_targets.map((target, i) => ({
     ...target,
     owner: "joe",
-    reason_kind: "overdue_next_step",
-    reason_summary: "Next step due 2026-12-28",
+    reason_kind: reasons[i]?.reason_kind ?? "overdue_next_step",
+    reason_summary: reasons[i]?.reason_summary ?? "Next step due 2026-12-28",
     radar_signal: i === 1 ? { ...target.radar_signal, title: "Secondary Radar", source_url: source } : null,
     insight: proofs[i],
     raw_payload: "raw-canary",
@@ -493,10 +518,11 @@ for (const surface of ["Leads", "Home"] as const) {
         const { page, rows, errors, requests } = await openCalls(t, cleanup, surface, width, theme, true);
         await expect(rows).toHaveCount(10);
         await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-        for (const row of [rows.nth(2), rows.nth(3)]) {
+        for (const row of [rows.nth(2), rows.nth(3), rows.nth(6), rows.nth(7)]) {
           await expect(row).toContainText("Next step due");
           await expect(evidence(row)).toHaveCount(0);
           await expect(row).not.toContainText(permit.headline);
+          await expect(row.locator('a[href*="/go/"]')).toHaveCount(0);
         }
         await expect(rows.first().getByRole("button", { name: "Draft opener" })).toBeDisabled();
         await animationsSettled(page);
@@ -512,7 +538,10 @@ for (const surface of ["Leads", "Home"] as const) {
       });
     }
   }
-  for (const [index, winner] of [permit, inquiry].entries()) {
+  for (const [index, winner, expectedReason] of [
+    [0, permit, "Territory Radar (medical): Example dental permit filed"],
+    [1, inquiry, "Unseen inquiry: Lease timeline audit"],
+  ] as const) {
     test(`S06 ${surface} Draft opener gives private Doc only the eligible ${winner.kind} fact`, async (t) => {
       await using cleanup = new AsyncDisposableStack();
       const { page, rows } = await openCalls(t, cleanup, surface, 1440, "light", false);
@@ -529,12 +558,15 @@ for (const surface of ["Leads", "Home"] as const) {
       assert.equal(request.method(), "POST");
       assert.deepEqual(input.context, { kind: "lead", id: id(101 + index) });
       const question: string = input.question;
+      assert.ok(question.includes(`Why now: ${expectedReason}\n`), question);
       for (const field of [winner.headline, winner.source_id, winner.opener_prompt]) {
         assert.ok(question.includes(field), question);
       }
       assert.match(question, winner.kind === "inquiry" ? /2026-12-23|Dec(?:ember)? 23/ : /2026-12-27|Dec(?:ember)? 27/);
-      if (winner.kind === "local_context") assert.ok(question.includes(permit.evidence.source_url));
-      else
+      if (winner.kind === "local_context") {
+        assert.ok(question.includes(permit.evidence.source_url));
+        assert.ok(!question.includes(longSource), question);
+      } else
         assert.doesNotMatch(
           JSON.stringify(input),
           /Secondary Radar|clinic-permit|permits\.example|local context|000000000005/i,
@@ -542,6 +574,35 @@ for (const surface of ["Leads", "Home"] as const) {
       assert.doesNotMatch(
         JSON.stringify(input),
         /whole.post|reactions|comments|tracking-canary|raw-canary|mailbox-canary|window_days|measured_on|2026-12-22|000000000006/i,
+      );
+    });
+  }
+  for (const [label, index, expectedReason] of [
+    ["due-step with secondary local context", 4, "Next step due 2026-12-28"],
+    ["warm reply without opener prompt", 5, "No recorded touch in 20 days"],
+    ["tracking /go/ source_name rejected", 7, "Next step due 2026-12-28"],
+  ] as const) {
+    test(`S06 ${surface} Draft opener preserves call reason and omits secondary Radar for ${label}`, async (t) => {
+      await using cleanup = new AsyncDisposableStack();
+      const { page, rows } = await openCalls(t, cleanup, surface, 1440, "light", false);
+      const turns = /\/api\/engine\/doc\/turns\?/;
+      await page.route("**/api/engine/doc/conversations", (route) =>
+        route.fulfill({ json: { conversations: [], next_before: null } }),
+      );
+      await page.route(turns, (route) => route.fulfill({ json: { conversation_id: id(200), turn: answeredTurn } }));
+      if (index === 4) await expect(evidence(rows.nth(index))).toHaveCount(1);
+      const [request] = await Promise.all([
+        page.waitForRequest(turns),
+        rows.nth(index).getByRole("button", { name: "Draft opener" }).click(),
+      ]);
+      const input = request.postDataJSON();
+      assert.equal(request.method(), "POST");
+      assert.deepEqual(input.context, { kind: "lead", id: id(101 + index) });
+      const question: string = input.question;
+      assert.ok(question.includes(`Why now: ${expectedReason}\n`), question);
+      assert.doesNotMatch(
+        JSON.stringify(input),
+        /Local context|00000000-0000-4000-8000-000000000005|permits\.example|Would this area fit|tracking-canary|longsource/i,
       );
     });
   }

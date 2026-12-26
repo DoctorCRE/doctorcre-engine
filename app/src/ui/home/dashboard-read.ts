@@ -63,9 +63,19 @@ export async function request(path: string, init: RequestInit): Promise<Response
   });
 }
 
-export type DailyCallTarget = Omit<LeadCallListItem, "reason_kind" | "owner_slug">;
+export type DailyCallTarget = Omit<LeadCallListItem, "reason_kind" | "owner_slug"> & {
+  reason_kind?: LeadCallListItem["reason_kind"];
+};
 const CALL_LIST = "/leads?view=calls";
 const CALL_LIST_LIMIT = 10;
+const CALL_REASON_KINDS: readonly LeadCallListItem["reason_kind"][] = [
+  "new_inquiry",
+  "new_from_email",
+  "overdue_next_step",
+  "upcoming_lease_window",
+  "territory_radar_signal",
+  "quiet_active_lead",
+];
 const nullableString = (value: unknown): value is string | null => value === null || typeof value === "string";
 
 function parseRadarSignal(value: unknown): DailyCallTarget["radar_signal"] | "invalid" {
@@ -98,6 +108,8 @@ function parseCallListItem(item: unknown): DailyCallTarget | null {
   const radarSignal = parseRadarSignal(item.radar_signal);
   if (radarSignal === "invalid") return null;
   const insight = decodeRecordInsight(item.insight);
+  const hasInsight = "insight" in item;
+  const reasonKind = CALL_REASON_KINDS.find((kind) => kind === item.reason_kind);
   return {
     lead_id: item.lead_id,
     party_id: item.party_id,
@@ -111,8 +123,9 @@ function parseCallListItem(item: unknown): DailyCallTarget | null {
     phone: item.phone,
     email: item.email,
     reason_summary: item.reason_summary,
+    ...(reasonKind && { reason_kind: reasonKind }),
     href: item.href,
-    ...(radarSignal !== undefined && { radar_signal: radarSignal }),
+    ...(hasInsight ? { radar_signal: null } : radarSignal !== undefined && { radar_signal: radarSignal }),
     ...(insight && { insight }),
   };
 }

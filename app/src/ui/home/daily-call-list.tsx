@@ -1,11 +1,6 @@
 import { leadCallRadarSource } from "../../../../shared/leads.ts";
-import {
-  decodeRecordInsight,
-  type RecordInsightOpenerFact,
-  recordInsightOpenerFact,
-} from "../../../../shared/record-insight.ts";
+import { decodeRecordInsight } from "../../../../shared/record-insight.ts";
 import { openDoc } from "../doc-companion.ts";
-import { BUSINESS_TIME_ZONE } from "../js/business-date.ts";
 import { callOpenerLaunch } from "../js/leads-call-list.ts";
 import { leadTitle, stageLabel } from "../js/leads-model.ts";
 import { contactEmailHref, contactPhoneLinks } from "../js/workspace-business-model.ts";
@@ -14,35 +9,10 @@ import type { DailyCallTarget } from "./dashboard-read.ts";
 
 const CALL_LIST = "/leads?view=calls";
 const CALL_LIST_LIMIT = 10;
-const OPENER_CLOSING = "Use the recorded evidence and flag any uncertainty.";
 const rowBodyStyle = { minInlineSize: "0" } as const;
-const centralDate = new Intl.DateTimeFormat("en-CA", { timeZone: BUSINESS_TIME_ZONE });
-const openerDate = (date: string) => (date.length === 10 ? date : centralDate.format(new Date(date)));
-
-function openerFactLines(fact: RecordInsightOpenerFact): string[] {
-  const citation = [fact.source_label, fact.source_url, `Source ID ${fact.source_id}`].filter(Boolean).join(" · ");
-  return [
-    `Recorded fact: ${fact.headline} (${openerDate(fact.event_date)}) · ${fact.link_reason}`,
-    `Citation: ${citation}`,
-    `Opening question: ${fact.opener_prompt}`,
-  ];
-}
-
-function appendOpenerFact(question: string, fact: RecordInsightOpenerFact): string {
-  if (question.includes(fact.opener_prompt) || question.includes(fact.source_id)) return question;
-  const lines = question.split("\n");
-  const extra = openerFactLines(fact);
-  if (lines.at(-1) === OPENER_CLOSING) return [...lines.slice(0, -1), ...extra, OPENER_CLOSING].join("\n");
-  return [...lines, ...extra].join("\n");
-}
 
 export function callListOpenerLaunch(item: DailyCallTarget, live: boolean) {
-  const { insight: rawInsight, ...base } = item;
-  const insight = decodeRecordInsight(rawInsight);
-  const fact = recordInsightOpenerFact(insight);
-  // Keep secondary Radar citations out of the opener when chosen evidence supersedes or sanitizes Radar.
-  const target: DailyCallTarget = insight ? { ...base, insight, radar_signal: null } : base;
-  const launch = callOpenerLaunch(
+  return callOpenerLaunch(
     {
       lead: {
         id: item.lead_id,
@@ -55,11 +25,10 @@ export function callListOpenerLaunch(item: DailyCallTarget, live: boolean) {
         city: item.city,
         state: item.state,
       },
-      target,
+      target: item,
     },
     live,
   );
-  return fact ? { ...launch, question: appendOpenerFact(launch.question, fact) } : launch;
 }
 
 export default function DailyCallList({
@@ -82,7 +51,7 @@ export default function DailyCallList({
       <ol className="home-call-list">
         {items.slice(0, CALL_LIST_LIMIT).map((item, index) => {
           const insight = decodeRecordInsight(item.insight);
-          const source = !insight && leadCallRadarSource(item.radar_signal?.source_url);
+          const source = !("insight" in item) && leadCallRadarSource(item.radar_signal?.source_url);
           const phone = contactPhoneLinks(item.phone)?.tel;
           const email = contactEmailHref(item.email);
           return (

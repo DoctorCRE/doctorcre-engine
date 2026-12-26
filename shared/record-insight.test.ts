@@ -94,14 +94,12 @@ test("projects only the fixed question and its eligible citation for a call open
 		source_id: local.source_id,
 		link_reason: "Market and dental use match",
 		opener_prompt: recordInsightOpeners.local_context,
-		source_label: "Example permit registry",
 	};
 	assert.deepEqual(recordInsightOpenerFact(local), {
 		...expected,
 		source_url: "https://permits.example.test/filings/1",
 	});
 	for (const source_url of [
-		"https://permits.example.test/go/example",
 		"https://permits.example.test/filings/1?tracking=example",
 		"https://permits.example.test/filings/1#tracking",
 	]) {
@@ -113,6 +111,28 @@ test("projects only the fixed question and its eligible citation for a call open
 			expected,
 		);
 	}
+	for (const source_url of [
+		"https://permits.example.test/go/example",
+		"https://permits.example.test/r/go/example",
+		"https://permits.example.test/go",
+	]) {
+		assert.equal(
+			recordInsightOpenerFact({
+				...local,
+				evidence: { ...local.evidence, source_url },
+			}),
+			undefined,
+		);
+	}
+	assert.ok(
+		decodeRecordInsight({
+			...local,
+			evidence: {
+				...local.evidence,
+				source_label: "City of Chicago / Government Permits",
+			},
+		}),
+	);
 });
 
 test("withholds call opener facts for internal checks and malformed evidence", () => {
@@ -278,6 +298,58 @@ test("ignores absent and malformed additions", () => {
 			evidence: {
 				...examples.local_context.evidence,
 				radar_stage: "withdrawn",
+			},
+		},
+		{
+			...examples.local_context,
+			evidence: {
+				...examples.local_context.evidence,
+				source_url: "https://permits.example.test/go/example",
+			},
+		},
+		{
+			...examples.local_context,
+			evidence: {
+				...examples.local_context.evidence,
+				source_url: "https://permits.example.test/redirect/go/example",
+			},
+		},
+		{
+			...examples.public_research,
+			evidence: {
+				...examples.public_research.evidence,
+				source_url: "https://registry.example.test/go/example",
+			},
+		},
+		{
+			...examples.inquiry,
+			evidence: {
+				...examples.inquiry.evidence,
+				post: {
+					...post,
+					source_url: "https://go.example.test/go/example",
+				},
+			},
+		},
+		{
+			...examples.local_context,
+			evidence: {
+				...examples.local_context.evidence,
+				source_label: "Example permits https://go.example.test/go/example",
+			},
+		},
+		{
+			...examples.local_context,
+			evidence: {
+				...examples.local_context.evidence,
+				source_label: "Example permits /go/example",
+			},
+		},
+		{
+			...examples.public_research,
+			evidence: {
+				...examples.public_research.evidence,
+				source_label: "Registry https://registry.example.test/entries/1",
 			},
 		},
 	];

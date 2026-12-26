@@ -1,5 +1,5 @@
 import type { LeadPhone } from "../../../../shared/leads.ts";
-import { decodeRecordInsight, type RecordInsight } from "../../../../shared/record-insight.ts";
+import { decodeRecordInsight, publicInsightUrl, type RecordInsight } from "../../../../shared/record-insight.ts";
 import { type Child, dom } from "../dom.ts";
 import type { leadAttention, mountLeadGuidance } from "../lead-guidance.tsx";
 import { type parseOpportunityTiming, renderTiming } from "../lead-opportunity-timing.ts";
@@ -90,9 +90,8 @@ function wholePostMetricsText(metrics: NonNullable<InsightPost["whole_post_metri
 function postCitation(post: InsightPost, sourceId: string, channel: string): Citation[] {
   const citation: Citation[] = [{ text: `${channel} · Published ${formatInsightDate(post.published_on)}` }];
   if (post.post_id !== sourceId) citation.push({ text: `Post ID · ${post.post_id}` });
-  if (post.source_url && !/^\/go\/[a-z0-9]{7}\/?$/.test(new URL(post.source_url).pathname)) {
-    citation.push({ text: "Open post", href: post.source_url });
-  }
+  const postUrl = publicInsightUrl(post.source_url);
+  if (postUrl) citation.push({ text: "Open post", href: postUrl });
   if (post.whole_post_metrics) {
     citation.push({ text: wholePostMetricsText(post.whole_post_metrics) });
   }
@@ -118,7 +117,8 @@ function recordInsightView(insight: RecordInsight) {
     citation.push({ text: last_sent_step === undefined ? sequence_name : `${sequence_name} · Step ${last_sent_step}` });
   }
   if (kind === "public_research" || kind === "local_context") {
-    citation.push({ text: evidence.source_label, href: evidence.source_url });
+    const sourceUrl = publicInsightUrl(evidence.source_url);
+    citation.push(sourceUrl ? { text: evidence.source_label, href: sourceUrl } : { text: evidence.source_label });
     citation.push({
       text:
         "registry_source_id" in evidence

@@ -143,7 +143,6 @@ export type RecordInsightOpenerFact = Pick<
 	"headline" | "event_date" | "source_id" | "link_reason"
 > & {
 	opener_prompt: NonNullable<RecordInsight["opener_prompt"]>;
-	source_label?: string;
 	source_url?: string;
 };
 
@@ -184,8 +183,21 @@ function isDate(value: unknown): value is string {
 const isCount = (value: unknown): value is number =>
 	typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
-const isPublicUrl = (value: unknown) =>
-	isLine(value) && leadCallRadarSource(value) !== null;
+const TRACKING_PATH = /\/go(?:\/|$)/i;
+const UNSAFE_SOURCE_LABEL = /(?:https?:\/\/|\/go(?:[/?#\s]|$))/i;
+
+export function publicInsightUrl(value: unknown): string | null {
+	if (!isLine(value)) return null;
+	const href = leadCallRadarSource(value);
+	if (!href) return null;
+	const url = URL.parse(href);
+	return url && !TRACKING_PATH.test(url.pathname) ? href : null;
+}
+
+export const isSafeSourceLabel = (value: unknown): value is string =>
+	isLine(value) && !UNSAFE_SOURCE_LABEL.test(value);
+
+const isPublicUrl = (value: unknown) => publicInsightUrl(value) !== null;
 
 function isWholePostMetrics(value: unknown): value is WholePostMetrics {
 	return (
@@ -289,7 +301,7 @@ function isRadarEvidence(
 			"radar_item_title",
 			"radar_stage",
 		]) &&
-		isLine(evidence.source_label) &&
+		isSafeSourceLabel(evidence.source_label) &&
 		isPublicUrl(evidence.source_url) &&
 		isLine(evidence.radar_item_id) &&
 		(evidence.radar_item_title === undefined ||
@@ -308,7 +320,7 @@ function isPublicResearch(
 		value.date_basis === "event" &&
 		value.headline === "Registry updated" &&
 		onlyKeys(evidence, ["source_label", "source_url", "registry_source_id"]) &&
-		isLine(evidence.source_label) &&
+		isSafeSourceLabel(evidence.source_label) &&
 		isPublicUrl(evidence.source_url) &&
 		isLine(evidence.registry_source_id)
 	);
@@ -405,14 +417,19 @@ export function recordInsightOpenerFact(
 	if (!insight?.opener_prompt) return undefined;
 	const { headline, event_date, source_id, link_reason, opener_prompt } =
 		insight;
-	const fact = { headline, event_date, source_id, link_reason, opener_prompt };
+	const fact: RecordInsightOpenerFact = {
+		headline,
+		event_date,
+		source_id,
+		link_reason,
+		opener_prompt,
+	};
 	if (insight.kind !== "local_context") return fact;
-	const { source_label, source_url } = insight.evidence;
-	const url = new URL(source_url);
-	// Query strings, fragments, and /go/ redirects can carry tracking codes.
-	return url.search || url.hash || /^\/go(?:\/|$)/i.test(url.pathname)
-		? { ...fact, source_label }
-		: { ...fact, source_label, source_url };
+	const href = publicInsightUrl(insight.evidence.source_url);
+	if (!href) return fact;
+	const url = URL.parse(href);
+	// Query strings and fragments can carry tracking codes.
+	return !url || url.search || url.hash ? fact : { ...fact, source_url: href };
 }
 
 const unseenRequest = (insight: RecordInsight) =>

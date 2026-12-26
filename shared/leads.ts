@@ -288,7 +288,9 @@ export type LeadCallList = {
 export function leadCallRadarSource(value: string | null | undefined) {
 	if (!value || !/^https:\/\/[^/@?#\\\s]+(?:[/?#]|$)/i.test(value)) return null;
 	const url = URL.parse(value);
-	return url?.protocol === "https:" ? url.href : null;
+	return url?.protocol === "https:" && !/\/go(?:\/|$)/i.test(url.pathname)
+		? url.href
+		: null;
 }
 
 export type LeadCorrespondenceCursor = { occurred_at: string; id: string };

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { LeadTargetSuggestion } from "../../shared/leads.ts";
+import { recordInsightExamples } from "../../shared/record-insight.ts";
 import { callOpenerLaunch, projectCallList } from "../src/ui/js/leads-call-list.ts";
 import { lead } from "./leads-workspace-fixture.ts";
 
@@ -99,4 +100,93 @@ test("the Doc opener sends the exact reason and Radar evidence with the lead lab
     "short first email",
   ])
     assert.ok(question.includes(context), context);
+});
+
+test("the Doc opener preserves the call reason, omits secondary Radar, and keeps source_label out of Doc", () => {
+  const row = lead(20, { practice_name: "Example Dental", stage: "qualified" });
+  const { local_context: local, inquiry, warm_reply: reply } = recordInsightExamples;
+
+  const dueWithSecondaryRadar = callOpenerLaunch(
+    {
+      lead: row,
+      target: {
+        ...suggestion(row, "Next step due 2026-12-28"),
+        reason_kind: "overdue_next_step",
+        radar_signal: null,
+        insight: local,
+      },
+    },
+    true,
+  );
+  assert.ok(
+    dueWithSecondaryRadar.question.includes("Why now: Next step due 2026-12-28\n"),
+    dueWithSecondaryRadar.question,
+  );
+  assert.doesNotMatch(
+    dueWithSecondaryRadar.question,
+    /Local context|00000000-0000-4000-8000-000000000005|permits\.example\.test|Would this area fit|Example permit registry/i,
+  );
+
+  const radarLed = callOpenerLaunch(
+    {
+      lead: row,
+      target: {
+        ...suggestion(row, "Territory Radar (medical): Example dental permit filed"),
+        reason_kind: "territory_radar_signal",
+        radar_signal: null,
+        insight: local,
+      },
+    },
+    true,
+  );
+  for (const expected of [
+    "Why now: Territory Radar (medical): Example dental permit filed\n",
+    local.headline,
+    local.event_date,
+    local.source_id,
+    local.link_reason,
+    local.opener_prompt,
+    local.evidence.source_url,
+  ])
+    assert.ok(radarLed.question.includes(expected), `${expected}\n---\n${radarLed.question}`);
+  assert.ok(!radarLed.question.includes(local.evidence.source_label), radarLed.question);
+
+  const inquiryLed = callOpenerLaunch(
+    {
+      lead: row,
+      target: {
+        ...suggestion(row, "Unseen inquiry: Lease timeline audit"),
+        reason_kind: "new_inquiry",
+        radar_signal: {
+          title: "Secondary Radar",
+          source_url: "https://permits.example.test/secondary",
+        },
+        insight: inquiry,
+      },
+    },
+    true,
+  );
+  for (const expected of [
+    "Why now: Unseen inquiry: Lease timeline audit\n",
+    inquiry.headline,
+    inquiry.event_date,
+    inquiry.source_id,
+    inquiry.opener_prompt,
+  ])
+    assert.ok(inquiryLed.question.includes(expected), `${expected}\n---\n${inquiryLed.question}`);
+  assert.doesNotMatch(inquiryLed.question, /Secondary Radar|permits\.example\.test/i);
+
+  const warmReply = callOpenerLaunch(
+    {
+      lead: row,
+      target: {
+        ...suggestion(row, "No recorded touch in 20 days"),
+        reason_kind: "quiet_active_lead",
+        radar_signal: null,
+        insight: reply,
+      },
+    },
+    true,
+  );
+  assert.ok(warmReply.question.includes("Why now: No recorded touch in 20 days\n"), warmReply.question);
 });
