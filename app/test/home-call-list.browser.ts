@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { expect } from "@playwright/test";
 import type { LeadCallList } from "../../shared/leads.ts";
+import { recordInsightExamples } from "../../shared/record-insight.ts";
+import { animationsSettled, quietLiveSocket } from "./browser-harness.ts";
 import {
   answerMoveQuestion,
   dashboard,
@@ -176,3 +178,63 @@ test("Home's All shows a quiet lead once while Leads keeps it on the Call list",
   await page.getByRole("button", { name: "Leads 2", exact: true }).click();
   await expect(page.getByRole("region", { name: "Today’s call list" }).getByRole("listitem")).toHaveCount(2);
 });
+
+for (const width of [1440, 728, 390]) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`S06 Home All counts the same warm reply party once at ${width}px ${theme}`, async (t) => {
+      await using cleanup = new AsyncDisposableStack();
+      const [lead, other] = callList.items;
+      assert.ok(lead && other);
+      const reply = recordInsightExamples.warm_reply;
+      const home = {
+        ...emptyHome,
+        warm_replies: [
+          {
+            enrollment_id: reply.source_id,
+            party_id: lead.party_id,
+            name: lead.name,
+            practice_name: lead.practice_name,
+            replied_at: reply.event_date,
+            sequence_name: reply.evidence.sequence_name,
+            touch: reply.evidence.last_sent_step,
+            open_url: `/leads/${lead.party_id}`,
+          },
+        ],
+      };
+      const items = [
+        { ...lead, insight: reply },
+        ...Array.from({ length: 11 }, (_, n) => ({
+          ...other,
+          name: `Example other lead ${n}`,
+          lead_id: id(100 + n),
+          party_id: id(200 + n),
+          href: `/leads?view=calls&lead=${id(100 + n)}`,
+        })),
+      ];
+      const page = await openHome(t, width, width === 390 ? 844 : 900, [], [], home, {
+        now: "2026-12-28T18:00:00Z",
+        theme,
+        configure: async (page) => {
+          cleanup.defer(() => page.close());
+          await quietLiveSocket(page);
+          await page.route("**/api/engine/leads/call-list", (route) => route.fulfill({ json: { ...callList, items } }));
+        },
+      });
+      const calls = page.getByRole("region", { name: "Today’s call list" });
+      const warm = page.locator(".home-move-row").filter({ hasText: lead.name });
+      await expect(warm).toHaveCount(1);
+      await expect(calls).toBeVisible();
+      await animationsSettled(page);
+      assert.equal(await calls.getByRole("link", { name: lead.name, exact: true }).count(), 0);
+      await expect(calls.getByRole("listitem")).toHaveCount(9);
+      await expect(page.getByRole("button", { name: "All 10", exact: true })).toBeVisible();
+      await expect(page.locator("[data-home-count]").first()).toHaveText("10");
+      await expect(page).toHaveTitle("(10) Home · DoctorCRE");
+      await expect(page.locator(".home-docs-read")).toContainText("10 moves.");
+      await page.getByRole("button", { name: "Leads 10", exact: true }).click();
+      await expect(calls.getByRole("listitem")).toHaveCount(10);
+      await expect(calls.getByRole("link", { name: lead.name, exact: true })).toHaveCount(1);
+      await expect(calls).toContainText(reply.headline);
+    });
+  }
+}

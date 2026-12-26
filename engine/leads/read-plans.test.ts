@@ -9,6 +9,8 @@ import {
 	type Transaction,
 } from "kysely";
 import pg from "pg";
+import { readDocRecord } from "../doc-reads.ts";
+import { nextPartnerRead } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { doorTest } from "../test-door.ts";
 import { readNextLeadBoard } from "./board.ts";
@@ -298,4 +300,95 @@ test("lead reads preserve results and batch the expensive scans under the reader
 		await controlled.rollback().execute();
 		await reader.destroy();
 	}
+});
+
+test("S06 the partner board batches one and 400 eligible leads while Doc reads the undecorated lead", async (t) => {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: new Date("2026-12-28T18:00:00Z"),
+	});
+	const door = doorTest();
+	await door.setup();
+	t.after(door.cleanup);
+	const { db, save } = door;
+	const filing = randomUUID();
+	await db.query(`
+		set engine.job='old_system';
+		insert into party(id,kind,name) values ('${partner}','person','Example partner');
+		insert into app_user(id,slug,is_account_partner) values ('${partner}','joe',true);
+		insert into how_found values ('referral','Referral');
+		insert into role values ('lead','Lead');
+		insert into stage values ('lead','opportunity','Opportunity');
+		insert into specialty values ('example-dental','Dental');
+		insert into market(id,name) values ('${market.id}','${market.name}');
+		with run as (
+			insert into territory_radar_run(run_key,collector_version,started_at,finished_at,request_hash,items_received)
+			values (gen_random_uuid(),'example','2026-12-27','2026-12-27',repeat('a',64),1) returning id
+		)
+		insert into territory_radar_item(id,fingerprint,story_key,source_id,first_run_id,last_run_id,
+			external_id,corridor,market_id,jurisdiction,category,stage,signal_tier,confidence,relevance,
+			title,summary,source_url,source_name,published_at,detected_at,updated_at)
+		select '${filing}',repeat('a',64),repeat('b',64),'civicclerk-escambiacofl',id,id,
+			'example','pensacola','${market.id}','Example County','medical','filed',1,'official',80,
+			'Example dental permit filed','Permitted use: Dental.','https://permits.example.test/1','Example registry',
+			'2026-12-27','2026-12-27','2026-12-27' from run`);
+	let count = 0;
+	const query = pg.Client.prototype.query;
+	t.mock.method(
+		pg.Client.prototype,
+		"query",
+		function (this: pg.Client, ...args: unknown[]) {
+			count++;
+			return Reflect.apply(query, this, args);
+		},
+	);
+	async function measure(size: 1 | 400) {
+		await db.query(`with people as (
+			insert into party(id,kind,name,city,how_found)
+			select case when n=1 then '${selected}'::uuid else gen_random_uuid() end,'person','Example lead '||n,'${market.name}','referral'
+			from generate_series(${size === 1 ? 1 : 2},${size}) n returning id
+		), leads as (
+			insert into party_role(party_id,role,stage,owner_user_id)
+			select id,'lead','opportunity','${partner}' from people returning party_id
+		), emails as (
+			insert into party_email(party_id,address,label,is_primary)
+			select party_id,party_id||'@example.test','work',true from leads
+		)
+		insert into party_specialty(person_id,specialty) select party_id,'example-dental' from leads`);
+		count = 0;
+		const [status, board] = await save({ user: "joe" }, "leads", {}, "GET");
+		assert.equal(status, 200);
+		assert.ok(count > 0);
+		assert.ok(Array.isArray(board.leads));
+		assert.equal(board.leads.length, size);
+		return {
+			queries: count,
+			matched: board.leads.filter((row) => row.insight_source_id === filing)
+				.length,
+		};
+	}
+	const one = await measure(1);
+	const many = await measure(400);
+	t.diagnostic(
+		`Board query counts at 1 and 400 leads: ${one.queries}, ${many.queries}`,
+	);
+	assert.equal(many.queries, one.queries);
+	await nextPartnerRead(door.readerUrl, "joe", async (tx) => {
+		const doc = await readDocRecord(
+			tx,
+			{
+				ref: { kind: "lead", id: selected },
+				label: "Example lead 1",
+				href: `/leads?lead=${selected}`,
+			},
+			"joe",
+		);
+		assert.ok(doc);
+		assert.doesNotMatch(
+			JSON.stringify(doc),
+			/"insight(?:_source_id)?"|permits\.example\.test|Example dental permit/,
+		);
+	});
+	assert.equal(one.matched, 1);
+	assert.equal(many.matched, 400);
 });

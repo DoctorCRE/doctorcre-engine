@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { after, before, test } from "node:test";
+import { after, before, type TestContext, test } from "node:test";
+import { isRecordInsight } from "../../shared/record-insight.ts";
+import { recordInquiry } from "../marketing/inquiries/record.ts";
 import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
 
 const { db, setup, cleanup, request, readerUrl, save } = doorTest();
+const noon = "2026-12-28T18:00:00Z";
 const [legacyId, aliasId] = [randomUUID(), randomUUID()].sort();
 const registryRef = "L-EXAMPLE";
 const leadNotes =
@@ -137,7 +140,8 @@ async function callList(user = "dell") {
 	return body.items.map(record);
 }
 
-test("suggested targets come from recorded lead dates and active Territory Radar items", async () => {
+test("suggested targets come from recorded lead dates and active Territory Radar items", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: new Date(noon) });
 	assert.deepEqual(await suggestedTargets(), []);
 	const [nearby, leasing, clinic, withdrawn] = Array.from({ length: 4 }, () =>
 		randomUUID(),
@@ -148,7 +152,7 @@ test("suggested targets come from recorded lead dates and active Territory Radar
 	await db.query(`begin;
 		set local engine.user_id = '${partner}';
 		insert into party (id, kind, name, how_found, city) values
-			('${nearby}', 'company', 'Example Nearby Lead', 'referral', 'Harbor City'),
+			('${nearby}', 'person', 'Example Nearby Lead', 'referral', 'Pensacola'),
 			('${leasing}', 'company', 'Example Leasing Lead', 'referral', null);
 		insert into party_role (party_id, role, stage, estimated_lease_on, lease_estimate_source) values
 			('${nearby}', 'lead', 'new', null, null),
@@ -156,62 +160,68 @@ test("suggested targets come from recorded lead dates and active Territory Radar
 		insert into party_email (party_id, address, label, is_primary) values
 			('${nearby}', 'nearby@example.test', 'work', true),
 			('${leasing}', 'leasing@example.test', 'work', true);
+		insert into specialty values ('example-dental','Dental');
+		insert into party_specialty(person_id,specialty) values ('${nearby}','example-dental');
 		with posted as (
 			insert into territory_radar_run (run_key, collector_version, started_at, finished_at, request_hash, items_received)
-			values (gen_random_uuid(), 'example', '2027-01-04T02:00Z', '2027-01-04T02:40Z', repeat('c', 64), 2)
+			values (gen_random_uuid(), 'example', '2026-12-27T02:00Z', '2026-12-27T02:40Z', repeat('c', 64), 2)
 			returning id
 		)
 		insert into territory_radar_item (id, fingerprint, story_key, source_id, first_run_id, last_run_id,
 			external_id, corridor, jurisdiction, category, stage, signal_tier, confidence, relevance, title,
 			summary, source_url, source_name, published_at, detected_at, updated_at)
 		select entry.id, repeat(entry.letter, 64), repeat(entry.letter, 64), 'civicclerk-escambiacofl',
-			posted.id, posted.id, entry.letter, 'pensacola', 'Harbor City', 'medical', entry.stage, 1,
+			posted.id, posted.id, entry.letter, 'pensacola', 'Pensacola', 'medical', entry.stage, 1,
 			'official', entry.relevance, entry.title, 'Sample development', 'https://records.example.test/example',
-			'Example County', '2027-01-03T00:00:00Z', '2027-01-04T02:10:00Z', now()
+			'Example County', '2026-12-26T00:00:00Z', '2026-12-27T02:10:00Z', now()
 		from posted cross join (values
-			('${clinic}'::uuid, 'd', 'filed', 60, 'Clinic on Harbor Road'),
+			('${clinic}'::uuid, 'd', 'filed', 60, 'Dental clinic permit filed'),
 			('${withdrawn}'::uuid, 'e', 'withdrawn', 99, 'Withdrawn clinic')
 		) entry (id, letter, stage, relevance, title);
 		commit;`);
 	const target = { practice_name: null, specialty: null, market: null };
-	assert.deepEqual(await suggestedTargets(), [
-		{
-			...target,
-			lead_id: leasing,
-			party_id: leasing,
-			name: "Example Leasing Lead",
-			city: null,
-			stage: "new",
-			stage_label: "New",
-			owner: null,
-			reason_kind: "upcoming_lease_window",
-			reason_summary: `Estimated lease window ${leaseOn}`,
-			radar_signal: null,
-		},
-		{
-			...target,
-			lead_id: nearby,
-			party_id: nearby,
-			name: "Example Nearby Lead",
-			city: "Harbor City",
-			stage: "new",
-			stage_label: "New",
-			owner: null,
-			reason_kind: "territory_radar_signal",
-			reason_summary: "Territory Radar (medical): Clinic on Harbor Road",
-			radar_signal: {
-				item_id: clinic,
-				title: "Clinic on Harbor Road",
-				category: "medical",
-				corridor: "pensacola",
-				source_url: "https://records.example.test/example",
-				published_at: "2027-01-03T00:00:00+00:00",
+	assert.deepEqual(
+		(await suggestedTargets()).map(({ insight: _, ...target }) => target),
+		[
+			{
+				...target,
+				lead_id: leasing,
+				party_id: leasing,
+				name: "Example Leasing Lead",
+				city: null,
+				stage: "new",
+				stage_label: "New",
+				owner: null,
+				reason_kind: "upcoming_lease_window",
+				reason_summary: `Estimated lease window ${leaseOn}`,
+				radar_signal: null,
 			},
-		},
-	]);
+			{
+				...target,
+				specialty: "Dental",
+				lead_id: nearby,
+				party_id: nearby,
+				name: "Example Nearby Lead",
+				city: "Pensacola",
+				stage: "new",
+				stage_label: "New",
+				owner: null,
+				reason_kind: "territory_radar_signal",
+				reason_summary: "Territory Radar (medical): Dental clinic permit filed",
+				radar_signal: {
+					item_id: clinic,
+					title: "Dental clinic permit filed",
+					category: "medical",
+					corridor: "pensacola",
+					source_url: "https://records.example.test/example",
+					published_at: "2026-12-26T00:00:00+00:00",
+				},
+			},
+		],
+	);
 	const radar = (await callList()).find(({ lead_id }) => lead_id === nearby);
 	assert.deepEqual(radar?.radar_signal, {
-		title: "Clinic on Harbor Road",
+		title: "Dental clinic permit filed",
 		source_url: "https://records.example.test/example",
 	});
 	await db.query(
@@ -219,7 +229,8 @@ test("suggested targets come from recorded lead dates and active Territory Radar
 		["https://sample-user@records.example.test/example", clinic],
 	);
 	assert.equal(
-		(await callList()).find(({ lead_id }) => lead_id === nearby)?.radar_signal,
+		(await callList()).find(({ lead_id }) => lead_id === nearby)
+			?.radar_signal ?? null,
 		null,
 	);
 });
@@ -800,5 +811,357 @@ test("lead board and detail return both primary mobile and secondary work number
 			delete from party_role where party_id = '${multiPhoneLead}';
 			delete from party where id = '${multiPhoneLead}';
 			commit;`);
+	}
+});
+
+const filingUrl = "https://permits.example.test/dental";
+
+function rows(value: unknown) {
+	assert.ok(Array.isArray(value));
+	return value.map(record);
+}
+
+async function dentalStory(t: TestContext) {
+	t.mock.timers.enable({ apis: ["Date"], now: new Date(noon) });
+	const door = doorTest();
+	await door.setup();
+	t.after(door.cleanup);
+	const { db } = door;
+	const a = randomUUID();
+	const b = randomUUID();
+	const lead = randomUUID();
+	const neighbor = randomUUID();
+	const market = randomUUID();
+	const first = randomUUID();
+	const filing = randomUUID();
+	await db.query(`
+		set engine.job = 'old_system';
+		insert into party(id,kind,name) values ('${a}','person','Example A'), ('${b}','person','Example B');
+		insert into app_user(id,slug,is_account_partner) values ('${a}','joe',true), ('${b}','dell',true);
+		insert into how_found values ('referral','Referral');
+		insert into role values ('lead','Lead');
+		insert into stage values ('lead','opportunity','Opportunity');
+		insert into market(id,name) values ('${market}','Example Inlet');
+		insert into party(id,kind,name,city,how_found) values
+			('${lead}','person','Silver Finch Dental','Example Inlet','referral'),
+			('${neighbor}','person','Example Neighbor','Example Inlet','referral');
+		insert into party_role(party_id,role,stage,owner_user_id) values
+			('${lead}','lead','opportunity','${a}'), ('${neighbor}','lead','opportunity','${a}');
+		insert into party_email(party_id,address,label,is_primary) values
+			('${lead}','lead@example.test','work',true), ('${neighbor}','neighbor@example.test','work',true);
+		insert into party_phone(party_id,number,label,is_primary) values
+			('${lead}','+12025550141','work',true), ('${neighbor}','+12025550142','work',true);
+		insert into candidate_email_check(email,status,provider,checked_at) values
+			('lead@example.test','verified','fixture','2026-12-20');
+		insert into specialty values ('example-dental','Dental'), ('example-optometry','Optometry');
+		insert into party_specialty(person_id,specialty) values
+			('${lead}','example-dental'), ('${neighbor}','example-optometry');
+		set engine.job = '';
+		set engine.user_id = '${a}';
+		insert into candidate(source,source_key,source_row,name,qualification,status,promoted_party_id)
+			select 'fixture',id::text,'{"street_address":"1 Example Plaza","city":"Example Inlet"}',name,'Matched','promoted',id
+			from party where id in ('${lead}','${neighbor}');
+		with run as (
+			insert into territory_radar_run(run_key,collector_version,started_at,finished_at,request_hash,items_received)
+			values (gen_random_uuid(),'example','2026-12-27T16:00Z','2026-12-27T17:00Z',repeat('a',64),2) returning id
+		)
+		insert into territory_radar_item(id,fingerprint,story_key,source_id,first_run_id,last_run_id,
+			external_id,corridor,market_id,jurisdiction,category,stage,signal_tier,confidence,relevance,
+			title,summary,source_url,source_name,published_at,detected_at,updated_at)
+		select s.id,repeat(s.key,64),repeat('a',64),'civicclerk-escambiacofl',run.id,run.id,
+			s.key,'pensacola','${market}','Example Inlet',s.category,'filed',2,'official',70,
+			s.title,s.summary,s.url,'Example permits',s.at,s.at,s.at
+		from run cross join (values
+			('${first}'::uuid,'b','other','Example commercial site plan filed','Parcel application',
+				'https://permits.example.test/parcel','2026-12-19T15:00Z'::timestamptz),
+			('${filing}','c','medical','Silver Finch Dental files a site plan for a clinic',
+				'Permitted use: Dental. Delivery 2027-06-01.','${filingUrl}','2026-12-27T15:00Z')
+		) s(id,key,category,title,summary,url,at)`);
+	async function get(path: string, user = "joe") {
+		const [status, body] = await door.save({ user }, path, {}, "GET");
+		assert.equal(status, 200, path);
+		return body;
+	}
+	async function detail(user = "joe") {
+		const host = record((await get(`leads?lead_id=${lead}`, user)).detail);
+		assert.equal(host.party_id, lead);
+		return host.insight;
+	}
+	return { ...door, a, lead, neighbor, first, filing, get, detail };
+}
+
+function assertFiling(
+	value: unknown,
+	id: string,
+	kind: "public_research" | "local_context" = "local_context",
+	day = "2026-12-27",
+) {
+	assert.ok(isRecordInsight(value));
+	assert.equal(value.kind, kind);
+	assert.equal(value.source_id, id);
+	assert.equal(value.priority, kind === "local_context" ? 5 : 3);
+	assert.equal(value.date_basis, "published");
+	assert.equal(value.event_date.slice(0, 10), day);
+	assert.partialDeepStrictEqual(value.evidence, {
+		radar_item_id: id,
+		radar_stage: "filed",
+		source_url: filingUrl,
+	});
+	if (kind === "public_research")
+		assert.equal(value.headline, "Possible practice match");
+}
+
+test("S05 only the dental filing supports the story and a current practice copy outranks it", async (t) => {
+	const { db, get, lead, neighbor, filing, detail } = await dentalStory(t);
+	const stories = rows((await get("territory-radar")).items);
+	assert.equal(stories.length, 1);
+	const match = record(stories[0]?.live_matches);
+	assert.deepEqual(match.conflicts, []);
+	assert.deepEqual(
+		rows(match.targets).map((row) => row.id),
+		[lead],
+	);
+	assert.equal(
+		record((await get(`leads/${neighbor}`)).detail).insight,
+		undefined,
+	);
+	const local = await detail();
+	await db.query(`insert into candidate_signal(candidate_id,source_id,signal_kind,signal_date,summary,source_url,payload)
+		select c.id,'territory-radar','practice_location_added','2026-12-27',i.title,i.source_url,
+			jsonb_build_object('radar_item_id',i.id,'fingerprint',i.fingerprint,'corridor',i.corridor,'stage',i.stage)
+		from candidate c cross join territory_radar_item i where c.promoted_party_id='${lead}' and i.id='${filing}'`);
+	const practice = await detail();
+	await db.query(
+		`update territory_radar_item set fingerprint=repeat('f',64) where id='${filing}'`,
+	);
+	const stale = await detail();
+	await t.test("local", () => assertFiling(local, filing));
+	await t.test("practice", () =>
+		assertFiling(practice, filing, "public_research"),
+	);
+	await t.test("stale fingerprint leaves only local context", () =>
+		assertFiling(stale, filing),
+	);
+});
+
+for (const [reason, change, target] of [
+	["rumor", "confidence='rumor'"],
+	[
+		"wrong use",
+		"category='retail', title='Example shop site plan filed', summary='Permitted use: Retail.'",
+	],
+	["unsafe URL", "source_url='http://permits.example.test/unsafe'"],
+	["withdrawn", "stage='withdrawn'"],
+	["city without a matching market or corridor", "market_id=null"],
+	["Nov 28 Central", "published_at='2026-11-29T05:59:59Z'"],
+	["Dec 29 Central", "published_at='2026-12-29T06:00Z'"],
+	["future instant today", "published_at='2026-12-28T18:00:01Z'"],
+	[
+		"late delivery",
+		"summary='Permitted use: Dental. Delivery 2030-06-01.'",
+		"timed",
+	],
+	[
+		"older conflicting filing",
+		"summary='Permitted use: Retail.', published_at='2026-11-10', detected_at='2026-11-10', updated_at='2026-11-10'",
+		"first",
+	],
+	[
+		"withdrawal on the other filing",
+		"summary='Application withdrawn'",
+		"first",
+	],
+] as const) {
+	test(`S05 no local evidence or Radar reason for ${reason}`, async (t) => {
+		const { db, lead, first, filing, get, detail } = await dentalStory(t);
+		if (target === "timed")
+			await db.query(
+				`update party_role set estimated_lease_on='2029-01-01', lease_estimate_source='Example lease' where party_id='${lead}'`,
+			);
+		await db.query(`update territory_radar_item set ${change} where id=$1`, [
+			target === "first" ? first : filing,
+		]);
+		assert.equal(await detail(), undefined);
+		const board = await get("leads");
+		assert.equal(onlyLead(board.leads, lead).insight_source_id, undefined);
+		for (const list of [
+			board.suggested_targets,
+			(await get("leads/call-list")).items,
+		]) {
+			for (const call of rows(list).filter((row) => row.party_id === lead)) {
+				assert.notEqual(call.reason_kind, "territory_radar_signal");
+				assert.equal(call.insight, undefined);
+			}
+		}
+	});
+}
+
+test("S05 Nov 29 Central qualifies and a story dismissal is private to A", async (t) => {
+	const { db, a, lead, first, filing, get, detail } = await dentalStory(t);
+	await db.query(
+		`update territory_radar_item set published_at='2026-11-29T06:00Z' where id='${filing}'`,
+	);
+	const before = await detail();
+	await db.query(`insert into territory_radar_partner_state(item_id,user_id,state,updated_at) values
+		('${filing}','${a}','watching','2026-12-27T18:00Z'), ('${first}','${a}','dismissed','2026-12-28T17:00Z')`);
+	assert.equal(await detail(), undefined);
+	assert.ok(
+		!rows((await get("leads/call-list")).items).some(
+			(row) => row.party_id === lead,
+		),
+	);
+	assertFiling(await detail("dell"), filing, "local_context", "2026-11-29");
+	assertFiling(before, filing, "local_context", "2026-11-29");
+});
+
+type Story = Awaited<ReturnType<typeof dentalStory>>;
+
+async function addRequests({ db, writerUrl, a }: Story) {
+	const inquiry = randomUUID();
+	const seen = randomUUID();
+	const post = randomUUID();
+	const organic = randomUUID();
+	const ad = randomUUID();
+	await db.query(`
+		insert into social_account(id,platform,owner_party_id,handle) values ('${a}','facebook','${a}','example');
+		insert into post(id,social_account_id,platform,format,scheduled_at,status,published_at,platform_post_id) values
+			('${post}','${a}','facebook','text','2026-12-15','published','2026-12-15T15:00Z','101'),
+			('${organic}','${a}','facebook','text','2026-12-16','published','2026-12-16T15:00Z','102');
+		insert into ad(id,created_by_user_id,post_id,name) values ('${ad}','${a}','${post}','Example audit');
+		insert into tracked_link(code,post_id,destination,offer,ad_id) values
+			('audit01','${post}','https://go.example.test/inquire/audit01','lease_timeline_audit','${ad}'),
+			('sites01','${organic}','https://go.example.test/inquire/sites01','site_benchmark',null);
+		alter table marketing_inquiry alter column received_at set default '2026-12-23T15:00Z'`);
+	const input = { name: "Silver Finch Dental", email: "lead@example.test" };
+	assert.equal(
+		await recordInquiry(
+			writerUrl,
+			{
+				submission_id: inquiry,
+				code: "audit01",
+				input: { ...input, phone: "+12025550141" },
+			},
+			null,
+		),
+		"recorded",
+	);
+	await db.query(
+		"alter table marketing_inquiry alter column received_at set default '2026-12-24T15:00Z'",
+	);
+	assert.equal(
+		await recordInquiry(
+			writerUrl,
+			{ submission_id: seen, code: "sites01", input },
+			null,
+		),
+		"recorded",
+	);
+	await db.query(`insert into marketing_inquiry_seen(inquiry_id,seen_by_user_id,seen_at)
+		values ('${seen}','${a}','2026-12-24T16:00Z')`);
+	return { inquiry, seen };
+}
+
+function onlyLead(list: unknown, lead: string) {
+	const matches = rows(list).filter((row) => row.party_id === lead);
+	assert.equal(matches.length, 1);
+	return record(matches[0]);
+}
+
+for (const reason of [
+	"territory_radar_signal",
+	"overdue_next_step",
+	"new_inquiry",
+] as const) {
+	test(`S06 Board, List, detail, Calls and Home agree behind 101 newer filings: ${reason}`, async (t) => {
+		const story = await dentalStory(t);
+		const { db, a, lead, neighbor, filing, get } = story;
+		await db.query(`insert into territory_radar_item(fingerprint,story_key,source_id,first_run_id,last_run_id,
+			external_id,corridor,jurisdiction,category,stage,signal_tier,confidence,relevance,
+			title,summary,source_url,source_name,published_at,detected_at,updated_at)
+			select repeat(md5(n::text),2),repeat(md5(n::text),2),source_id,first_run_id,last_run_id,
+				n::text,'mobile','Example Bay','medical','filed',1,'official',99,
+				'Other clinic permit '||n,'Medical site plan filed','https://permits.example.test/other/'||n,source_name,
+				'2026-12-28T15:00Z','2026-12-28T15:00Z','2026-12-28T15:00Z'
+			from territory_radar_item cross join generate_series(1,101) n where id='${filing}'`);
+		if (reason === "overdue_next_step")
+			await db.query(`insert into next_step(party_id,what,due_on,owner_party_id)
+			values ('${lead}','Example follow-up','2026-12-28','${a}')`);
+		const requests =
+			reason === "new_inquiry" ? await addRequests(story) : undefined;
+		const winner = requests?.inquiry ?? filing;
+		const board = await get("leads?workspace=leads");
+		const list = await get("leads");
+		const detail = record((await get(`leads?lead_id=${lead}`)).detail);
+		const direct = await get("leads/call-list");
+		const boot = record(
+			(await get("home/boot"))["/api/engine/leads/call-list"],
+		);
+		const calls = [board.suggested_targets, direct.items, boot.items].map(
+			(items) => {
+				assert.ok(!rows(items).some((row) => row.party_id === neighbor));
+				return onlyLead(items, lead);
+			},
+		);
+		if (requests) {
+			assert.equal(record(detail.inquiry).id, requests.seen);
+			assert.equal(record(detail.inquiry).seen, true);
+			for (const call of calls)
+				assert.equal(
+					call.reason_summary,
+					"Unseen inquiry: Lease timeline audit",
+				);
+		}
+		for (const call of calls) {
+			assert.equal(call.reason_kind, reason);
+			if (reason === "territory_radar_signal")
+				assert.equal(record(call.radar_signal).source_url, filingUrl);
+		}
+		if (reason === "territory_radar_signal")
+			assert.equal(record(calls[0]?.radar_signal).item_id, filing);
+		assert.deepEqual(boot, direct);
+		for (const workspace of [board, list]) {
+			assert.equal(onlyLead(workspace.leads, lead).insight_source_id, winner);
+			assert.equal(
+				onlyLead(workspace.leads, neighbor).insight_source_id,
+				undefined,
+			);
+		}
+		const standalone = record((await get(`leads/${lead}`)).detail);
+		for (const host of [detail, standalone, ...calls]) {
+			assert.ok(isRecordInsight(host.insight));
+			assert.equal(host.insight.source_id, winner);
+			if (requests)
+				assert.partialDeepStrictEqual(host.insight, {
+					kind: "inquiry",
+					unseen: true,
+					evidence: { offer: { slug: "lease_timeline_audit" } },
+				});
+			else assertFiling(host.insight, filing);
+		}
+	});
+}
+
+test("S06 a conflicting unseen request cannot lend its unseen label to the seen offer", async (t) => {
+	const story = await dentalStory(t);
+	const { seen } = await addRequests(story);
+	const { db, neighbor, lead, get, detail } = story;
+	await db.query(`insert into party_phone(party_id,number,label,is_primary) values ('${neighbor}','+12025550141','mobile',false);
+		insert into next_step(party_id,what,due_on,owner_party_id) values ('${lead}','Example step','2026-12-27','${story.a}')`);
+	assert.partialDeepStrictEqual(await detail(), {
+		kind: "inquiry",
+		source_id: seen,
+		unseen: false,
+	});
+	for (const items of [
+		(await get("leads")).suggested_targets,
+		(await get("leads/call-list")).items,
+	]) {
+		const call = onlyLead(items, lead);
+		assert.equal(call.reason_kind, "overdue_next_step");
+		assert.doesNotMatch(String(call.reason_summary), /unseen/i);
+		assert.partialDeepStrictEqual(call.insight, {
+			source_id: seen,
+			unseen: false,
+		});
 	}
 });
