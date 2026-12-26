@@ -7,7 +7,10 @@ import {
 	insightSubjectKey,
 	isRecordInsight,
 } from "../../shared/record-insight.ts";
-import type { RadarCategory } from "../../shared/territory-radar.ts";
+import type {
+	RadarCategory,
+	RadarStage,
+} from "../../shared/territory-radar.ts";
 import { recordInquiry } from "../marketing/inquiries/record.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import { isArguments } from "../save-door.ts";
@@ -604,7 +607,17 @@ test("one and 400 eligible leads with evidence use the same statement count", as
 
 function dentistryContext(
 	category: RadarCategory,
-	{ summary = "Permitted use: Dental.", market = true, due = false } = {},
+	{
+		summary = "Permitted use: Dental.",
+		market = true,
+		due = false,
+		stage = "under_construction",
+	}: {
+		summary?: string;
+		market?: boolean;
+		due?: boolean;
+		stage?: RadarStage;
+	} = {},
 ) {
 	const [candidate] = buildLocalContextInsights(
 		{
@@ -628,7 +641,7 @@ function dentistryContext(
 					corridor: "pensacola",
 					market_id: market ? neighbor : null,
 					category,
-					stage: "under_construction",
+					stage,
 					confidence: "reported",
 					title: "Example weekly development digest",
 					summary: due ? `${summary} Delivery 2027-06-01.` : summary,
@@ -643,14 +656,14 @@ function dentistryContext(
 		"2026-11-29",
 		"2026-12-28",
 	);
-	assert.ok(candidate);
-	const { headline, link_reason } = candidate.insight;
-	return [headline, link_reason];
+	return (
+		candidate && [candidate.insight.headline, candidate.insight.link_reason]
+	);
 }
 
-test("a dental lead reads a broad medical digest as medical, never as a dental project", () => {
-	const summary = "Example hospital expansion and other local headlines";
-	const headline = "Local context · Medical project under construction";
+test("a digest of unrelated headlines shows Radar's category and stage apart, never as one project", () => {
+	const summary = "Hospital appoints director. Footbridge under construction.";
+	const headline = "Local context · Medical · Radar stage: Under construction";
 	for (const [place, reason] of [
 		[{ market: true }, "Market and medical use match"],
 		[{ market: false }, "Corridor and medical use match"],
@@ -669,10 +682,14 @@ test("local context names the story's own category and never one it lacks", () =
 		["industrial", "Industrial", "industrial use"],
 		["mixed_use", "Mixed use", "mixed use"],
 		["infrastructure", "Roads and utilities", "compatible use"],
-		["other", "Local", "compatible use"],
+		["other", "Other", "compatible use"],
 	] as const)
 		assert.deepEqual(dentistryContext(category), [
-			`Local context · ${label} project under construction`,
+			`Local context · ${label} · Radar stage: Under construction`,
 			`Market and ${use} match`,
 		]);
+});
+
+test("a recorded land sale is not local context", () => {
+	assert.equal(dentistryContext("medical", { stage: "land_sold" }), undefined);
 });

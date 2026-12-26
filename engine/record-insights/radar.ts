@@ -3,13 +3,13 @@ import {
 	decodeRecordInsight,
 	isSafeSourceLabel,
 	publicInsightUrl,
-	type RadarEvidence,
 	type RecordInsight,
 	recordInsightOpeners,
 	recordInsightPriority,
 } from "../../shared/record-insight.ts";
 import {
 	RADAR_CATEGORY_LABELS,
+	RADAR_STAGE_LABELS,
 	type RadarCategory,
 } from "../../shared/territory-radar.ts";
 import { centralDay } from "../opportunities/timing.ts";
@@ -32,21 +32,6 @@ export type LocalContextCandidate = {
 	corridor: string | null;
 	marketName: string | null;
 };
-
-type CredibleLocalStage = Exclude<RadarEvidence["radar_stage"], "land_sold">;
-
-const LOCAL_STAGE_PHRASES: Record<CredibleLocalStage, string> = {
-	announced: "project announced",
-	pre_application: "early look",
-	filed: "permit filed",
-	hearing_scheduled: "hearing scheduled",
-	approved: "project approved",
-	permitted: "permit issued",
-	under_construction: "project under construction",
-};
-
-const isCredibleLocalStage = (stage: string): stage is CredibleLocalStage =>
-	Object.hasOwn(LOCAL_STAGE_PHRASES, stage);
 
 export function cleanRadarLine(value: string | null | undefined): string {
 	return value?.replace(/\s+/g, " ").trim() ?? "";
@@ -116,7 +101,7 @@ const CATEGORY_USES: Record<RadarCategory, string> = {
 	other: "compatible use",
 };
 
-/** Words local context from the story's own category, never from the matched record's specialty. */
+/** Category and stage stay separate labels because a digest can take each from a different headline. */
 export function localContextInsight(
 	{ signal, source, placeKind, timing }: LiveMatchSignalDetail,
 	asOf: string,
@@ -124,24 +109,19 @@ export function localContextInsight(
 	today: string,
 	allowOpener = false,
 ): LocalContextInsight | null {
-	if (!isCredibleLocalStage(source.stage)) return null;
 	const sourceUrl = publicHttpsUrl(signal.source_url);
 	const dated = radarEventDate(signal, asOf, windowStart, today);
 	const sourceLabel = cleanRadarLine(signal.source_name);
 	if (!sourceUrl || !dated || !isSafeSourceLabel(sourceLabel)) return null;
 
 	const title = cleanRadarLine(signal.title);
-	const category =
-		signal.category === "other"
-			? "Local"
-			: RADAR_CATEGORY_LABELS[signal.category];
 	const scope = placeKind === "market" ? "Market" : "Corridor";
 	const use = CATEGORY_USES[signal.category];
 	const decoded = decodeRecordInsight({
 		kind: "local_context",
 		source_id: signal.id,
 		priority: recordInsightPriority.local_context,
-		headline: `Local context · ${category} ${LOCAL_STAGE_PHRASES[source.stage]}`,
+		headline: `Local context · ${RADAR_CATEGORY_LABELS[signal.category]} · Radar stage: ${RADAR_STAGE_LABELS[source.stage]}`,
 		event_date: dated.eventDate,
 		date_basis: dated.dateBasis,
 		link_reason: timing

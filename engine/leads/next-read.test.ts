@@ -913,7 +913,10 @@ function assertFiling(
 	if (kind === "public_research")
 		assert.equal(value.headline, "Possible practice match");
 	else {
-		assert.equal(value.headline, "Local context · Medical permit filed");
+		assert.equal(
+			value.headline,
+			"Local context · Medical · Radar stage: Filed",
+		);
 		assert.equal(value.link_reason, "Market and medical use match");
 	}
 }
