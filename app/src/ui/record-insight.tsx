@@ -1,4 +1,4 @@
-import type { RecordInsight } from "../../../shared/record-insight.ts";
+import { type RecordInsight, recordInsightRadarHref } from "../../../shared/record-insight.ts";
 import { BUSINESS_TIME_ZONE } from "./js/business-date.ts";
 
 const insightDay = new Intl.DateTimeFormat("en-US", {
@@ -65,9 +65,9 @@ function recordInsightView(insight: RecordInsight) {
   const platform = post && insightPlatforms[post.platform];
   const distribution = post?.distribution === "paid" ? "Paid" : post?.distribution === "organic" ? "Organic" : "";
   const channel = [distribution, platform].filter(Boolean).join(" ");
-  const headline = [insight.headline, formatInsightDate(insight.event_date), kind === "inquiry" ? channel : platform]
-    .filter(Boolean)
-    .join(" · ");
+  const date = formatInsightDate(insight.event_date);
+  const dateLabel = insight.date_basis === "detected" ? `Detected ${date}` : date;
+  const headline = [insight.headline, dateLabel, kind === "inquiry" ? channel : platform].filter(Boolean).join(" · ");
   const context = insight.opener_prompt ?? insightChecks[kind];
   const citation: Citation[] = [{ text: insight.link_reason }, { text: `Source ID · ${source_id}` }];
 
@@ -79,12 +79,14 @@ function recordInsightView(insight: RecordInsight) {
   }
   if (kind === "public_research" || kind === "local_context") {
     citation.push({ text: evidence.source_label, href: evidence.source_url });
-    citation.push({
-      text:
-        "registry_source_id" in evidence
-          ? `Registry source ID · ${evidence.registry_source_id}`
-          : `Radar item ID · ${evidence.radar_item_id}`,
-    });
+    if ("registry_source_id" in evidence) {
+      citation.push({ text: `Registry source ID · ${evidence.registry_source_id}` });
+    } else {
+      citation.push(
+        { text: `Radar item ID · ${evidence.radar_item_id}` },
+        { text: "All Signals", href: recordInsightRadarHref(evidence) },
+      );
+    }
   }
   return { headline, context, citation };
 }

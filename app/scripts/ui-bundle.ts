@@ -104,6 +104,7 @@ export const UI_ENTRIES: Record<string, string> = {
   "ui-invoice-tracker": "js/invoice-tracker",
   "ui-invoice-tracker-fixture": "js/invoice-tracker-fixture",
   "ui-invoice-tracker-model": "js/invoice-tracker-model",
+  "ui-leads-call-list": "js/leads-call-list",
   "ui-leads-client": "js/leads-client",
   "ui-leads-model": "js/leads-model",
   "ui-leads-territory-map": "js/leads-territory-map",
