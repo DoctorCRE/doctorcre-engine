@@ -6,6 +6,7 @@ import {
 	type MatchSignal,
 	projectLiveMatches,
 } from "./matches.ts";
+import { activeRadar } from "./noise.ts";
 
 export type MatchInputs = { signals: MatchSignal[]; needs: LiveNeed[] };
 
@@ -124,6 +125,137 @@ export function radarMatchInputsFor(deal?: Expression<string>) {
 }
 
 export const radarMatchInputs = radarMatchInputsFor();
+
+// Scoped lead read without a preselection cap: every nearby active story loads all of its items so whole-story conflict and withdrawal checks run before date filtering.
+export function leadRadarMatchInputs(
+	viewer: string,
+	partyIds: readonly string[],
+) {
+	return sql<MatchInputs>`
+		with requested as (
+			select distinct id
+			from unnest(${partyIds}::uuid[]) as id
+		),
+		corridor_place(corridor, place) as (
+			values ${sql.join(corridorPlaces.map(({ corridor, place }) => sql`(${corridor}::text, ${place}::text)`))}
+		),
+		market_places as (
+			select
+				m.id,
+				m.name,
+				array_prepend(m.name, array(select c.city from market_city c where c.market_id = m.id)) as places
+			from market m
+		),
+		city_market as (
+			select
+				city_key,
+				case when count(*) = 1 then min(id::text)::uuid end as market_id
+			from (
+				select lower(btrim(name)) as city_key, id from market
+				union
+				select lower(btrim(c.city)) as city_key, c.market_id as id from market_city c
+			) places
+			group by city_key
+		),
+		county_market as (
+			select
+				county_fips,
+				case when count(*) = 1 then min(market_id::text)::uuid end as market_id
+			from market_county
+			group by county_fips
+		),
+		lead_needs as materialized (
+			select
+				'lead'::text as kind,
+				p.id,
+				p.name,
+				m.id as market_id,
+				m.name as market_name,
+				array_remove(array_prepend(nullif(btrim(p.city), ''), m.places), null) as places,
+				specialty.use,
+				r.estimated_lease_on as due,
+				r.segment
+			from requested req
+			join party p on p.id = req.id
+			join party_role r on r.party_id = p.id and r.role = 'lead'
+			cross join lateral (select ${partyUseOf(sql.ref("p.id"))} as use) specialty
+			left join city_market cm on cm.city_key = lower(btrim(p.city))
+			left join county_market km on cm.city_key is null and km.county_fips = p.county_fips
+			left join market_places m on m.id = coalesce(cm.market_id, km.market_id)
+			where coalesce(r.stage, 'new') <> 'archived'
+				and coalesce(r.disposition, '') <> 'dropped'
+				and specialty.use is not null
+				and (
+					m.id is not null
+					or exists (
+						select from corridor_place cp
+						where cp.place = lower(btrim(p.city))
+					)
+				)
+				and not exists (
+					select from deal_party dp
+					join deal_state ds on ds.deal_id = dp.deal_id
+					where dp.party_id = p.id
+						and dp.role = 'client'
+						and ds.cohort = 'open'
+						and not ds.parked
+				)
+		),
+		partner_state as (
+			select distinct on (i.story_key) i.story_key, s.state
+			from territory_radar_partner_state s
+			join territory_radar_item i on i.id = s.item_id
+			where s.user_id = ${viewer}::uuid
+			order by i.story_key, s.updated_at desc, s.item_id
+		),
+		radar_scope as (
+			select i.*
+			from territory_radar_item i
+			left join partner_state ps on ps.story_key = i.story_key
+			where exists (select from lead_needs)
+				and ${activeRadar}
+				and ps.state is distinct from 'dismissed'
+		),
+		nearby_stories as (
+			select distinct i.story_key
+			from radar_scope i
+			where exists (
+				select from lead_needs n
+				where i.market_id = n.market_id
+					or (
+						i.market_id is null
+						and exists (
+							select from corridor_place c, unnest(n.places) as p(place)
+							where i.corridor = c.corridor
+								and c.place = lower(btrim(p.place))
+						)
+					)
+			)
+		)
+		select
+			(select coalesce(jsonb_agg(signal), '[]'::jsonb) from (
+				select
+					i.id,
+					i.story_key,
+					i.corridor,
+					i.market_id,
+					i.category,
+					i.stage,
+					i.confidence,
+					i.title,
+					i.summary,
+					i.source_name,
+					i.source_url,
+					case when i.published_at is not null
+						then (to_jsonb(i.published_at at time zone 'UTC')#>>'{}') || 'Z'
+					end as published_at,
+					(to_jsonb(i.detected_at at time zone 'UTC')#>>'{}') || 'Z' as detected_at
+				from radar_scope i
+				join nearby_stories using (story_key)
+			) signal) as signals,
+			(select coalesce(jsonb_agg(n order by n.id), '[]'::jsonb) from lead_needs n) as needs
+	`;
+}
 
 export function radarStoryReads({ signals, needs }: MatchInputs) {
 	const groups = new Map<string, MatchSignal[]>();

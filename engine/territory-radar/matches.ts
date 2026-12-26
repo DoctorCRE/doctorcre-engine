@@ -25,12 +25,36 @@ export type MatchSignal = Pick<
 	| "detected_at"
 >;
 
-type Target = RadarLiveMatches["targets"][number];
+export type LiveMatchTarget = RadarLiveMatches["targets"][number];
+
+export type LiveMatchSignalDetail = {
+	signal: MatchSignal;
+	source: RadarMatchSource;
+	place: string;
+	placeKind: "market" | "corridor";
+	timing: string | null;
+};
+
+export type LiveMatchTargetDetail = {
+	target: LiveMatchTarget;
+	need: LiveNeed;
+	signal: MatchSignal;
+	source: RadarMatchSource;
+	place: string;
+	placeKind: "market" | "corridor";
+	qualifyingSignals: LiveMatchSignalDetail[];
+};
+
+export type LiveMatchDetails = {
+	targets: LiveMatchTargetDetail[];
+	sources: RadarMatchSource[];
+	conflicts: RadarLiveMatches["conflicts"];
+};
 
 export type LiveNeed = {
 	id: string;
 	name: string;
-	kind: Target["kind"];
+	kind: LiveMatchTarget["kind"];
 	market_id: string | null;
 	market_name: string | null;
 	places: string[];
@@ -127,18 +151,25 @@ function sourceFacts(signal: MatchSignal): RadarMatchSource {
 	};
 }
 
-function matchesPlace(need: LiveNeed, signal: MatchSignal) {
-	if (signal.market_id)
-		return signal.market_id === need.market_id ? need.market_name : null;
+function matchesPlace(
+	need: LiveNeed,
+	signal: MatchSignal,
+): { place: string; placeKind: "market" | "corridor" } | null {
+	if (signal.market_id) {
+		return signal.market_id === need.market_id && need.market_name
+			? { place: need.market_name, placeKind: "market" }
+			: null;
+	}
 	const place = corridorPlaces.find(
 		(entry) =>
 			entry.corridor === signal.corridor &&
 			need.places.some((name) => name.trim().toLowerCase() === entry.place),
 	);
-	return place
-		? (RADAR_CORRIDORS.find(({ corridor }) => corridor === place.corridor)
-				?.label ?? null)
-		: null;
+	if (!place) return null;
+	const label = RADAR_CORRIDORS.find(
+		({ corridor }) => corridor === place.corridor,
+	)?.label;
+	return label ? { place: label, placeKind: "corridor" } : null;
 }
 
 const humanSpecialty = (use: string) =>
@@ -175,38 +206,64 @@ function timingConstraint(need: LiveNeed, source: RadarMatchSource) {
 	return `Reported delivery ${source.delivery} by ${deadline} ${need.due}`;
 }
 
-function matchTarget(
+function matchTargetDetails(
 	need: LiveNeed,
 	evidence: { signal: MatchSignal; source: RadarMatchSource }[],
 	conflicts: RadarLiveMatches["conflicts"],
-): Target | null {
+): LiveMatchTargetDetail | null {
+	const hasAnyDelivery = evidence.some(({ source }) => source.delivery);
+	const qualifyingSignals: LiveMatchSignalDetail[] = [];
 	for (const { signal, source } of evidence) {
-		const place = matchesPlace(need, signal);
-		if (!place || !need.use || !source.use || !matchesUse(need.use, source.use))
+		const matchedPlace = matchesPlace(need, signal);
+		if (
+			!matchedPlace ||
+			!need.use ||
+			!source.use ||
+			!matchesUse(need.use, source.use)
+		)
 			continue;
 		const timing = timingConstraint(need, source);
-		if (need.due && !timing && evidence.some(({ source }) => source.delivery))
-			continue;
-		return {
-			id: need.id,
-			name: need.name,
-			kind: need.kind,
-			segment: need.segment,
-			constraints: [
-				{ kind: "place", text: place },
-				{ kind: "use", text: need.use },
-				...(timing ? [{ kind: "timing" as const, text: timing }] : []),
-				{ kind: "stage", text: RADAR_STAGE_LABELS[source.stage] },
-			],
-			next_move:
-				!conflicts.length &&
-				signal.confidence === "official" &&
-				(source.stage === "permitted" || source.stage === "under_construction")
-					? "visit"
-					: "research",
-		};
+		if (need.due && !timing && hasAnyDelivery) continue;
+		qualifyingSignals.push({
+			signal,
+			source,
+			place: matchedPlace.place,
+			placeKind: matchedPlace.placeKind,
+			timing,
+		});
 	}
-	return null;
+	const first = qualifyingSignals[0];
+	if (!first || !need.use) return null;
+	const target: LiveMatchTarget = {
+		id: need.id,
+		name: need.name,
+		kind: need.kind,
+		segment: need.segment,
+		constraints: [
+			{ kind: "place", text: first.place },
+			{ kind: "use", text: need.use },
+			...(first.timing
+				? [{ kind: "timing" as const, text: first.timing }]
+				: []),
+			{ kind: "stage", text: RADAR_STAGE_LABELS[first.source.stage] },
+		],
+		next_move:
+			!conflicts.length &&
+			first.signal.confidence === "official" &&
+			(first.source.stage === "permitted" ||
+				first.source.stage === "under_construction")
+				? "visit"
+				: "research",
+	};
+	return {
+		target,
+		need,
+		signal: first.signal,
+		source: first.source,
+		place: first.place,
+		placeKind: first.placeKind,
+		qualifyingSignals,
+	};
 }
 
 export function closedDevelopment(signals: MatchSignal[]) {
@@ -216,10 +273,7 @@ export function closedDevelopment(signals: MatchSignal[]) {
 	);
 }
 
-export function projectLiveMatches(
-	signals: MatchSignal[],
-	needs: LiveNeed[],
-): RadarLiveMatches | undefined {
+function storyEvidence(signals: MatchSignal[]) {
 	const evidence = signals
 		.map((signal) => ({ signal, source: sourceFacts(signal) }))
 		.sort(
@@ -240,6 +294,20 @@ export function projectLiveMatches(
 					.filter(Boolean),
 			).size > 1,
 	);
+	return { evidence, sources, conflicts };
+}
+
+export function storyConflicts(
+	signals: MatchSignal[],
+): RadarLiveMatches["conflicts"] {
+	return storyEvidence(signals).conflicts;
+}
+
+export function projectLiveMatchDetails(
+	signals: MatchSignal[],
+	needs: LiveNeed[],
+): LiveMatchDetails | undefined {
+	const { evidence, sources, conflicts } = storyEvidence(signals);
 	const credible = evidence
 		.filter(
 			({ signal, source }) =>
@@ -257,21 +325,35 @@ export function projectLiveMatches(
 				).some((stage) => source.stage === stage),
 		)
 		.toReversed();
-	const targets = new Map<string, Target>();
+	const targets = new Map<string, LiveMatchTargetDetail>();
 	for (const need of needs) {
-		const target = matchTarget(need, credible, conflicts);
+		const detail = matchTargetDetails(need, credible, conflicts);
 		const key = `${need.kind}:${need.id}`;
-		if (target && !targets.has(key)) targets.set(key, target);
+		if (detail && !targets.has(key)) targets.set(key, detail);
 	}
 	if (!targets.size) return;
 	return {
 		targets: [...targets.values()].sort(
 			(a, b) =>
-				RADAR_MATCH_KINDS.indexOf(a.kind) - RADAR_MATCH_KINDS.indexOf(b.kind) ||
-				a.name.localeCompare(b.name) ||
-				a.id.localeCompare(b.id),
+				RADAR_MATCH_KINDS.indexOf(a.target.kind) -
+					RADAR_MATCH_KINDS.indexOf(b.target.kind) ||
+				a.target.name.localeCompare(b.target.name) ||
+				a.target.id.localeCompare(b.target.id),
 		),
 		sources,
 		conflicts,
+	};
+}
+
+export function projectLiveMatches(
+	signals: MatchSignal[],
+	needs: LiveNeed[],
+): RadarLiveMatches | undefined {
+	const details = projectLiveMatchDetails(signals, needs);
+	if (!details) return;
+	return {
+		targets: details.targets.map(({ target }) => target),
+		sources: details.sources,
+		conflicts: details.conflicts,
 	};
 }
