@@ -154,7 +154,7 @@ const distinctChanges = [
   ["practice_change", match, "https://news.example.test/stories/2"],
   ["conversation", reply, practice.href],
 ] as const;
-for (const [kind, insight, href] of distinctChanges) {
+function checkDistinctChange([kind, insight, href]: (typeof distinctChanges)[number]) {
   test(`Weekly Review keeps a different ${kind} change above the practice evidence`, async (t) => {
     const text = "Example separate change";
     const change = { kind, id: "separate", href, on: "2026-12-27", text, label: "Example source" };
@@ -165,3 +165,5 @@ for (const [kind, insight, href] of distinctChanges) {
     assert.ok(row.textContent.indexOf(text) < row.textContent.indexOf(insight.headline));
   });
 }
+
+for (const change of distinctChanges) checkDistinctChange(change);
