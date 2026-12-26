@@ -50,6 +50,7 @@ import {
 } from "../old-record-names.ts";
 import { isOpenOrdinaryStep, isOrdinaryStep } from "../ordinary-step.ts";
 import { asText } from "../reader.ts";
+import { readDealRecordInsight } from "../record-insights/deals.ts";
 import { activeOpenDeal, unansweredDealMail } from "./attention.ts";
 import { checklistType } from "./checklist.ts";
 import { closingRoomApplies, readClosingRoom } from "./closing-room.ts";
@@ -747,12 +748,27 @@ export async function readNextDealPage(
 			must_haves: need.must_haves,
 			target_move_in_on,
 		} satisfies DealRequirements);
+	const asOf = new Date().toISOString();
+	const insight = await readDealRecordInsight(
+		db,
+		userId,
+		deal,
+		asOf,
+		read.context?.insight_scope,
+		read.context?.radar,
+	);
 	const before_deal = linkLeadResearch(read.context?.history ?? null);
-	const radar_matches = dealRadarMatches(read.context?.radar ?? null);
+	const radar_matches = dealRadarMatches(
+		read.context?.radar ?? null,
+		insight?.kind === "local_context"
+			? insight.evidence.radar_item_id
+			: undefined,
+	);
 	const page = {
 		...read.timeline,
 		...(before_deal && { before_deal }),
 		...(radar_matches.length && { radar_matches }),
+		...(insight && { insight }),
 		plan: {
 			...read.timeline.plan,
 			...(review && { contract_review: review }),
@@ -847,6 +863,38 @@ function proposalTitles(
 
 const confirmedDeadline = (date: NextDate | null) =>
 	date?.status === "open" ? date : null;
+
+function homeTitleActivityIds(
+	followUps: readonly {
+		proposal_id: string | null;
+		what: string | null;
+		email: { activity_id: string };
+	}[],
+	holders: readonly ProposalBallHolder[],
+	viewer: string | undefined,
+	withHolders: boolean,
+) {
+	if (!withHolders)
+		return [...new Set(followUps.map(({ email }) => email.activity_id))];
+	const viewedIds = new Set(
+		holders
+			.filter(({ user_id }) => user_id === viewer)
+			.map(({ proposal_id }) => proposal_id),
+	);
+	const authorizedIds = new Set(holders.map(({ proposal_id }) => proposal_id));
+	return [
+		...new Set(
+			followUps
+				.filter(
+					({ proposal_id, what }) =>
+						!proposal_id ||
+						viewedIds.has(proposal_id) ||
+						(!what && authorizedIds.has(proposal_id)),
+				)
+				.map(({ email }) => email.activity_id),
+		),
+	];
+}
 
 async function readDealTimeline(
 	db: Transaction<DB>,
@@ -1021,9 +1069,12 @@ async function readDealTimeline(
 					})),
 				}
 			: checklist;
-	const emailActivityIds = [
-		...new Set(email_follow_ups.map(({ email }) => email.activity_id)),
-	];
+	const emailActivityIds = homeTitleActivityIds(
+		email_follow_ups,
+		proposal_ball_holders,
+		userId,
+		withHolders,
+	);
 	const cards =
 		userId && emailActivityIds.length
 			? await readHomeReviewCards(db, userId, null, true, {

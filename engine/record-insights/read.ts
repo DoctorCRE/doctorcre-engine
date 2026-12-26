@@ -15,6 +15,7 @@ import {
 	type MatchInputs,
 } from "../territory-radar/match-read.ts";
 import { isUuid } from "../uuid.ts";
+import { readDealInsights } from "./deals.ts";
 import {
 	buildMarketingInsights,
 	type InquiryRow,
@@ -93,20 +94,23 @@ function bestInsightsByParty(
 	return best;
 }
 
-function leadKeysByPartyId(subjects: readonly InsightSubject[]) {
-	const keysByParty = new Map<string, InsightSubjectKey[]>();
+function subjectKeysById(
+	subjects: readonly InsightSubject[],
+	kind: InsightSubject["kind"],
+) {
+	const keysById = new Map<string, InsightSubjectKey[]>();
 	for (const subject of subjects) {
-		if (subject.kind !== "lead" || !isUuid(subject.id)) continue;
-		const partyId = subject.id.toLowerCase();
+		if (subject.kind !== kind || !isUuid(subject.id)) continue;
+		const id = subject.id.toLowerCase();
 		const key = insightSubjectKey(subject);
-		const keys = keysByParty.get(partyId);
+		const keys = keysById.get(id);
 		if (keys) {
 			if (!keys.includes(key)) keys.push(key);
 		} else {
-			keysByParty.set(partyId, [key]);
+			keysById.set(id, [key]);
 		}
 	}
-	return keysByParty;
+	return keysById;
 }
 
 async function readInsightBundle(
@@ -217,6 +221,68 @@ async function readInsightBundle(
 	return bundle;
 }
 
+async function resolveLeadInsights(
+	tx: Pick<Reader, "getExecutor">,
+	viewer: string,
+	leadIds: readonly string[],
+	asOf: string,
+	windowStart: string,
+	today: string,
+) {
+	if (leadIds.length === 0)
+		return new Map<
+			string,
+			{ insight: RecordInsight; meta?: LocalContextMeta }
+		>();
+	const bundle = await readInsightBundle(
+		tx,
+		viewer,
+		leadIds,
+		asOf,
+		windowStart,
+		today,
+	);
+	if (!bundle?.eligible.length)
+		return new Map<
+			string,
+			{ insight: RecordInsight; meta?: LocalContextMeta }
+		>();
+	const eligibleSet = new Set<string>();
+	const openerAllowedPartyIds = new Set<string>();
+	for (const row of bundle.eligible) {
+		const partyId = row.party_id.toLowerCase();
+		eligibleSet.add(partyId);
+		if (row.opener_allowed) openerAllowedPartyIds.add(partyId);
+	}
+	const marketing = buildMarketingInsights(
+		bundle.inquiries,
+		bundle.origins,
+		openerAllowedPartyIds,
+	);
+	const research = buildResearchInsights(bundle, asOf, windowStart, today);
+	const local = buildLocalContextInsights(
+		{ signals: bundle.radar_signals, needs: bundle.radar_needs },
+		asOf,
+		windowStart,
+		today,
+		openerAllowedPartyIds,
+	);
+	return bestInsightsByParty(
+		[...marketing, ...research, ...local],
+		eligibleSet,
+	);
+}
+
+function assignWinners(
+	winners: Map<InsightSubjectKey, RecordInsight>,
+	keysById: ReadonlyMap<string, readonly InsightSubjectKey[]>,
+	resolved: ReadonlyMap<string, RecordInsight>,
+) {
+	for (const [id, insight] of resolved) {
+		for (const key of keysById.get(id) ?? []) winners.set(key, insight);
+	}
+}
+
 export async function readRecordInsights(
 	tx: Pick<Reader, "getExecutor">,
 	viewer: string,
@@ -232,9 +298,11 @@ export async function readRecordInsights(
 	)
 		return winners;
 
-	const keysByParty = leadKeysByPartyId(subjects);
-	const requestedIds = [...keysByParty.keys()];
-	if (requestedIds.length === 0) return winners;
+	const keysByParty = subjectKeysById(subjects, "lead");
+	const keysByDeal = subjectKeysById(subjects, "deal");
+	const leadIds = [...keysByParty.keys()];
+	const dealIds = [...keysByDeal.keys()];
+	if (leadIds.length === 0 && dealIds.length === 0) return winners;
 
 	const today = centralDay(asOf);
 	const windowStart = shiftDay(today, -29);
@@ -242,49 +310,32 @@ export async function readRecordInsights(
 	// Commit releases the savepoint without another round trip on the successful path.
 	await sql`savepoint record_insights`.execute(tx);
 	try {
-		const bundle = await readInsightBundle(
+		const leadResolved = await resolveLeadInsights(
 			tx,
 			viewer,
-			requestedIds,
+			leadIds,
 			asOf,
 			windowStart,
 			today,
 		);
-		if (!bundle?.eligible.length) return winners;
-
-		const eligibleSet = new Set<string>();
-		const openerAllowedPartyIds = new Set<string>();
-		for (const row of bundle.eligible) {
-			const partyId = row.party_id.toLowerCase();
-			eligibleSet.add(partyId);
-			if (row.opener_allowed) openerAllowedPartyIds.add(partyId);
-		}
-
-		const marketing = buildMarketingInsights(
-			bundle.inquiries,
-			bundle.origins,
-			openerAllowedPartyIds,
-		);
-		const research = buildResearchInsights(bundle, asOf, windowStart, today);
-		const local = buildLocalContextInsights(
-			{ signals: bundle.radar_signals, needs: bundle.radar_needs },
+		const dealResolved = await readDealInsights(
+			tx,
+			viewer,
+			dealIds,
 			asOf,
 			windowStart,
 			today,
-			openerAllowedPartyIds,
 		);
-		const resolved = bestInsightsByParty(
-			[...marketing, ...research, ...local],
-			eligibleSet,
-		);
-		for (const [partyId, { insight, meta }] of resolved) {
+		for (const [partyId, { insight, meta }] of leadResolved) {
 			for (const key of keysByParty.get(partyId) ?? []) {
 				winners.set(key, insight);
 				if (meta) localContextMeta?.set(key, meta);
 			}
 		}
+		assignWinners(winners, keysByDeal, dealResolved);
 	} catch {
 		await sql`rollback to savepoint record_insights`.execute(tx);
+		winners.clear();
 	}
 	return winners;
 }
