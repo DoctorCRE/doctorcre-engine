@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { doorTest } from "../test-door.ts";
 import {
 	buildLeadSuggestions,
 	buildOwnerLeadSuggestions,
@@ -475,4 +477,75 @@ test("a touch late at night counts on its Central day", () => {
 		]),
 		[["a", "quiet_active_lead", "No recorded touch in 14 days"]],
 	);
+});
+
+test("S06/S10 loss of story visibility cannot fall back to a city match or remove a due call", async (t) => {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: new Date("2026-12-28T18:00:00Z"),
+	});
+	const { db, setup, cleanup, save } = doorTest();
+	await setup();
+	t.after(cleanup);
+	const partner = randomUUID();
+	const local = randomUUID();
+	const due = randomUUID();
+	const item = randomUUID();
+	await db.query(`
+		set engine.job='old_system';
+		insert into party(id,kind,name) values ('${partner}','person','Example partner');
+		insert into app_user(id,slug,is_account_partner) values ('${partner}','joe',true);
+		insert into how_found values ('referral','Referral');
+		insert into role values ('lead','Lead');
+		insert into stage values ('lead','opportunity','Opportunity');
+		insert into party(id,kind,name,city,how_found) values
+			('${local}','person','Example local','Example Inlet','referral'),
+			('${due}','person','Example due','Example Inlet','referral');
+		insert into party_role(party_id,role,stage,owner_user_id) values
+			('${local}','lead','opportunity','${partner}'), ('${due}','lead','opportunity','${partner}');
+		insert into party_email(party_id,address,label,is_primary) values
+			('${local}','local@example.test','work',true), ('${due}','due@example.test','work',true);
+		insert into specialty values ('example-dental','Dental');
+		insert into party_specialty(person_id,specialty) values ('${local}','example-dental'), ('${due}','example-dental');
+		insert into market(name) values ('Example Inlet');
+		insert into next_step(party_id,what,due_on,owner_party_id) values ('${due}','Call','2026-12-28','${partner}');
+		with run as (
+			insert into territory_radar_run(run_key,collector_version,started_at,finished_at,request_hash,items_received)
+			values (gen_random_uuid(),'example','2026-12-27','2026-12-27',repeat('a',64),1) returning id
+		)
+		insert into territory_radar_item(id,fingerprint,story_key,source_id,first_run_id,last_run_id,
+			external_id,corridor,market_id,jurisdiction,category,stage,signal_tier,confidence,relevance,
+			title,summary,source_url,source_name,published_at,detected_at,updated_at)
+		select '${item}',repeat('b',64),repeat('c',64),'civicclerk-escambiacofl',run.id,run.id,
+			'example','pensacola',market.id,'Example Inlet','medical','filed',1,'official',80,
+			'Example dental permit filed','Permitted use: Dental.','https://permits.example.test/1','Example permits',
+			'2026-12-27T15:00Z','2026-12-27T15:00Z','2026-12-27T15:00Z'
+		from run cross join market where market.name='Example Inlet'`);
+	async function calls() {
+		const [status, body] = await save(
+			{ user: "joe" },
+			"leads/call-list",
+			{},
+			"GET",
+		);
+		assert.equal(status, 200);
+		assert.ok(Array.isArray(body.items));
+		return body.items;
+	}
+	const before = await calls();
+	assert.deepEqual(
+		before.map((row) => row.party_id),
+		[due, local],
+	);
+	await db.query(
+		"revoke select on territory_radar_partner_state from engine_reader",
+	);
+	const after = await calls();
+	assert.deepEqual(
+		after.map((row) => row.party_id),
+		[due],
+	);
+	assert.equal(after[0].reason_kind, "overdue_next_step");
+	assert.equal(after[0].insight, undefined);
+	assert.equal(before[1].insight?.source_id, item);
 });

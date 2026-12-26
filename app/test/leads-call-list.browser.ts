@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
+import type { Locator, Page } from "playwright";
 import type { LeadTargetSuggestion } from "../../shared/leads.ts";
-import { chromium } from "./browser-harness.ts";
+import { recordInsightExamples, recordInsightRadarHref } from "../../shared/record-insight.ts";
+import { animationsSettled, chromium, quietLiveSocket } from "./browser-harness.ts";
 import { answeredTurn } from "./doc-chat-fixture.ts";
+import { dashboard, group, openHome, prepareHomeColumnsArtifact } from "./home-columns-fixture.ts";
 import { chooseFilter, routeLeads } from "./leads-browser-fixture.ts";
 import { id, lead, workspace } from "./leads-workspace-fixture.ts";
 
@@ -274,3 +277,272 @@ test("a read-only Call list disables writes and older workspaces offer the Board
   await expect(page).toHaveURL("http://localhost/leads?mode=live");
   await expect(page.locator("#leadBoard")).toHaveAttribute("data-view", "board");
 });
+
+prepareHomeColumnsArtifact();
+
+const { inquiry, local_context: local } = recordInsightExamples;
+const longSource = `Example permits ${"longsource".repeat(24)}`;
+const permit = { ...local, evidence: { ...local.evidence, source_label: longSource } };
+const now = "2026-12-28T18:00:00Z";
+type CallSurface = "Home" | "Leads";
+type Theme = "light" | "dark";
+
+function callFixtures() {
+  const board = dailyBoard();
+  const proofs = [
+    permit,
+    {
+      ...inquiry,
+      evidence: {
+        ...inquiry.evidence,
+        post: { ...inquiry.evidence.post, source_url: "https://go.example.test/go/tracking-canary" },
+      },
+    },
+    { ...permit, evidence: { ...permit.evidence, source_url: "javascript:invalid()" } },
+  ];
+  const suggested_targets = board.suggested_targets.map((target, i) => ({
+    ...target,
+    owner: "joe",
+    reason_kind: "overdue_next_step",
+    reason_summary: "Next step due 2026-12-28",
+    radar_signal: i === 1 ? { ...target.radar_signal, title: "Secondary Radar", source_url: source } : null,
+    insight: proofs[i],
+    raw_payload: "raw-canary",
+    mailbox_body: "mailbox-canary",
+  }));
+  const leads = board.leads.map((row, i) => ({
+    ...row,
+    owner: "joe",
+    insight_source_id: proofs[i]?.source_id,
+    reachability: {
+      ...reachability,
+      source_inputs: { ...reachability.source_inputs, email: `lead${i}@example.test`, cell: `+120255501${10 + i}` },
+    },
+  }));
+  const items = suggested_targets.map((target, i) => ({
+    ...target,
+    market_name: null,
+    state: "FL",
+    phone: `+120255501${10 + i}`,
+    email: `lead${i}@example.test`,
+    owner_slug: "joe",
+    href: `/leads?view=calls&lead=${target.lead_id}`,
+  }));
+  return { board: { ...board, leads, suggested_targets }, list: { schema_version: "lead-call-list.v1", items } };
+}
+
+async function openCalls(
+  t: TestContext,
+  cleanup: AsyncDisposableStack,
+  surface: CallSurface,
+  width: number,
+  theme: Theme,
+  readOnly: boolean,
+) {
+  const { board, list } = callFixtures();
+  const height = width === 390 ? 844 : 900;
+  const errors: string[] = [];
+  const requests: string[] = [];
+  async function monitor(page: Page) {
+    await quietLiveSocket(page);
+    page.on("console", (message) => {
+      if (message.type() === "error") errors.push(`${message.text()} ${message.location().url}`);
+    });
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("request", (request) => requests.push(`${request.method()} ${request.url()}`));
+    await page.emulateMedia({ reducedMotion: "reduce", colorScheme: theme });
+  }
+  if (surface === "Home") {
+    const home = { ...dashboard, reminders: group([]), inbox: group([]), waiting: group([]) };
+    const page = await openHome(t, width, height, [], [], home, {
+      theme,
+      now,
+      configure: async (page) => {
+        cleanup.defer(() => page.close());
+        await monitor(page);
+        await page.route("**/auth/session", (route) =>
+          route.fulfill({
+            headers: { "x-doctorcre-partner-sign-in": "engine" },
+            json: { actor: { slug: "joe" }, csrf_token: "synthetic", read_only: readOnly },
+          }),
+        );
+        await page.route("**/api/engine/leads/call-list", (route) => route.fulfill({ json: list }));
+      },
+    });
+    await page.getByRole("button", { name: "Leads 10", exact: true }).click();
+    return { page, rows: page.locator(".home-call-row"), errors, requests };
+  }
+  const browser = await chromium.launch();
+  cleanup.defer(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width, height },
+    timezoneId: "America/Chicago",
+    hasTouch: width <= 728,
+  });
+  await page.clock.setFixedTime(new Date(now));
+  await monitor(page);
+  await page.addInitScript(
+    (theme) => localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme })),
+    theme,
+  );
+  await routeLeads(page, { engineSignIn: true, readOnly, actor: "joe", getBoard: () => board });
+  await page.route("**/api/engine/home/inbox*", (route) => route.fulfill({ json: { inquiry_count: 0 } }));
+  await page.goto("http://localhost/leads?mode=live&view=calls");
+  return { page, rows: page.locator(".lead-call-row"), errors, requests };
+}
+
+async function touchSize(target: Locator) {
+  const box = await target.boundingBox();
+  assert.ok(box && box.width >= 44 && box.height >= 44, JSON.stringify(box));
+}
+
+const evidence = (row: Locator) => row.getByText("Evidence", { exact: true });
+async function visitSource(row: Locator) {
+  const page = row.page();
+  await evidence(row).click();
+  const url = permit.evidence.source_url;
+  const link = row.locator(`a[href="${url}"]`);
+  const fixture = { contentType: "text/html", body: "<title>Example permit</title>" };
+  await page.context().route(url, (route) => route.fulfill(fixture));
+  await page.route(url, (route) => route.fulfill(fixture));
+  await link.scrollIntoViewIfNeeded();
+  await animationsSettled(page);
+  const selection = page.url();
+  const position = () => link.evaluate((node) => Math.round(node.getBoundingClientRect().top));
+  const before = await position();
+  if ((await link.getAttribute("target")) === "_blank") {
+    const [opened] = await Promise.all([page.context().waitForEvent("page"), link.click()]);
+    await expect(opened).toHaveTitle("Example permit");
+    await opened.close();
+  } else {
+    await link.click();
+    await expect(page).toHaveTitle("Example permit");
+    await page.goBack();
+  }
+  await expect(page).toHaveURL(selection);
+  await expect(link).toBeVisible();
+  await expect.poll(position).toBe(before);
+}
+
+async function inspectWinner(row: Locator, winner: typeof permit | typeof inquiry, requests: string[]) {
+  const page = row.page();
+  const phone = (page.viewportSize()?.width ?? 0) <= 728;
+  assert.ok(await row.getByText(winner.headline, { exact: false }).isVisible(), winner.headline);
+  await expect(row.getByText(winner.opener_prompt, { exact: false })).toBeVisible();
+  await expect(row).toContainText(
+    winner.kind === "inquiry" ? /Dec(?:ember)? 23|12[/-]23/ : /Dec(?:ember)? 27|12[/-]27/,
+  );
+  const toggle = evidence(row);
+  await expect(toggle).toHaveCount(1);
+  await toggle.scrollIntoViewIfNeeded();
+  await animationsSettled(page);
+  if (phone) await touchSize(toggle);
+  const start = requests.length;
+  const panel = toggle.locator("..");
+  await expect(panel).toHaveJSProperty("open", false);
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  await expect(panel).toHaveJSProperty("open", true);
+  await expect(panel.getByText(winner.source_id, { exact: false }).first()).toBeVisible();
+  await expect(panel).toContainText(winner.link_reason);
+  if (winner.kind === "local_context") {
+    const original = panel.locator(`a[href="${winner.evidence.source_url}"]`);
+    const signals = panel.locator(`a[href="${recordInsightRadarHref(winner.evidence)}"]`);
+    for (const link of [original, signals]) {
+      await expect(link).toBeVisible();
+      if (phone) await touchSize(link);
+    }
+    await expect(original).toContainText(longSource);
+    assert.ok(
+      await original.evaluate((node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const lines = [...range.getClientRects()];
+        return (
+          lines.length > 1 &&
+          lines.every((line) => line.left >= 0 && line.right <= innerWidth + 1) &&
+          (!node.clientHeight || node.scrollHeight <= node.clientHeight + 1)
+        );
+      }),
+    );
+  } else {
+    await expect(panel).toContainText(/Whole post\s*·\s*12 reactions/i);
+    await expect(panel).toContainText(/paid/i);
+    await expect(panel).toContainText(/Facebook/i);
+  }
+  await animationsSettled(page);
+  assert.ok(
+    await row.evaluate(
+      (node) =>
+        document.documentElement.scrollWidth <= innerWidth &&
+        [node, ...node.querySelectorAll("*")].every((el) => !el.clientWidth || el.scrollWidth <= el.clientWidth + 1),
+    ),
+  );
+  await page.keyboard.press("Space");
+  await expect(toggle).toBeFocused();
+  await expect(panel.getByText(winner.source_id, { exact: false }).first()).toBeHidden();
+  await animationsSettled(page);
+  assert.deepEqual(requests.slice(start), []);
+}
+
+for (const surface of ["Leads", "Home"] as const) {
+  for (const width of [1440, 728, 390]) {
+    for (const theme of ["light", "dark"] as const) {
+      test(`S06/S10 ${surface} read-only call evidence at ${width}px ${theme}`, async (t) => {
+        await using cleanup = new AsyncDisposableStack();
+        const { page, rows, errors, requests } = await openCalls(t, cleanup, surface, width, theme, true);
+        await expect(rows).toHaveCount(10);
+        await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+        for (const row of [rows.nth(2), rows.nth(3)]) {
+          await expect(row).toContainText("Next step due");
+          await expect(evidence(row)).toHaveCount(0);
+          await expect(row).not.toContainText(permit.headline);
+        }
+        await expect(rows.first().getByRole("button", { name: "Draft opener" })).toBeDisabled();
+        await animationsSettled(page);
+        assert.deepEqual(errors, []);
+        await inspectWinner(rows.first(), permit, requests);
+        await inspectWinner(rows.nth(1), inquiry, requests);
+        assert.deepEqual(
+          requests.filter((request) => /^(POST|PUT|DELETE|PATCH) .*\/api\/engine\//.test(request)),
+          [],
+        );
+        await visitSource(rows.first());
+        assert.deepEqual(errors, []);
+      });
+    }
+  }
+  for (const [index, winner] of [permit, inquiry].entries()) {
+    test(`S06 ${surface} Draft opener gives private Doc only the eligible ${winner.kind} fact`, async (t) => {
+      await using cleanup = new AsyncDisposableStack();
+      const { page, rows } = await openCalls(t, cleanup, surface, 1440, "light", false);
+      const turns = /\/api\/engine\/doc\/turns\?/;
+      await page.route("**/api/engine/doc/conversations", (route) =>
+        route.fulfill({ json: { conversations: [], next_before: null } }),
+      );
+      await page.route(turns, (route) => route.fulfill({ json: { conversation_id: id(200), turn: answeredTurn } }));
+      const [request] = await Promise.all([
+        page.waitForRequest(turns),
+        rows.nth(index).getByRole("button", { name: "Draft opener" }).click(),
+      ]);
+      const input = request.postDataJSON();
+      assert.equal(request.method(), "POST");
+      assert.deepEqual(input.context, { kind: "lead", id: id(101 + index) });
+      const question: string = input.question;
+      for (const field of [winner.headline, winner.source_id, winner.opener_prompt]) {
+        assert.ok(question.includes(field), question);
+      }
+      assert.match(question, winner.kind === "inquiry" ? /2026-12-23|Dec(?:ember)? 23/ : /2026-12-27|Dec(?:ember)? 27/);
+      if (winner.kind === "local_context") assert.ok(question.includes(permit.evidence.source_url));
+      else
+        assert.doesNotMatch(
+          JSON.stringify(input),
+          /Secondary Radar|clinic-permit|permits\.example|local context|000000000005/i,
+        );
+      assert.doesNotMatch(
+        JSON.stringify(input),
+        /whole.post|reactions|comments|tracking-canary|raw-canary|mailbox-canary|window_days|measured_on|2026-12-22|000000000006/i,
+      );
+    });
+  }
+}
