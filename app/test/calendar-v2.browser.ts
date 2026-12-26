@@ -767,6 +767,48 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
     });
   }
 
+  for (const [width, height] of [
+    [820, 1180],
+    [728, 900],
+    [390, 844],
+  ] as const) {
+    for (const theme of ["light", "dark"] as const) {
+      await t.test(`Week keeps hour labels visible when scrolling to today at ${width}px in ${theme}`, async (t) => {
+        const page = await browser.newPage({ viewport: { width, height }, hasTouch: true, reducedMotion: "reduce" });
+        t.after(() => closeCalendar(page));
+        await page.addInitScript(
+          (theme) => localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme })),
+          theme,
+        );
+        await openCalendar(page, server, "/calendar?view=week", { now: "2026-12-04T18:00:00Z" });
+        await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+        const grid = page.locator("#calGrid");
+        const rail = grid.getByRole("rowheader", { name: "7 AM to 7 PM Central" });
+        const hour = rail.getByText("9 AM", { exact: true });
+        const today = cellOf(page, "2026-12-04");
+        const [frame, railBox, labels, selected] = await Promise.all([
+          grid.boundingBox(),
+          rail.boundingBox(),
+          hour.boundingBox(),
+          today.boundingBox(),
+        ]);
+        assert.ok(frame && railBox && labels && selected);
+        assert.ok(await grid.evaluate((node) => node.scrollLeft > 0), "Week scrolled horizontally to today");
+        assert.ok(selected.x >= frame.x && selected.x + selected.width <= frame.x + frame.width, "today is in view");
+        assert.ok(railBox.x >= frame.x && railBox.x <= frame.x + 1, `hour rail is pinned at x=${railBox.x}`);
+        assert.ok(labels.x >= frame.x && labels.x + labels.width <= width, `hour labels are in view at x=${labels.x}`);
+        assert.ok(
+          await hour.evaluate((node) => {
+            const { left, top, width, height } = node.getBoundingClientRect();
+            return document.elementFromPoint(left + width / 2, top + height / 2) === node;
+          }),
+          "hour labels are painted above the day columns",
+        );
+        assert.equal((await pageFits(page)).width, true, "Week fits the viewport horizontally");
+      });
+    }
+  }
+
   await t.test("short phone Week and List meet the bottom navigation", async (t) => {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     t.after(() => closeCalendar(page));
