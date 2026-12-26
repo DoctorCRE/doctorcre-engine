@@ -8,8 +8,10 @@ import {
 	insightSubjectKey,
 	isRecordInsight,
 	type RecordInsightKind,
+	recordInsightOpenerFact,
 	recordInsightOpeners,
 	recordInsightPriority,
+	recordInsightRadarHref,
 } from "./record-insight.ts";
 
 test("decodes all five source families across a JSON round trip", () => {
@@ -21,13 +23,6 @@ test("decodes all five source families across a JSON round trip", () => {
 	const { post: _post, ...evidence } = examples.inquiry.evidence;
 	const inquiryWithoutPost = { ...examples.inquiry, evidence };
 	assert.deepEqual(decodeRecordInsight(inquiryWithoutPost), inquiryWithoutPost);
-	const practiceMatch = {
-		...examples.public_research,
-		headline: "Possible practice match",
-		date_basis: "detected",
-		evidence: examples.local_context.evidence,
-	};
-	assert.deepEqual(decodeRecordInsight(practiceMatch), practiceMatch);
 	const trackedOrigin = {
 		...examples.post_origin,
 		headline: "Tracked source",
@@ -38,6 +33,113 @@ test("decodes all five source families across a JSON round trip", () => {
 		},
 	};
 	assert.deepEqual(decodeRecordInsight(trackedOrigin), trackedOrigin);
+});
+
+test("practice and local research cite the same exact Radar item", () => {
+	const practiceMatch = examples.practice_match;
+	const localContext = examples.local_context;
+	assert.equal(practiceMatch.headline, "Possible practice match");
+	assert.equal(practiceMatch.evidence.radar_item_id, localContext.source_id);
+	assert.equal(practiceMatch.source_id, localContext.source_id);
+	for (const date_basis of ["detected", "published"] as const) {
+		for (const example of [practiceMatch, localContext]) {
+			const value = { ...example, date_basis };
+			assert.deepEqual(decodeRecordInsight(value), value);
+			assert.equal(
+				decodeRecordInsight({ ...value, date_basis: "event" }),
+				undefined,
+			);
+		}
+	}
+});
+
+test("links the cited Radar item in All Signals with an optional title filter", () => {
+	const { radar_item_title: _title, ...evidence } =
+		examples.practice_match.evidence;
+	const title = "Example dental permit & site plan";
+	const withTitle = { ...evidence, radar_item_title: title };
+	const match = { ...examples.practice_match, evidence: withTitle };
+	assert.deepEqual(decodeRecordInsight(match), match);
+	assert.equal(
+		decodeRecordInsight({
+			...match,
+			evidence: { ...withTitle, radar_item_title: " " },
+		}),
+		undefined,
+	);
+	assert.equal(
+		recordInsightRadarHref(withTitle),
+		`/territory-radar?view=all&item=${evidence.radar_item_id}&q=Example+dental+permit+%26+site+plan`,
+	);
+	const older = { ...match, evidence };
+	assert.deepEqual(decodeRecordInsight(older), older);
+	assert.equal(
+		recordInsightRadarHref(evidence),
+		`/territory-radar?view=all&item=${evidence.radar_item_id}`,
+	);
+});
+
+test("projects only the fixed question and its eligible citation for a call opener", () => {
+	assert.deepEqual(recordInsightOpenerFact(examples.inquiry), {
+		headline: "Lease timeline audit requested",
+		event_date: "2026-12-23T15:00:00Z",
+		source_id: examples.inquiry.source_id,
+		link_reason: "Same saved contact",
+		opener_prompt: recordInsightOpeners.lease_timeline_audit,
+	});
+	const local = examples.local_context;
+	const expected = {
+		headline: "Local context · Dental permit filed",
+		event_date: "2026-12-27",
+		source_id: local.source_id,
+		link_reason: "Market and dental use match",
+		opener_prompt: recordInsightOpeners.local_context,
+		source_label: "Example permit registry",
+	};
+	assert.deepEqual(recordInsightOpenerFact(local), {
+		...expected,
+		source_url: "https://permits.example.test/filings/1",
+	});
+	for (const source_url of [
+		"https://permits.example.test/go/example",
+		"https://permits.example.test/filings/1?tracking=example",
+		"https://permits.example.test/filings/1#tracking",
+	]) {
+		assert.deepEqual(
+			recordInsightOpenerFact({
+				...local,
+				evidence: { ...local.evidence, source_url },
+			}),
+			expected,
+		);
+	}
+});
+
+test("withholds call opener facts for internal checks and malformed evidence", () => {
+	const { opener_prompt: _prompt, ...internalLocal } = examples.local_context;
+	for (const value of [
+		undefined,
+		internalLocal,
+		examples.practice_match,
+		examples.public_research,
+		examples.post_origin,
+		examples.warm_reply,
+		{ ...examples.inquiry, opener_prompt: "Free-text question?" },
+		{
+			...examples.inquiry,
+			evidence: { ...examples.inquiry.evidence, raw_payload: {} },
+		},
+		{
+			...examples.inquiry,
+			evidence: { ...examples.inquiry.evidence, tracking_code: "example" },
+		},
+		{
+			...examples.warm_reply,
+			evidence: { ...examples.warm_reply.evidence, body: "Example reply" },
+		},
+	]) {
+		assert.equal(recordInsightOpenerFact(value), undefined);
+	}
 });
 
 test("publishes the source priorities and fixed call questions for producers", () => {

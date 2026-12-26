@@ -219,7 +219,8 @@ export type NextLeadWorkspaceRow = LeadWorkspaceRow & {
 };
 
 export type NextLeadWorkspace = LeadWorkspace<
-	LeadBoardEntry & NextLeadWorkspaceRow
+	LeadBoardEntry &
+		NextLeadWorkspaceRow & { insight_source_id?: RecordInsight["source_id"] }
 > & {
 	market_counts: (LeadMarket & { count: number })[];
 	suggested_targets: LeadTargetSuggestion[];
@@ -256,6 +257,7 @@ export type LeadTargetSuggestion = {
 	reason_kind: LeadTargetReasonKind;
 	reason_summary: string;
 	radar_signal: LeadTargetRadarSignal | null;
+	insight?: RecordInsight;
 };
 
 export type LeadCallListItem = {
@@ -274,6 +276,7 @@ export type LeadCallListItem = {
 	reason_summary: string;
 	reason_kind: LeadTargetReasonKind;
 	radar_signal?: { title: string; source_url: string } | null;
+	insight?: RecordInsight;
 	href: string;
 };
 
