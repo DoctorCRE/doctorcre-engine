@@ -10,6 +10,7 @@ import { parseReviewFacts, type ReviewFacts, reviewFactLines } from "./monday-re
 import { mondayStepDraft } from "./monday-step-draft";
 import { privateEditorDraft } from "./private-editor-draft";
 import { NoteField, ProspectFollowUp, ProspectNote } from "./prospect-saves";
+import { RecordInsightBlock } from "./record-insight.tsx";
 import { renderRelationshipOutcomes } from "./relationship-views-outcomes.ts";
 import { refreshWhileVisible } from "./visible-refresh";
 import { type MountedWeeklyMonday, mountWeeklyCallMonday, type WeeklyMondayOptions } from "./weekly-call/monday.tsx";
@@ -490,6 +491,7 @@ function ReviewFactsBlock({
 }) {
   const due = item.due ? data.dateLabel(item.due) : null;
   const lineClass = callRow ? "wc-deal-step" : undefined;
+  const { insight } = item.facts;
   return (
     <>
       <p className={lineClass} data-call-anchor={callRow ? "next_step" : undefined}>
@@ -509,6 +511,16 @@ function ReviewFactsBlock({
           {line}
         </p>
       ))}
+      {insight && (
+        <div
+          role="none"
+          onKeyDown={callRow ? (event) => event.stopPropagation() : undefined}
+          onClick={callRow ? (event) => event.stopPropagation() : undefined}
+        >
+          {item.kind === "deal" && insight.kind !== "local_context" && <p className={lineClass}>Client context</p>}
+          <RecordInsightBlock insight={insight} />
+        </div>
+      )}
     </>
   );
 }
