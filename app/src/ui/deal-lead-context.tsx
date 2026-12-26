@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import type { NextDealTimeline } from "../../../shared/deals.ts";
 import { RADAR_STAGE_LABELS } from "../../../shared/territory-radar-wire.ts";
+import type { DealInsightEvidence } from "./deal-command-center-model.ts";
 import { formatCentralDate, safeSourceUrl } from "./territory-radar/model.ts";
 
 const touch: CSSProperties = { minBlockSize: 44, minInlineSize: 44, overflowWrap: "anywhere" };
@@ -44,7 +45,7 @@ function ContextLink({ href, children, external }: { href: string; children: Rea
 
 function Source({ name, url }: { name: string; url: string | null }) {
   const href = url && safeSourceUrl(url);
-  return href ? (
+  return href && !/\/go(?:\/|$)/i.test(new URL(href).pathname) ? (
     <ContextLink href={href} external>
       {name}
     </ContextLink>
@@ -56,10 +57,14 @@ function Source({ name, url }: { name: string; url: string | null }) {
 export function DealLeadContext({
   before_deal,
   radar_matches,
+  insightEvidence,
 }: {
   before_deal: NextDealTimeline["before_deal"];
   radar_matches: NextDealTimeline["radar_matches"];
+  insightEvidence?: DealInsightEvidence | undefined;
 }) {
+  const anchorFor = (section: DealInsightEvidence["section"], id: string) =>
+    insightEvidence?.section === section && insightEvidence.sourceId === id ? insightEvidence.anchor : undefined;
   const { activities = [], documents = [], research = [] } = before_deal ?? {};
   const highlights = activities
     .flatMap((activity) => {
@@ -69,7 +74,8 @@ export function DealLeadContext({
     .slice(0, 3);
   const findings = research.flatMap((item) => {
     const text = oneLine(item.summary);
-    return text ? [{ ...item, text }] : [];
+    const anchor = anchorFor("research", item.id);
+    return text || anchor ? [{ ...item, text, anchor }] : [];
   });
   return (
     <>
@@ -106,9 +112,9 @@ export function DealLeadContext({
             <>
               <h3>Research</h3>
               <ul style={list}>
-                {findings.map(({ id, text, source_name, source_url, date }) => (
-                  <li className="v2-card" key={id}>
-                    <div className="v2-card-title">{text}</div>
+                {findings.map(({ id, text, source_name, source_url, date, anchor }) => (
+                  <li className="v2-card" key={id} id={anchor} tabIndex={anchor ? -1 : undefined}>
+                    {text && <div className="v2-card-title">{text}</div>}
                     <div className="v2-card-meta" style={{ flexWrap: "wrap" }}>
                       <Source name={source_name} url={source_url} />
                       {date && <time dateTime={date}>{formatCentralDate(`${date}T12:00:00Z`)}</time>}
@@ -126,15 +132,18 @@ export function DealLeadContext({
             <h2>Territory Radar</h2>
           </div>
           <ul style={list}>
-            {radar_matches.map(({ id, title, stage, source_name, source_url, date, href }) => (
-              <li className="v2-card" key={id}>
-                <ContextLink href={href}>{title}</ContextLink>
-                <div className="v2-card-meta">
-                  {RADAR_STAGE_LABELS[stage]} · <time dateTime={date}>{formatCentralDate(date)}</time>
-                </div>
-                <Source name={source_name} url={source_url} />
-              </li>
-            ))}
+            {radar_matches.map(({ id, title, stage, source_name, source_url, date, href }) => {
+              const anchor = anchorFor("radar", id);
+              return (
+                <li className="v2-card" key={id} id={anchor} tabIndex={anchor ? -1 : undefined}>
+                  <ContextLink href={href}>{title}</ContextLink>
+                  <div className="v2-card-meta">
+                    {RADAR_STAGE_LABELS[stage]} · <time dateTime={date}>{formatCentralDate(date)}</time>
+                  </div>
+                  <Source name={source_name} url={source_url} />
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}
