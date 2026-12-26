@@ -2,10 +2,7 @@ import { type Expression, type RawBuilder, sql } from "kysely";
 import {
 	compareRecordInsights,
 	decodeRecordInsight,
-	isSafeSourceLabel,
-	type RadarEvidence,
 	type RecordInsight,
-	recordInsightPriority,
 } from "../../shared/record-insight.ts";
 import { contactHolds, refusedPhone } from "../contact-holds.ts";
 import { centralDay, shiftDay } from "../opportunities/timing.ts";
@@ -14,7 +11,6 @@ import type { MatchInputs } from "../territory-radar/match-read.ts";
 import {
 	closedDevelopment,
 	corridorPlaces,
-	type LiveMatchSignalDetail,
 	type LiveMatchTargetDetail,
 	projectLiveMatchDetails,
 } from "../territory-radar/matches.ts";
@@ -26,7 +22,7 @@ import {
 	marketingInsightCtes,
 	type PostOriginRow,
 } from "./marketing.ts";
-import { cleanRadarLine, publicHttpsUrl, radarEventDate } from "./radar.ts";
+import { localContextInsight } from "./radar.ts";
 import {
 	buildResearchInsights,
 	type ResearchBundleRow,
@@ -58,86 +54,6 @@ type DealInsightCandidate = {
 	insight: RecordInsight;
 };
 
-type CredibleLocalStage = Exclude<RadarEvidence["radar_stage"], "land_sold">;
-
-const LOCAL_STAGE_PHRASES: Record<CredibleLocalStage, string> = {
-	announced: "project announced",
-	pre_application: "early look",
-	filed: "permit filed",
-	hearing_scheduled: "hearing scheduled",
-	approved: "project approved",
-	permitted: "permit issued",
-	under_construction: "project under construction",
-};
-
-const isCredibleLocalStage = (stage: string): stage is CredibleLocalStage =>
-	Object.hasOwn(LOCAL_STAGE_PHRASES, stage);
-
-function localContextHeadline(use: string, stage: CredibleLocalStage): string {
-	const cleanUse = cleanRadarLine(use);
-	const useLabel = cleanUse
-		? `${cleanUse.charAt(0).toUpperCase()}${cleanUse.slice(1).toLowerCase()}`
-		: "Local";
-	return `Local context · ${useLabel} ${LOCAL_STAGE_PHRASES[stage]}`;
-}
-
-function localContextLinkReason(
-	placeKind: "market" | "corridor",
-	use: string,
-	hasTiming: boolean,
-): string {
-	const scope = placeKind === "market" ? "Market" : "Corridor";
-	const useLabel = cleanRadarLine(use).toLowerCase();
-	if (!useLabel) {
-		return hasTiming
-			? `${scope} and timing match`
-			: `${scope} local context match`;
-	}
-	return hasTiming
-		? `${scope}, ${useLabel} use, and timing match`
-		: `${scope} and ${useLabel} use match`;
-}
-
-function buildDealLocalCandidate(
-	detail: LiveMatchTargetDetail,
-	entry: LiveMatchSignalDetail,
-	asOf: string,
-	windowStart: string,
-	today: string,
-): DealInsightCandidate | null {
-	const { signal, source, placeKind, timing } = entry;
-	if (!detail.need.use || !isCredibleLocalStage(source.stage)) return null;
-
-	const sourceUrl = publicHttpsUrl(signal.source_url);
-	const dated = radarEventDate(signal, asOf, windowStart, today);
-	const sourceLabel = cleanRadarLine(signal.source_name);
-	if (!sourceUrl || !dated || !isSafeSourceLabel(sourceLabel)) return null;
-
-	const title = cleanRadarLine(signal.title);
-	const decoded = decodeRecordInsight({
-		kind: "local_context",
-		source_id: signal.id,
-		priority: recordInsightPriority.local_context,
-		headline: localContextHeadline(detail.need.use, source.stage),
-		event_date: dated.eventDate,
-		date_basis: dated.dateBasis,
-		link_reason: localContextLinkReason(
-			placeKind,
-			detail.need.use,
-			timing !== null,
-		),
-		evidence: {
-			radar_item_id: signal.id,
-			...(title ? { radar_item_title: title } : {}),
-			radar_stage: source.stage,
-			source_label: sourceLabel,
-			source_url: sourceUrl,
-		},
-	});
-	if (decoded?.kind !== "local_context") return null;
-	return { dealId: detail.target.id, insight: decoded };
-}
-
 function bestLocalCandidateForTarget(
 	detail: LiveMatchTargetDetail,
 	asOf: string,
@@ -151,19 +67,9 @@ function bestLocalCandidateForTarget(
 		return null;
 	let best: DealInsightCandidate | null = null;
 	for (const entry of detail.qualifyingSignals) {
-		const candidate = buildDealLocalCandidate(
-			detail,
-			entry,
-			asOf,
-			windowStart,
-			today,
-		);
-		if (
-			candidate &&
-			(!best || compareRecordInsights(candidate.insight, best.insight) < 0)
-		) {
-			best = candidate;
-		}
+		const insight = localContextInsight(entry, asOf, windowStart, today);
+		if (insight && (!best || compareRecordInsights(insight, best.insight) < 0))
+			best = { dealId: detail.target.id, insight };
 	}
 	return best;
 }

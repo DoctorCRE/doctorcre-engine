@@ -118,8 +118,8 @@ describe("Doc Territory Radar search", () => {
 				(202, 'pensacola', 'medical', 'Example Health Center', 'Lantern Mile Road', null, 1),
 				(203, 'pensacola', 'medical', 'Example Health Pavilion', '', 'Lantern Mile Road', 100),
 				(204, 'bay', 'medical', 'Example Surgery Center', '', null, 2),
-				(205, 'pensacola', 'retail', 'Example Market', '', 'Lantern Mile Road', 2),
-				(206, 'pensacola', 'medical', 'Example Hospital', '', 'Lantern Avenue', 2),
+				(205, 'pensacola', 'retail', 'Baker''s Example Market', '', 'Lantern Mile Road', 2),
+				(206, 'pensacola', 'medical', 'Harper’s Example Hospital', '', 'Lantern Avenue', 2),
 				(207, 'pensacola', 'medical', 'Hospital football standouts', '', 'Lantern Mile Road', 0),
 				(208, 'pensacola', 'medical', 'Clinic expansion', '', 'Lantern Mile Road', 0)
 			) as fixtures(n, corridor, category, title, summary, location, age)`,
@@ -208,6 +208,22 @@ describe("Doc Territory Radar search", () => {
 			items.map(({ id }) => id),
 			[id(204)],
 		);
+	});
+
+	test("finds a title with either apostrophe however the search spells it", async (t) => {
+		const { client } = await openTools(t);
+		for (const [name, match] of [
+			["Baker", 205],
+			["Harper", 206],
+		] as const)
+			for (const query of [`${name}'s`, `${name}’s`, `${name}s`]) {
+				const { items } = await search(client, { query });
+				assert.deepEqual(
+					items.map((item) => item.id),
+					[id(match)],
+					query,
+				);
+			}
 	});
 
 	test("applies the partner's own state, time window and newest-first limit", async (t) => {

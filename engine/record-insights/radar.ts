@@ -8,6 +8,10 @@ import {
 	recordInsightOpeners,
 	recordInsightPriority,
 } from "../../shared/record-insight.ts";
+import {
+	RADAR_CATEGORY_LABELS,
+	type RadarCategory,
+} from "../../shared/territory-radar.ts";
 import { centralDay } from "../opportunities/timing.ts";
 import type { MatchInputs } from "../territory-radar/match-read.ts";
 import {
@@ -18,9 +22,11 @@ import {
 	projectLiveMatchDetails,
 } from "../territory-radar/matches.ts";
 
+type LocalContextInsight = Extract<RecordInsight, { kind: "local_context" }>;
+
 export type LocalContextCandidate = {
 	partyId: string;
-	insight: Extract<RecordInsight, { kind: "local_context" }>;
+	insight: LocalContextInsight;
 	radarItemTitle: string;
 	category: string;
 	corridor: string | null;
@@ -96,29 +102,63 @@ export function radarEventDate(
 	};
 }
 
-function localContextHeadline(use: string, stage: CredibleLocalStage): string {
-	const cleanUse = cleanRadarLine(use);
-	const useLabel = cleanUse
-		? `${cleanUse.charAt(0).toUpperCase()}${cleanUse.slice(1).toLowerCase()}`
-		: "Local";
-	return `Local context · ${useLabel} ${LOCAL_STAGE_PHRASES[stage]}`;
-}
+const CATEGORY_USES: Record<RadarCategory, string> = {
+	medical: "medical use",
+	mixed_use: "mixed use",
+	restaurant: "restaurant use",
+	retail: "retail use",
+	hospitality: "hospitality use",
+	multifamily: "housing use",
+	industrial: "industrial use",
+	office: "office use",
+	infrastructure: "compatible use",
+	land_sale: "compatible use",
+	other: "compatible use",
+};
 
-function localContextLinkReason(
-	placeKind: "market" | "corridor",
-	use: string,
-	hasTiming: boolean,
-): string {
+/** Words local context from the story's own category, never from the matched record's specialty. */
+export function localContextInsight(
+	{ signal, source, placeKind, timing }: LiveMatchSignalDetail,
+	asOf: string,
+	windowStart: string,
+	today: string,
+	allowOpener = false,
+): LocalContextInsight | null {
+	if (!isCredibleLocalStage(source.stage)) return null;
+	const sourceUrl = publicHttpsUrl(signal.source_url);
+	const dated = radarEventDate(signal, asOf, windowStart, today);
+	const sourceLabel = cleanRadarLine(signal.source_name);
+	if (!sourceUrl || !dated || !isSafeSourceLabel(sourceLabel)) return null;
+
+	const title = cleanRadarLine(signal.title);
+	const category =
+		signal.category === "other"
+			? "Local"
+			: RADAR_CATEGORY_LABELS[signal.category];
 	const scope = placeKind === "market" ? "Market" : "Corridor";
-	const useLabel = cleanRadarLine(use).toLowerCase();
-	if (!useLabel) {
-		return hasTiming
-			? `${scope} and timing match`
-			: `${scope} local context match`;
-	}
-	return hasTiming
-		? `${scope}, ${useLabel} use, and timing match`
-		: `${scope} and ${useLabel} use match`;
+	const use = CATEGORY_USES[signal.category];
+	const decoded = decodeRecordInsight({
+		kind: "local_context",
+		source_id: signal.id,
+		priority: recordInsightPriority.local_context,
+		headline: `Local context · ${category} ${LOCAL_STAGE_PHRASES[source.stage]}`,
+		event_date: dated.eventDate,
+		date_basis: dated.dateBasis,
+		link_reason: timing
+			? `${scope}, ${use}, and timing match`
+			: `${scope} and ${use} match`,
+		...(allowOpener
+			? { opener_prompt: recordInsightOpeners.local_context }
+			: {}),
+		evidence: {
+			radar_item_id: signal.id,
+			...(title ? { radar_item_title: title } : {}),
+			radar_stage: source.stage,
+			source_label: sourceLabel,
+			source_url: sourceUrl,
+		},
+	});
+	return decoded?.kind === "local_context" ? decoded : null;
 }
 
 function openerAllowed(
@@ -136,44 +176,19 @@ function buildLocalContextCandidate(
 	windowStart: string,
 	today: string,
 ): LocalContextCandidate | null {
-	const { signal, source, placeKind, timing } = entry;
-	if (!detail.need.use || !isCredibleLocalStage(source.stage)) return null;
-
-	const sourceUrl = publicHttpsUrl(signal.source_url);
-	const dated = radarEventDate(signal, asOf, windowStart, today);
-	const sourceLabel = cleanRadarLine(signal.source_name);
-	if (!sourceUrl || !dated || !isSafeSourceLabel(sourceLabel)) return null;
-
-	const title = cleanRadarLine(signal.title);
-	const decoded = decodeRecordInsight({
-		kind: "local_context",
-		source_id: signal.id,
-		priority: recordInsightPriority.local_context,
-		headline: localContextHeadline(detail.need.use, source.stage),
-		event_date: dated.eventDate,
-		date_basis: dated.dateBasis,
-		link_reason: localContextLinkReason(
-			placeKind,
-			detail.need.use,
-			timing !== null,
-		),
-		...(allowOpener
-			? { opener_prompt: recordInsightOpeners.local_context }
-			: {}),
-		evidence: {
-			radar_item_id: signal.id,
-			...(title ? { radar_item_title: title } : {}),
-			radar_stage: source.stage,
-			source_label: sourceLabel,
-			source_url: sourceUrl,
-		},
-	});
-	if (decoded?.kind !== "local_context") return null;
-
+	const insight = localContextInsight(
+		entry,
+		asOf,
+		windowStart,
+		today,
+		allowOpener,
+	);
+	if (!insight) return null;
+	const { signal } = entry;
 	return {
 		partyId: detail.target.id,
-		insight: decoded,
-		radarItemTitle: title,
+		insight,
+		radarItemTitle: cleanRadarLine(signal.title),
 		category: signal.category,
 		corridor: signal.corridor ?? null,
 		marketName: detail.need.market_name ?? null,

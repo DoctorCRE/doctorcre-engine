@@ -944,6 +944,9 @@ html:has(#workspace-client-portal:not([hidden]) #workspace-tours .tour-editor) {
     display: grid; grid-template-columns: minmax(0, 1fr) minmax(12rem, 30%); align-items: start; gap: var(--space-4);
   }
 }
+@media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
+  #mondayReview :is(header > a, .monday-review-item h2 > a, .wc-deal-link) { display: inline-flex; align-items: center; min-inline-size: 44px; min-block-size: 44px; }
+}
 .monday-review-controls label { display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--touch); }
 .monday-review-controls input[type="checkbox"] { width: 1rem; height: 1rem; min-width: 1rem; min-height: 1rem; }
 .monday-review-item form, .monday-review-item details { margin-block-start: var(--space-2); }

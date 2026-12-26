@@ -286,6 +286,8 @@ select[data-review-deal]:disabled { border-color: var(--line-2); color: var(--fg
 
 .entry-original { white-space: pre-wrap; }
 .has-app-layout dialog summary { cursor: pointer; color: var(--fg); min-height: var(--touch); display: flex; align-items: center; }
+/* Flex drops the disclosure triangle. The id outranks the flex rule on the phone Leads sheet. */
+.has-app-layout :is(dialog, #leadDetail) [data-record-insight] summary { display: list-item; }
 .has-app-layout main.layout { display: block; }
 .app-layout-tabs [aria-current=page] { scroll-margin-inline: 12px; }
 
