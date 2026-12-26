@@ -1,6 +1,17 @@
-import type { LeadTargetRadarSignal, LeadTargetSuggestion } from "../../../../shared/leads.ts";
+import {
+  type LeadTargetRadarSignal,
+  type LeadTargetSuggestion,
+  leadCallRadarSource,
+} from "../../../../shared/leads.ts";
+import {
+  decodeRecordInsight,
+  type RecordInsight,
+  recordInsightOpenerFact,
+  recordInsightRadarHref,
+} from "../../../../shared/record-insight.ts";
 import type { Child, dom } from "../dom.ts";
 import { isRecord } from "../home/record.ts";
+import { BUSINESS_TIME_ZONE } from "./business-date.ts";
 import {
   type LeadFilters,
   type LeadRecord,
@@ -14,7 +25,9 @@ import { contactEmailHref, contactPhoneLinks } from "./workspace-business-model.
 
 const LIMIT = 10;
 type CallTarget = Pick<LeadTargetSuggestion, "lead_id" | "reason_summary"> & {
+  reason_kind?: LeadTargetSuggestion["reason_kind"] | undefined;
   radar_signal?: Pick<LeadTargetRadarSignal, "title" | "source_url"> | null;
+  insight?: RecordInsight | undefined;
 };
 
 type El = ReturnType<typeof dom>["el"];
@@ -26,11 +39,14 @@ function readCallTarget(value: unknown): CallTarget | null {
   if (!isRecord(value)) return null;
   const { lead_id, reason_summary, radar_signal } = value;
   if (typeof lead_id !== "string" || typeof reason_summary !== "string") return null;
-  if (radar_signal == null) return { lead_id, reason_summary };
+  const target: CallTarget = { lead_id, reason_summary };
+  if ("insight" in value) target.insight = decodeRecordInsight(value.insight);
+  if (value.reason_kind === "territory_radar_signal") target.reason_kind = value.reason_kind;
+  if (radar_signal == null) return target;
   if (!isRecord(radar_signal)) return null;
   const { title, source_url } = radar_signal;
   if (typeof title !== "string" || !nullableText(source_url)) return null;
-  return { lead_id, reason_summary, radar_signal: { title, source_url } };
+  return { ...target, radar_signal: { title, source_url } };
 }
 
 export function projectCallList<Lead extends LeadRecord>(
@@ -57,11 +73,24 @@ export function projectCallList<Lead extends LeadRecord>(
 
 const stageName = (lead: LeadRecord) => stageLabel(String(normalizedStage(lead)));
 const specialty = (lead: LeadRecord) => lead.specialty || lead.vertical;
-const httpsSource = (value: string | null | undefined) => {
-  if (!value || !/^https:\/\//i.test(value)) return null;
-  const url = URL.parse(value);
-  return url?.protocol === "https:" && !url.username && !url.password ? url.href : null;
-};
+
+function openerEvidence(target: CallTarget) {
+  if ("insight" in target) {
+    const fact = recordInsightOpenerFact(target.insight);
+    if (!fact) return [];
+    return [
+      `Why now: ${fact.headline} · ${fact.event_date}`,
+      `Source ID: ${fact.source_id}`,
+      `Link reason: ${fact.link_reason}`,
+      `Opening question: ${fact.opener_prompt}`,
+      fact.source_label &&
+        `Territory Radar source: ${[fact.source_label, fact.source_url].filter(Boolean).join(" · ")}`,
+    ];
+  }
+  const signal = target.radar_signal;
+  const radar = signal && [signal.title, leadCallRadarSource(signal.source_url)].filter(Boolean).join(" · ");
+  return [`Why now: ${target.reason_summary}`, radar && `Territory Radar source: ${radar}`];
+}
 
 export function callOpenerLaunch({ lead, target }: CallListEntry<LeadRecord>, live: boolean) {
   const label = leadTitle(lead);
@@ -73,12 +102,9 @@ export function callOpenerLaunch({ lead, target }: CallListEntry<LeadRecord>, li
     .filter(Boolean)
     .join(" · ");
   const names = [...new Set([label, lead.practice_name].filter(Boolean))].join(" · ");
-  const signal = target.radar_signal;
-  const radar = signal ? [signal.title, httpsSource(signal.source_url)].filter(Boolean).join(" · ") : null;
   const question = [
     `Draft a brief call opener and a short first email for ${names} (${setting}).`,
-    `Why now: ${target.reason_summary}`,
-    radar && `Territory Radar source: ${radar}`,
+    ...openerEvidence(target),
     "Use the recorded evidence and flag any uncertainty.",
   ]
     .filter(Boolean)
@@ -94,6 +120,92 @@ function actionLink(el: El, label: string, href: string, attrs: { target?: strin
   const link = el("a", { class: "v2-btn v2-btn--quiet", href, ...attrs }, label);
   link.addEventListener("click", (event) => event.stopPropagation());
   return link;
+}
+
+const insightDay = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  timeZone: BUSINESS_TIME_ZONE,
+});
+const formatInsightDate = (date: string) =>
+  insightDay.format(new Date(date.length === 10 ? `${date}T12:00:00Z` : date));
+
+export function recordInsightProofLine(insight: RecordInsight) {
+  const date = formatInsightDate(insight.event_date);
+  return `${insight.headline} · ${insight.date_basis === "detected" ? `Detected ${date}` : date}`;
+}
+
+export function insightSourceLink(el: El, label: string, href: string) {
+  const link = el("a", { href, target: "_blank", rel: "noopener noreferrer" }, label);
+  Object.assign(link.style, {
+    display: "inline-grid",
+    alignContent: "center",
+    minBlockSize: "44px",
+    minInlineSize: "44px",
+    maxInlineSize: "100%",
+    overflowWrap: "anywhere",
+  });
+  return link;
+}
+
+function callCitations(el: El, { kind, evidence }: RecordInsight): Child[] {
+  switch (kind) {
+    case "inquiry":
+      return [
+        evidence.offer.label,
+        evidence.post &&
+          `${evidence.post.platform} · Published ${formatInsightDate(evidence.post.published_on)} · ${evidence.post.distribution}`,
+      ];
+    case "warm_reply":
+      return [evidence.sequence_name, evidence.last_sent_step && `Step ${evidence.last_sent_step}`];
+    case "post_origin":
+      return [`${evidence.platform} · Published ${formatInsightDate(evidence.published_on)}`];
+    case "public_research":
+    case "local_context":
+      return [
+        "radar_item_id" in evidence && evidence.radar_stage.replaceAll("_", " "),
+        insightSourceLink(el, evidence.source_label, evidence.source_url),
+        "radar_item_id" in evidence && insightSourceLink(el, "All Signals", recordInsightRadarHref(evidence)),
+      ];
+  }
+}
+
+function callEvidence(el: El, leadId: string, insight: RecordInsight) {
+  const summary = el("summary", { "data-call-evidence": `${leadId}:${insight.source_id}` }, "Evidence");
+  Object.assign(summary.style, { minBlockSize: "44px", alignContent: "center", cursor: "pointer" });
+  return el(
+    "details",
+    null,
+    summary,
+    el(
+      "ul",
+      null,
+      [insight.link_reason, `Source ID · ${insight.source_id}`, ...callCitations(el, insight)]
+        .filter(Boolean)
+        .map((citation) => el("li", null, citation)),
+    ),
+  );
+}
+
+function callReason(el: El, leadId: string, target: CallTarget) {
+  const { insight } = target;
+  const source = !("insight" in target) && leadCallRadarSource(target.radar_signal?.source_url);
+  const proof = insight && recordInsightProofLine(insight);
+  const usesProof = proof && target.reason_kind === "territory_radar_signal";
+  return el(
+    "div",
+    { class: "lead-call-reason" },
+    el(
+      "p",
+      null,
+      el("b", null, "Why now"),
+      " ",
+      usesProof ? proof : target.reason_summary,
+      source ? [" ", actionLink(el, "Source", source, { target: "_blank", rel: "noopener noreferrer" })] : null,
+    ),
+    proof && !usesProof ? el("p", null, proof) : null,
+    insight ? callEvidence(el, leadId, insight) : null,
+  );
 }
 
 // A saved route is enough to call; reachability's verified classification only shapes research.
@@ -141,7 +253,6 @@ export function renderCallList<Lead extends LeadRecord>(
     { class: "lead-list lead-calls", "aria-label": "Ranked call list", role: "list" },
     entries.map((entry, index) => {
       const { lead, target } = entry;
-      const source = httpsSource(target.radar_signal?.source_url);
       const opener = el("button", { class: actionClass, type: "button", "data-draft-opener": lead.id }, "Draft opener");
       opener.addEventListener("click", (event) => {
         event.stopPropagation();
@@ -172,15 +283,7 @@ export function renderCallList<Lead extends LeadRecord>(
           ),
         ),
         owner(lead),
-        el(
-          "p",
-          { class: "lead-call-reason" },
-          el("b", null, "Why now"),
-          " ",
-          target.reason_summary,
-          " ",
-          source && actionLink(el, "Source", source, { target: "_blank", rel: "noopener noreferrer" }),
-        ),
+        callReason(el, lead.id, target),
         el("div", { class: "lead-call-actions" }, contactActions(el, lead), opener),
       );
     }),

@@ -1,3 +1,4 @@
+import type { NextLeadWorkspace } from "../../../../shared/leads.ts";
 import { type Child, dom } from "../dom.ts";
 import { hasLeadVersion } from "./leads-client.ts";
 import {
@@ -19,6 +20,7 @@ const FOCUS_CONTAINERS =
 const FOCUS_ATTRS = [
   "data-reach-out",
   "data-draft-opener",
+  "data-call-evidence",
   "data-select-lead",
   "data-claim",
   "data-not-fit",
@@ -39,11 +41,12 @@ type El = ReturnType<typeof dom>["el"];
 export const LANE_LIMIT = 5;
 export const readOnlyMessage = "Can't edit right now. Refresh to try again.";
 
-export type BoardLead = LeadRecord & {
-  revision?: string | null | undefined;
-  base_version?: number | undefined;
-  prospect_client_version?: number | undefined;
-};
+export type BoardLead = LeadRecord &
+  Pick<NextLeadWorkspace["leads"][number], "insight_source_id"> & {
+    revision?: string | null | undefined;
+    base_version?: number | undefined;
+    prospect_client_version?: number | undefined;
+  };
 
 export type AttentionBadge = { readonly label: string; readonly tone: string };
 
@@ -250,6 +253,7 @@ export function createLeadsBoardViews<Lead extends BoardLead, Calls>(ports: Lead
       {
         class: `v2-card lead-card${selected ? " is-selected" : ""}`,
         "data-lead-id": lead.id,
+        "data-insight-source-id": lead.insight_source_id || null,
         "data-shortcut-card": "",
         draggable: editable,
         "data-status": attentionBadge?.tone === "danger" ? "danger" : null,
@@ -285,7 +289,12 @@ export function createLeadsBoardViews<Lead extends BoardLead, Calls>(ports: Lead
     const status = leadStatus(attentionBadge, `lead-status-${lead.id}`);
     return el(
       "li",
-      { class: "lead-row", "data-lead-id": lead.id, "data-shortcut-card": "" },
+      {
+        class: "lead-row",
+        "data-lead-id": lead.id,
+        "data-insight-source-id": lead.insight_source_id || null,
+        "data-shortcut-card": "",
+      },
       status,
       el(
         "button",
