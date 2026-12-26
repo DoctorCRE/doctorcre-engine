@@ -8,11 +8,10 @@ import {
 	type RecordInsight,
 } from "../../shared/record-insight.ts";
 import { contactHolds, refusedPhone } from "../contact-holds.ts";
-import { reachablePracticeEmail } from "../opportunities/week.ts";
-import { isProspect, recentPartnerContact } from "../prospect-eligibility.ts";
 import type { Reader } from "../reader.ts";
 import { isUuid } from "../uuid.ts";
 import { readMarketingInsights } from "./marketing.ts";
+import { readLocalContextInsights } from "./radar.ts";
 import { readResearchInsights } from "./research.ts";
 
 const ELIGIBLE_LEAD_STAGES = [
@@ -32,21 +31,22 @@ type EligibleLeadRow = {
 type InsightCandidate = {
 	partyId: string;
 	insight: RecordInsight;
+	corridor?: string | null;
 };
 
 function bestInsightsByParty(
 	candidates: readonly InsightCandidate[],
 	eligible: ReadonlySet<string>,
 ) {
-	const best = new Map<string, RecordInsight>();
+	const best = new Map<string, Omit<InsightCandidate, "partyId">>();
 	for (const candidate of candidates) {
 		const partyId = candidate.partyId.toLowerCase();
 		if (!eligible.has(partyId)) continue;
 		const insight = decodeRecordInsight(candidate.insight);
 		if (!insight) continue;
 		const current = best.get(partyId);
-		if (!current || compareRecordInsights(insight, current) < 0) {
-			best.set(partyId, insight);
+		if (!current || compareRecordInsights(insight, current.insight) < 0) {
+			best.set(partyId, { insight, corridor: candidate.corridor ?? null });
 		}
 	}
 	return best;
@@ -74,49 +74,85 @@ async function readEligibleLeads(
 	partyIds: readonly string[],
 	asOf: string,
 ): Promise<EligibleLeadRow[]> {
+	const at = sql`${asOf}::timestamptz`;
+	const partner = sql`${viewer}::uuid`;
+	const parties = sql`${partyIds}::uuid[]`;
 	const { rows } = await sql<EligibleLeadRow>`
-		with holds as materialized (${contactHolds}),
-		requested as (
+		with requested as materialized (
 			select distinct id
-			from unnest(${partyIds}::uuid[]) as id
+			from unnest(${parties}) as id
+		), holds as materialized (${contactHolds}),
+		restricted as (
+			select q.id from requested q join holds h on h.party_id = q.id
+			union all
+			select q.id from requested q join party_email e on e.party_id = q.id
+			join holds h on h.address = e.address
+			union all
+			select q.id from requested q join party_phone ph on ph.party_id = q.id
+			where ${refusedPhone(sql.ref("ph.number"))}
+		), occupied_seats as materialized (
+			select party_id, deal_id, role from deal_party
+			where party_id = any(${parties}) and role in ('client', 'client_contact', 'lead')
+		), deal_seats as (
+			select dp.party_id from occupied_seats dp join deal_state ds using (deal_id)
+			where ds.cohort = 'open'
+				or (ds.cohort = 'closed_won' and dp.role in ('client', 'client_contact'))
+		), eligible as materialized (
+			select r.party_id, r.owner_user_id
+			from party_role r
+			left join merged_party old on old.id = r.party_id
+			left join client c on c.party_id = r.party_id
+			where r.party_id = any(${parties}) and r.role = 'lead'
+				and r.stage = any(${ELIGIBLE_LEAD_STAGES}::text[])
+				and r.lead_client_id is null
+				and old.id is null and c.party_id is null
+				and r.party_id not in (select party_id from deal_seats)
+				and r.party_id not in (select id from restricted)
+				and exists (
+					select from app_user u where u.id = ${partner} and u.is_account_partner
+				)
+		), routes as materialized (
+			select e.party_id,
+				(check_email.status in ('verified', 'mx_ok') and check_email.checked_at <= ${at}) as verified
+			from eligible q
+			join party_email e on e.party_id = q.party_id and e.is_primary
+			left join candidate_email_check check_email on check_email.email = e.address
+			where (q.owner_user_id is null or q.owner_user_id = ${partner})
+				and check_email.status is distinct from 'invalid'
+				and check_email.status is distinct from 'role_address'
+				and not exists (
+					select from party_email other
+					where other.party_id <> e.party_id and other.address = e.address
+				)
+		), contacts as materialized (
+			select r.party_id, a.id, a.kind, a.happened_at, a.reached,
+				a.changed_by_job, a.changed_by_user_id, a.from_party_id
+			from routes r join activity_about aa on aa.party_id = r.party_id
+			join activity a on a.id = aa.activity_id
+			where a.kind in ('email', 'call', 'meeting')
+				and a.happened_at >= least(${at} - interval '90 days', now() - interval '30 days')
+		), private_mail as (
+			select a.id from contacts a cross join app_user u
+			where a.kind = 'email' and u.is_account_partner
+				and not exists (
+					select from email_mailbox box where box.activity_id = a.id and box.user_id = u.id
+				)
+		), recent_partner_contact as (
+			select a.party_id from contacts a
+			where a.happened_at > now() - interval '30 days'
+				and a.changed_by_job is distinct from 'lead_outreach'
+				and (a.changed_by_user_id is not null or a.from_party_id in (select id from app_user))
+				and a.id not in (select id from private_mail)
+		), reached as (
+			select a.party_id from contacts a
+			where (a.kind = 'meeting' or (a.kind = 'call' and a.reached))
+				and a.happened_at between ${at} - interval '90 days' and ${at}
 		)
-		select
-			r.party_id,
-			(
-				(r.owner_user_id is null or r.owner_user_id = ${viewer}::uuid)
-				and ${reachablePracticeEmail(sql.ref("r.party_id"), asOf)}
-				and not ${recentPartnerContact(sql.ref("r.party_id"), "shared")}
-			) as opener_allowed
-		from requested req
-		join party p on p.id = req.id
-		join party_role r on r.party_id = p.id and r.role = 'lead'
-		where exists (
-				select from app_user u
-				where u.id = ${viewer}::uuid and u.is_account_partner
-			)
-			and r.stage = any(${ELIGIBLE_LEAD_STAGES}::text[])
-			and ${isProspect(sql.ref("r.party_id"))}
-			and not exists (select from merged_party old where old.id = r.party_id)
-			and not exists (
-				select from deal_party dp
-				join deal_state ds using (deal_id)
-				where dp.party_id = r.party_id
-					and dp.role in ('client', 'client_contact', 'lead')
-					and ds.cohort = 'open'
-			)
-			and not (
-				r.party_id in (select party_id from holds where party_id is not null)
-				or exists (
-					select from party_email e
-					join holds h on h.address = e.address
-					where e.party_id = r.party_id
-				)
-				or exists (
-					select from party_phone ph
-					where ph.party_id = r.party_id
-						and ${refusedPhone(sql.ref("ph.number"))}
-				)
-			)
+		select q.party_id,
+			(coalesce(r.verified, false) or q.party_id in (select party_id from reached))
+				and q.party_id not in (select party_id from recent_partner_contact)
+				as opener_allowed
+		from eligible q left join routes r using (party_id)
 	`.execute(tx);
 	return rows;
 }
@@ -126,6 +162,7 @@ export async function readRecordInsights(
 	viewer: string,
 	subjects: readonly InsightSubject[],
 	asOf: string,
+	localContextCorridors?: Map<InsightSubjectKey, string>,
 ): Promise<Map<InsightSubjectKey, RecordInsight>> {
 	const winners = new Map<InsightSubjectKey, RecordInsight>();
 	if (subjects.length === 0 || !isUuid(viewer)) return winners;
@@ -134,8 +171,7 @@ export async function readRecordInsights(
 	const requestedIds = [...keysByParty.keys()];
 	if (requestedIds.length === 0) return winners;
 
-	let resolved: Map<string, RecordInsight> | null;
-	// A read-only transaction releases the savepoint on commit, keeping Leads detail within its 12-call budget.
+	// Commit releases the savepoint without another round trip on the successful path.
 	await sql`savepoint record_insights`.execute(tx);
 	try {
 		const eligible = await readEligibleLeads(tx, viewer, requestedIds, asOf);
@@ -159,16 +195,28 @@ export async function readRecordInsights(
 			{ openerAllowedPartyIds },
 		);
 		const research = await readResearchInsights(tx, viewer, eligibleIds, asOf);
-		resolved = bestInsightsByParty([...marketing, ...research], eligibleSet);
+		const local = await readLocalContextInsights(
+			tx,
+			viewer,
+			eligibleIds,
+			asOf,
+			{
+				openerAllowedPartyIds,
+			},
+		);
+		const resolved = bestInsightsByParty(
+			[...marketing, ...research, ...local],
+			eligibleSet,
+		);
+		for (const [partyId, { insight, corridor }] of resolved) {
+			for (const key of keysByParty.get(partyId) ?? []) {
+				winners.set(key, insight);
+				if (insight.kind === "local_context" && corridor)
+					localContextCorridors?.set(key, corridor);
+			}
+		}
 	} catch {
 		await sql`rollback to savepoint record_insights`.execute(tx);
-		resolved = null;
-	}
-	if (!resolved) return winners;
-	for (const [partyId, insight] of resolved) {
-		const keys = keysByParty.get(partyId);
-		if (!keys) continue;
-		for (const key of keys) winners.set(key, insight);
 	}
 	return winners;
 }

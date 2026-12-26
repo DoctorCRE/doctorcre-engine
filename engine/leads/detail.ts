@@ -20,6 +20,7 @@ import {
 	type NextLeadDetail,
 	type NextLeadWorkspace,
 } from "../../shared/leads.ts";
+import { insightSubjectKey } from "../../shared/record-insight.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import { readFiledSendOutcomes } from "../home-email-thread.ts";
 import type { DB as NextDB } from "../next-database.d.ts";
@@ -35,7 +36,7 @@ import { UUID } from "../uuid.ts";
 import {
 	type NextLeadBoardRow,
 	nextLeadBoardRows,
-	nextLeadWorkspace,
+	readLeadWorkspace,
 } from "./board.ts";
 import { isVisibleLeadNote } from "./note-noise.ts";
 
@@ -456,7 +457,11 @@ export async function readNextLeadDetail(
 	db: Transaction<NextDB>,
 	leadId: string,
 	cursors: HistoryCursors,
-	{ exact = false } = {},
+	{
+		exact = false,
+		viewer,
+		asOf = new Date().toISOString(),
+	}: { exact?: boolean; viewer?: string | undefined; asOf?: string } = {},
 ) {
 	const normalized = leadId.toLowerCase();
 	const partyId = exact
@@ -480,8 +485,9 @@ export async function readNextLeadDetail(
 		left join census_county county on county.county_fips = p.county_fips
 		limit 1`.execute(db);
 	const [opened] = rows;
-	const board = await nextLeadWorkspace(db, rows);
-	if ("error" in board) return board;
+	const result = await readLeadWorkspace(db, rows, viewer, asOf);
+	if ("error" in result) return result;
+	const { workspace: board, insights } = result;
 	const [lead] = board.leads;
 	if (!opened || !lead)
 		return { ...board, detail: null } satisfies NextLeadWorkspace & {
@@ -512,10 +518,14 @@ export async function readNextLeadDetail(
 			notes: notes && nameOldRecords(notes, names),
 		},
 	);
+	const insight = insights?.winners.get(
+		insightSubjectKey({ kind: "lead", id: lead.party_id }),
+	);
 	return {
 		...board,
 		detail: {
 			...detail,
+			...(insight && { insight }),
 			county: opened.county,
 			inquiries: opened.inquiries,
 			...files,

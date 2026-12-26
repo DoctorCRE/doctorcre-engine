@@ -7,6 +7,11 @@ import type {
 	LeadTargetSuggestion,
 	NextLeadWorkspaceRow,
 } from "../../shared/leads.ts";
+import {
+	type InsightSubjectKey,
+	insightSubjectKey,
+	type RecordInsight,
+} from "../../shared/record-insight.ts";
 
 export type SuggestionLead = Pick<
 	NextLeadWorkspaceRow,
@@ -59,13 +64,19 @@ export type RadarItem = {
 	detected_at: string;
 };
 
+export type LeadSuggestionInsights = {
+	winners: ReadonlyMap<InsightSubjectKey, RecordInsight>;
+	localContextCorridors: ReadonlyMap<InsightSubjectKey, string>;
+};
+
+type SuggestionEvidence = LeadSuggestionInsights | RadarItem[] | undefined;
+
 // Compared element by element, smallest first.
 type Rank = readonly (number | string)[];
 type Reason = {
 	kind: LeadTargetReasonKind;
 	summary: string;
 	rank: Rank;
-	radar: RadarItem | null;
 };
 
 const CLOSED_STAGES = new Set(["archived", "closed_won", "closed_lost"]);
@@ -105,32 +116,6 @@ function shorten(text: string) {
 	return `${cut.slice(0, cut.lastIndexOf(" ") + 1 || cut.length).trimEnd()}…`;
 }
 
-const itemRank = (item: RadarItem): Rank => [
-	item.category === "medical" ? 0 : 1,
-	-item.relevance,
-	item.signal_tier,
-];
-
-function radarFor(lead: SuggestionLead, items: RadarItem[]) {
-	const city = key(lead.city);
-	const marketId = lead.market?.id;
-	const ranked = items.flatMap((item) => {
-		const inMarket = marketId !== undefined && item.market_id === marketId;
-		const inCity =
-			city !== "" &&
-			(key(item.corridor) === city || key(item.jurisdiction) === city);
-		if (!inMarket && !inCity) return [];
-		const rank: Rank = [
-			inMarket ? 0 : 1,
-			...itemRank(item),
-			-Date.parse(item.published_at ?? item.detected_at),
-			item.id,
-		];
-		return [{ item, rank }];
-	});
-	return ranked.sort((a, b) => compare(a.rank, b.rank))[0]?.item ?? null;
-}
-
 const hasRoute = ({ reachability }: SuggestionLead) =>
 	reachability.classification === "reachable" ||
 	[
@@ -142,19 +127,22 @@ const hasRoute = ({ reachability }: SuggestionLead) =>
 // One rule per reason, strongest first; a lead shows the first that applies.
 function strongestReason(
 	lead: SuggestionLead,
-	items: RadarItem[],
 	today: number,
+	insight: RecordInsight | undefined,
+	useLegacyInquiry: boolean,
 ): Reason | null {
 	const newest = [-Date.parse(lead.updated_at)];
-	if (lead.new_inquiry)
+	const unseen = insight?.kind === "inquiry" && insight.unseen;
+	if (unseen || (useLegacyInquiry && lead.new_inquiry)) {
+		const offer = unseen
+			? insight.evidence.offer.label
+			: lead.inquiry?.offer_label;
 		return {
 			kind: "new_inquiry",
-			summary: lead.inquiry
-				? `Unseen inquiry: ${lead.inquiry.offer_label}`
-				: "Unseen marketing inquiry",
+			summary: offer ? `Unseen inquiry: ${offer}` : "Unseen marketing inquiry",
 			rank: newest,
-			radar: null,
 		};
+	}
 	if (lead.new_from_email)
 		return {
 			kind: "new_from_email",
@@ -163,7 +151,6 @@ function strongestReason(
 					? `Lead from email · ${outboundVerbs[lead.last_outbound_kind]} ${centralDay(lead.last_outbound_at)}`
 					: "New lead from email awaiting review",
 			rank: newest,
-			radar: null,
 		};
 	const due = lead.next_action_date;
 	const dueDay = due === null ? null : dayNumber(due);
@@ -172,7 +159,6 @@ function strongestReason(
 			kind: "overdue_next_step",
 			summary: `Next step due ${due}`,
 			rank: [dueDay],
-			radar: null,
 		};
 	const lease = lead.est_lease_event;
 	const leaseDay = lease === null ? null : dayNumber(lease);
@@ -186,18 +172,17 @@ function strongestReason(
 			kind: "upcoming_lease_window",
 			summary: `Estimated lease window ${lease}`,
 			rank: [leaseDay],
-			radar: null,
 		};
-	const radar = radarFor(lead, items);
-	if (radar)
+	if (insight?.kind === "local_context")
 		return {
 			kind: "territory_radar_signal",
-			summary: shorten(
-				`Territory Radar (${radar.category.replaceAll("_", " ")}): ${radar.title}`,
-			),
-			rank: itemRank(radar),
-			radar,
+			summary: shorten(insight.headline),
+			rank: [-Date.parse(insight.event_date)],
 		};
+	return quietReason(lead, today);
+}
+
+function quietReason(lead: SuggestionLead, today: number): Reason | null {
 	const stage = QUIET_STAGES.indexOf(lead.stage);
 	if (stage === -1 || !hasRoute(lead)) return null;
 	if (lead.last_touch === null)
@@ -205,7 +190,6 @@ function strongestReason(
 			kind: "quiet_active_lead",
 			summary: "Active stage with no recorded touch",
 			rank: [stage, Number.NEGATIVE_INFINITY],
-			radar: null,
 		};
 	const touched = dayNumber(centralDay(lead.last_touch)) ?? today;
 	const quietDays = today - touched;
@@ -215,7 +199,6 @@ function strongestReason(
 				kind: "quiet_active_lead",
 				summary: `No recorded touch in ${quietDays} days`,
 				rank: [stage, touched],
-				radar: null,
 			};
 }
 
@@ -228,22 +211,35 @@ const KIND_ORDER: LeadTargetReasonKind[] = [
 	"quiet_active_lead",
 ];
 
-const radarSignal = (item: RadarItem): LeadTargetRadarSignal => ({
-	item_id: item.id,
-	title: item.title,
-	category: item.category,
-	corridor: item.corridor,
-	source_url: item.source_url,
-	published_at: item.published_at,
-});
+function radarSignal(
+	reason: Reason,
+	insight: RecordInsight | undefined,
+	corridor = "",
+): LeadTargetRadarSignal | null {
+	if (
+		reason.kind !== "territory_radar_signal" ||
+		insight?.kind !== "local_context"
+	)
+		return null;
+	return {
+		item_id: insight.source_id,
+		title: insight.evidence.radar_item_title ?? insight.headline,
+		category: insight.kind,
+		corridor,
+		source_url: insight.evidence.source_url,
+		published_at:
+			insight.date_basis === "published" ? insight.event_date : null,
+	};
+}
 
 function rankLeadSuggestions(
 	leads: SuggestionLead[],
-	radarItems: RadarItem[],
+	evidence: SuggestionEvidence,
 	todayYmd: string,
 ) {
 	const today = dayNumber(todayYmd);
 	if (today === null) throw new Error(`invalid day ${todayYmd}`);
+	const insights = Array.isArray(evidence) ? undefined : evidence;
 	return leads
 		.filter(
 			(lead) =>
@@ -253,7 +249,9 @@ function rankLeadSuggestions(
 				!CLOSED_STAGES.has(lead.stage),
 		)
 		.flatMap((lead) => {
-			const reason = strongestReason(lead, radarItems, today);
+			const subject = insightSubjectKey({ kind: "lead", id: lead.party_id });
+			const insight = insights?.winners.get(subject);
+			const reason = strongestReason(lead, today, insight, !insights);
 			if (!reason) return [];
 			const rank = [
 				KIND_ORDER.indexOf(reason.kind),
@@ -261,7 +259,12 @@ function rankLeadSuggestions(
 				lead.name,
 				lead.id,
 			];
-			return [{ lead, reason, rank }];
+			const radar = radarSignal(
+				reason,
+				insight,
+				insights?.localContextCorridors.get(subject),
+			);
+			return [{ lead, reason, rank, insight, radar }];
 		})
 		.sort((a, b) => compare(a.rank, b.rank));
 }
@@ -269,9 +272,13 @@ function rankLeadSuggestions(
 function suggestion({
 	lead,
 	reason,
+	insight,
+	radar,
 }: {
 	lead: SuggestionLead;
 	reason: Reason;
+	insight: RecordInsight | undefined;
+	radar: LeadTargetRadarSignal | null;
 }): LeadTargetSuggestion {
 	return {
 		lead_id: lead.id,
@@ -286,24 +293,25 @@ function suggestion({
 		owner: lead.owner,
 		reason_kind: reason.kind,
 		reason_summary: reason.summary,
-		radar_signal: reason.radar && radarSignal(reason.radar),
+		radar_signal: radar,
+		...(insight && { insight }),
 	};
 }
 
 export function buildLeadSuggestions(
 	leads: SuggestionLead[],
-	radarItems: RadarItem[],
+	evidence: SuggestionEvidence,
 	todayYmd: string,
 	limit = 8,
 ) {
-	return rankLeadSuggestions(leads, radarItems, todayYmd)
+	return rankLeadSuggestions(leads, evidence, todayYmd)
 		.slice(0, limit)
 		.map(suggestion);
 }
 
 export function buildOwnerLeadSuggestions(
 	leads: SuggestionLead[],
-	radarItems: RadarItem[],
+	evidence: SuggestionEvidence,
 	todayYmd: string,
 ) {
 	const perOwner = new Map<string | null, number>();
@@ -311,7 +319,7 @@ export function buildOwnerLeadSuggestions(
 	// A daily call target needs a phone or email to act on.
 	for (const ranked of rankLeadSuggestions(
 		leads.filter(hasRoute),
-		radarItems,
+		evidence,
 		todayYmd,
 	)) {
 		const { id, owner } = ranked.lead;
