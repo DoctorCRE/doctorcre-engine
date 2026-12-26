@@ -460,7 +460,7 @@
   .cal-grid[data-view="month"] .cal-chip:nth-child(n+4) { display: none; }
   .cal-grid[data-view="month"] .cal-day-num { justify-items: center; min-inline-size: 24px; block-size: 24px; font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
   .cal-grid[data-view="month"] .cal-day[data-out-month="true"] .cal-day-num { color: var(--fg-3); font-weight: var(--font-weight-regular); }
-  .cal-week-schedule { grid-template-columns: 56px repeat(7, minmax(224px, 1fr)); }
+  .cal-week-schedule { min-inline-size: min-content; grid-template-columns: 56px repeat(7, minmax(224px, 1fr)); }
   .cal-week-time { min-block-size: calc(var(--week-hours) * 4 * var(--line-height-small)); }
   .cal-week-event .cal-chip-label { white-space: normal; overflow-wrap: anywhere; }
   .cal-chip { block-size: auto; min-block-size: 24px; }

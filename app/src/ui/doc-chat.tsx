@@ -115,6 +115,7 @@ import { createBoundedRoot } from "./error-boundary.tsx";
 import { reportAppFailure } from "./failure-report.ts";
 import { homeNoteBody, submitHomeNote } from "./home/home-doc-note.ts";
 import { DocReplySchedulePreview } from "./home/reply-schedule-panel.tsx";
+import { privateSession } from "./js/private-session.ts";
 import { mountLiveRefresh } from "./live-channel";
 import { vendorOutreachSession } from "./vendor-relationship.ts";
 
@@ -950,6 +951,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
   useEffect(() => {
     // Until the chat's read state is known there is nothing to mark, and opening still counts once it arrives.
     if (!visible || !ready || !id || initialShare !== null || openUnseen === undefined) return;
+    if (privateSession()?.readOnly) return;
     const key = `${id} ${answeredId}`;
     if (seenAnswer.current === key) return;
     const opening = !seenAnswer.current.startsWith(`${id} `);
