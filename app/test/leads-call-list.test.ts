@@ -127,20 +127,22 @@ test("the Doc opener preserves the call reason, omits secondary Radar, and keeps
     /Local context|00000000-0000-4000-8000-000000000005|permits\.example\.test|Would this area fit|Example permit registry/i,
   );
 
+  const radarTitle = "Dental permit filed https://go.example.test/go/abc1234";
+  const radarInsight = { ...local, evidence: { ...local.evidence, radar_item_title: radarTitle } };
   const radarLed = callOpenerLaunch(
     {
       lead: row,
       target: {
-        ...suggestion(row, "Territory Radar (medical): Example dental permit filed"),
+        ...suggestion(row, `Territory Radar (medical): ${radarTitle}`),
         reason_kind: "territory_radar_signal",
         radar_signal: null,
-        insight: local,
+        insight: radarInsight,
       },
     },
     true,
   );
   for (const expected of [
-    "Why now: Territory Radar (medical): Example dental permit filed\n",
+    `Why now: ${local.headline} · ${local.event_date}\n`,
     local.headline,
     local.event_date,
     local.source_id,
@@ -149,7 +151,50 @@ test("the Doc opener preserves the call reason, omits secondary Radar, and keeps
     local.evidence.source_url,
   ])
     assert.ok(radarLed.question.includes(expected), `${expected}\n---\n${radarLed.question}`);
+  assert.doesNotMatch(
+    radarLed.question,
+    /abc1234|go\.example\.test|\/go\/|Territory Radar \(medical\)/i,
+    radarLed.question,
+  );
+  assert.ok(!radarLed.question.includes(radarTitle), radarLed.question);
   assert.ok(!radarLed.question.includes(local.evidence.source_label), radarLed.question);
+
+  const { opener_prompt: _omitted, ...radarWithoutOpener } = radarInsight;
+  const ineligibleRadar = callOpenerLaunch(
+    {
+      lead: row,
+      target: {
+        ...suggestion(row, `Territory Radar (medical): ${radarTitle}`),
+        reason_kind: "territory_radar_signal",
+        radar_signal: null,
+        insight: radarWithoutOpener,
+      },
+    },
+    true,
+  );
+  assert.doesNotMatch(
+    ineligibleRadar.question,
+    /abc1234|go\.example\.test|\/go\/|Territory Radar \(medical\)|Local context/i,
+    ineligibleRadar.question,
+  );
+
+  const rejectedRadar = callOpenerLaunch(
+    {
+      lead: row,
+      target: {
+        ...suggestion(row, `Territory Radar (medical): ${radarTitle}`),
+        reason_kind: "territory_radar_signal",
+        radar_signal: null,
+        insight: undefined,
+      },
+    },
+    true,
+  );
+  assert.doesNotMatch(
+    rejectedRadar.question,
+    /abc1234|go\.example\.test|\/go\/|Territory Radar \(medical\)|Local context/i,
+    rejectedRadar.question,
+  );
 
   const inquiryLed = callOpenerLaunch(
     {

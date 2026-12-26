@@ -282,7 +282,8 @@ prepareHomeColumnsArtifact();
 
 const { inquiry, local_context: local, warm_reply: warmReply } = recordInsightExamples;
 const longSource = `Example permits ${"longsource".repeat(24)}`;
-const permit = { ...local, evidence: { ...local.evidence, source_label: longSource } };
+const radarTitle = "Dental permit filed https://go.example.test/go/abc1234";
+const permit = { ...local, evidence: { ...local.evidence, radar_item_title: radarTitle, source_label: longSource } };
 const now = "2026-12-28T18:00:00Z";
 type CallSurface = "Home" | "Leads";
 type Theme = "light" | "dark";
@@ -308,7 +309,7 @@ function callFixtures() {
   const reasons = [
     {
       reason_kind: "territory_radar_signal" as const,
-      reason_summary: "Territory Radar (medical): Example dental permit filed",
+      reason_summary: `Territory Radar (medical): ${radarTitle}`,
     },
     {
       reason_kind: "new_inquiry" as const,
@@ -539,7 +540,7 @@ for (const surface of ["Leads", "Home"] as const) {
     }
   }
   for (const [index, winner, expectedReason] of [
-    [0, permit, "Territory Radar (medical): Example dental permit filed"],
+    [0, permit, `${permit.headline} · ${permit.event_date}`],
     [1, inquiry, "Unseen inquiry: Lease timeline audit"],
   ] as const) {
     test(`S06 ${surface} Draft opener gives private Doc only the eligible ${winner.kind} fact`, async (t) => {
@@ -566,6 +567,8 @@ for (const surface of ["Leads", "Home"] as const) {
       if (winner.kind === "local_context") {
         assert.ok(question.includes(permit.evidence.source_url));
         assert.ok(!question.includes(longSource), question);
+        assert.ok(!question.includes(radarTitle), question);
+        assert.doesNotMatch(JSON.stringify(input), /abc1234|go\.example\.test|\/go\/|Territory Radar \(medical\)/i);
       } else
         assert.doesNotMatch(
           JSON.stringify(input),

@@ -78,14 +78,16 @@ const specialty = (lead: LeadRecord) => lead.specialty || lead.vertical;
 function openerEvidence(target: CallTarget) {
   const reason = `Why now: ${target.reason_summary}`;
   if ("insight" in target) {
+    const radarLed = target.reason_kind === "territory_radar_signal";
+    const fallback = radarLed ? [] : [reason];
     const insight = decodeRecordInsight(target.insight);
-    if (!insight) return [reason];
-    if (insight.kind === "local_context" && target.reason_kind !== "territory_radar_signal") return [reason];
+    if (!insight) return fallback;
+    if (insight.kind === "local_context" && !radarLed) return fallback;
     const fact = recordInsightOpenerFact(insight);
-    if (!fact) return [reason];
+    if (!fact) return fallback;
     return [
-      reason,
-      `Recorded fact: ${fact.headline} · ${fact.event_date}`,
+      radarLed ? `Why now: ${fact.headline} · ${fact.event_date}` : reason,
+      !radarLed && `Recorded fact: ${fact.headline} · ${fact.event_date}`,
       `Source ID: ${fact.source_id}`,
       `Link reason: ${fact.link_reason}`,
       `Opening question: ${fact.opener_prompt}`,

@@ -161,20 +161,67 @@ test("the opener starts an immediate live Doc turn for the canonical lead", asyn
   );
   assert.ok(warmReply.question.includes("Why now: No recorded touch in 20 days\n"), warmReply.question);
 
+  const inquiryLed = callListOpenerLaunch(
+    {
+      ...lead,
+      reason_kind: "new_inquiry",
+      reason_summary: "Unseen inquiry: Lease timeline audit",
+      radar_signal: null,
+      insight: recordInsightExamples.inquiry,
+    },
+    true,
+  );
+  assert.ok(inquiryLed.question.includes("Why now: Unseen inquiry: Lease timeline audit\n"), inquiryLed.question);
+  assert.ok(inquiryLed.question.includes(recordInsightExamples.inquiry.opener_prompt), inquiryLed.question);
+
+  const radarTitle = "Dental permit filed https://go.example.test/go/abc1234";
+  const local = recordInsightExamples.local_context;
+  const radarInsight = { ...local, evidence: { ...local.evidence, radar_item_title: radarTitle } };
   const radarLed = callListOpenerLaunch(
     {
       ...lead,
       reason_kind: "territory_radar_signal",
-      reason_summary: "A practice permit was filed nearby.",
+      reason_summary: `Territory Radar (medical): ${radarTitle}`,
       radar_signal: null,
-      insight: recordInsightExamples.local_context,
+      insight: radarInsight,
     },
     true,
   );
-  assert.ok(radarLed.question.includes("Why now: A practice permit was filed nearby.\n"), radarLed.question);
-  assert.ok(radarLed.question.includes(recordInsightExamples.local_context.source_id), radarLed.question);
-  assert.ok(radarLed.question.includes(recordInsightExamples.local_context.evidence.source_url), radarLed.question);
-  assert.ok(!radarLed.question.includes(recordInsightExamples.local_context.evidence.source_label), radarLed.question);
+  for (const expected of [
+    `Why now: ${local.headline} · ${local.event_date}\n`,
+    local.headline,
+    local.event_date,
+    local.source_id,
+    local.link_reason,
+    local.opener_prompt,
+    local.evidence.source_url,
+  ]) {
+    assert.ok(radarLed.question.includes(expected), `${expected}\n---\n${radarLed.question}`);
+  }
+  assert.doesNotMatch(
+    radarLed.question,
+    /abc1234|go\.example\.test|\/go\/|Territory Radar \(medical\)/i,
+    radarLed.question,
+  );
+  assert.ok(!radarLed.question.includes(radarTitle), radarLed.question);
+  assert.ok(!radarLed.question.includes(local.evidence.source_label), radarLed.question);
+
+  const { opener_prompt: _omitted, ...radarWithoutOpener } = radarInsight;
+  const ineligibleRadar = callListOpenerLaunch(
+    {
+      ...lead,
+      reason_kind: "territory_radar_signal",
+      reason_summary: `Territory Radar (medical): ${radarTitle}`,
+      radar_signal: null,
+      insight: radarWithoutOpener,
+    },
+    true,
+  );
+  assert.doesNotMatch(
+    ineligibleRadar.question,
+    /abc1234|go\.example\.test|\/go\/|Territory Radar \(medical\)|Local context/i,
+    ineligibleRadar.question,
+  );
 });
 
 test("the Call list proxy forwards the signed-in read and refuses writes at the App", async () => {
