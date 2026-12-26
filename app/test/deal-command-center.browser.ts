@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
+import type { PlanContractReview } from "../../shared/deals.ts";
+import { recordInsightExamples } from "../../shared/record-insight.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import { startWorkerFixture } from "../scripts/fixture-http.ts";
 import worker from "../src/worker.ts";
@@ -484,6 +486,7 @@ async function openDeal(
   browser: Browser,
   dealId: string,
   { width, height, theme = "dark", touch = false }: Screen,
+  overview?: { payload: () => unknown; readOnly: boolean },
 ): Promise<Fixture> {
   const writes: [string, unknown][] = [];
   const docTurns: ReturnType<typeof docTurn>[] = [];
@@ -834,7 +837,35 @@ async function openDeal(
     PARTNER_APP: {
       async fetch(request: Request) {
         const path = new URL(request.url).pathname;
-        if (path === "/auth/session") return Response.json(session);
+        if (path === "/auth/session")
+          return Response.json(overview?.readOnly ? { ...session, read_only: true } : session);
+        if (overview && path === "/api/engine/prospects") return Response.json({ count: 0, prospects: [] });
+        if (overview && path === "/api/engine/relationships/decision") {
+          const version = "a".repeat(64);
+          const origin = {
+            deal: { id: dealId, name: "Example search" },
+            client: null,
+            kind: "direct",
+            source: null,
+            introduction_id: null,
+            suggestions: [],
+            has_earlier_deal: false,
+            version,
+          };
+          return Response.json({
+            subject: { kind: "deal", id: dealId },
+            view: "team",
+            headline: "Example team",
+            reason: "Direct contact",
+            limit: null,
+            facts: [],
+            actions: [],
+            version,
+            body: { context: "deal", origin, seat: null, seats: [], roster: [] },
+          });
+        }
+        if (overview && request.method === "GET" && path === `/api/engine/deals/${dealId}`)
+          return Response.json(overview.payload());
         if (request.method === "POST") {
           const body = await request.json().catch(() => null);
           writes.push([path, body]);
@@ -980,9 +1011,35 @@ async function openDeal(
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => {
-    if (message.type() === "error" && !/Failed to load resource/.test(message.text())) errors.push(message.text());
+    if (message.type() === "error" && (overview || !/Failed to load resource/.test(message.text())))
+      errors.push(message.text());
   });
-  await page.clock.setFixedTime(new Date(`${today}T17:00:00Z`));
+  if (overview) {
+    page.on("request", (request) => {
+      const { origin, pathname } = new URL(request.url());
+      if (origin !== server.origin) errors.push(request.url());
+      if (request.method() === "POST" && pathname === "/mcp") {
+        const tool = request.postDataJSON()?.params?.name;
+        if (!["deal-room-board", "get-deal-room"].includes(tool)) errors.push(`Unexpected tool ${tool}`);
+        return;
+      }
+      if (
+        request.method() !== "GET" ||
+        (["xhr", "fetch"].includes(request.resourceType()) &&
+          ![
+            "/api/engine/prospects",
+            "/api/engine/relationships/decision",
+            `/api/engine/deals/${dealId}/mail-changes`,
+            `/api/engine/deals/${dealId}/held-invoices`,
+          ].includes(pathname))
+      )
+        errors.push(`${request.method()} ${pathname}`);
+    });
+    page.on("response", (response) => {
+      if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`);
+    });
+  }
+  await page.clock.setFixedTime(new Date(overview ? "2026-12-28T18:00Z" : `${today}T17:00:00Z`));
   await page.route(/\/(mcp|api\/engine\/.*)$/, async (route) => {
     const request = route.request();
     const body = request.postData();
@@ -2769,3 +2826,281 @@ test("closed won and lost deals show outcome-aware Ask Doc prompts, dates and pl
     });
   }
 });
+
+const {
+  inquiry,
+  local_context: local,
+  practice_match: practiceMatch,
+  public_research: registry,
+} = recordInsightExamples;
+const { opener_prompt: leadQuestion, ...requestFact } = inquiry;
+const { opener_prompt: areaQuestion, ...localFact } = local;
+const longLabel = `Example registry ${"longsource".repeat(26)}`;
+const researchFact = { ...registry, evidence: { ...registry.evidence, source_label: longLabel } };
+const review: PlanContractReview = {
+  kind: "lease",
+  workflow: null,
+  steps: [],
+  lenders: [],
+  dates: [],
+  terms: null,
+  offers: [],
+};
+
+function overviewPayload(scenario: "full" | "deferred" | "Radar" | "research") {
+  const deal = detail(siteDeal, "site_selection");
+  if (scenario === "full" || scenario === "deferred") {
+    const sections = scenario === "full" ? { contract_review: review } : { sections_on_open: ["contract_review"] };
+    return { ...deal, plan: { ...deal.plan, ...sections }, insight: requestFact };
+  }
+  if (scenario === "Radar") {
+    const { source_id, event_date, evidence } = localFact;
+    return {
+      ...deal,
+      insight: localFact,
+      radar_matches: [
+        {
+          id: source_id,
+          title: evidence.radar_item_title,
+          stage: evidence.radar_stage,
+          date: event_date,
+          source_name: evidence.source_label,
+          source_url: evidence.source_url,
+          href: `/territory-radar?view=all&item=${source_id}&q=Example+dental+permit+filed`,
+        },
+      ],
+    };
+  }
+  return {
+    ...deal,
+    insight: researchFact,
+    before_deal: {
+      activities: [],
+      documents: [],
+      research: [
+        {
+          id: registry.source_id,
+          summary: "Example earlier registry entry",
+          date: registry.event_date,
+          source_name: longLabel,
+          source_url: registry.evidence.source_url,
+        },
+      ],
+    },
+  };
+}
+
+async function checkTarget(target: Locator, width: number) {
+  await target.scrollIntoViewIfNeeded();
+  await expect(target).toBeVisible();
+  if (width <= 728) {
+    const box = await target.boundingBox();
+    assert.ok(box && box.height >= 44 && box.width >= 44, JSON.stringify(box));
+  }
+}
+
+async function inspectEvidence(
+  page: Page,
+  stand: Locator,
+  proof: ReturnType<typeof overviewPayload>["insight"],
+  width: number,
+) {
+  const summary = stand.getByText("Evidence", { exact: true });
+  assert.equal(await page.getByText("Evidence", { exact: true }).count(), 1);
+  await checkTarget(summary, width);
+  const citation = stand.getByText(proof.link_reason, { exact: false });
+  await expect(citation).toBeHidden();
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(request.url()));
+  await summary.focus();
+  for (const key of ["Enter", "Space"]) {
+    await page.keyboard.press(key);
+    await expect(citation).toBeVisible();
+    await expect(stand.getByText(proof.source_id, { exact: false }).first()).toBeVisible();
+    if (proof.kind === "inquiry") {
+      await expect(stand).toContainText(/Whole post\s*·\s*12 reactions/);
+      await expect(stand).toContainText(proof.evidence.post.post_id);
+      await expect(stand).toContainText(/Published Dec 15/);
+    } else {
+      const source = page.locator(`a[href="${proof.evidence.source_url}"]`);
+      await expect(source).toHaveCount(1);
+      await checkTarget(source, width);
+      await expect(source).toHaveText(proof.evidence.source_label);
+      if (proof.kind === "local_context") {
+        const item = page.locator(`a[href*="/territory-radar?"][href*="item=${proof.source_id}"]`);
+        await expect(item).toHaveCount(1);
+        await checkTarget(item, width);
+      } else {
+        assert.ok(
+          await source.evaluate((node) => {
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            const lines = [...range.getClientRects()];
+            return (
+              new Set(lines.map((line) => line.top)).size > 1 &&
+              lines.every((line) => line.left >= 0 && line.right <= innerWidth + 1) &&
+              node.scrollHeight <= node.clientHeight + 1
+            );
+          }),
+        );
+      }
+    }
+    await animationsSettled(page);
+    assert.equal((await overflow(page)).horizontal, 0);
+    await expect(page.getByText("Draft opener", { exact: true })).toHaveCount(0);
+    await page.keyboard.press(key);
+    await expect(citation).toBeHidden();
+    await expect(summary).toBeFocused();
+  }
+  await animationsSettled(page);
+  assert.deepEqual(requests, []);
+  if (proof.kind === "public_research") {
+    await summary.press("Enter");
+    const url = proof.evidence.source_url;
+    const link = page.locator(`a[href="${url}"]`);
+    await link.scrollIntoViewIfNeeded();
+    await animationsSettled(page);
+    const selection = page.url();
+    const position = () => link.evaluate((node) => Math.round(node.getBoundingClientRect().top));
+    const before = await position();
+    await page
+      .context()
+      .route(url, (route) => route.fulfill({ contentType: "text/html", body: "<title>Example registry</title>" }));
+    const [source] = await Promise.all([page.waitForEvent("popup"), link.click()]);
+    await expect(source).toHaveTitle("Example registry");
+    await source.close();
+    await expect(page).toHaveURL(selection);
+    await expect.poll(position).toBe(before);
+  }
+}
+
+for (const width of [1440, 728, 390]) {
+  for (const theme of ["light", "dark"] as const) {
+    for (const scenario of ["full", "deferred", "Radar", "research"] as const) {
+      test(`S07/S10 Overview evidence with ${scenario} at ${width}px in ${theme}`, async (t) => {
+        const browser = await chromium.launch();
+        t.after(() => browser.close());
+        const screen = { width, height: width === 390 ? 844 : 900, theme, touch: width === 390 };
+        const winner = overviewPayload(scenario);
+        const older = detail(siteDeal, "site_selection");
+        const fallback =
+          scenario === "full"
+            ? older
+            : scenario === "deferred"
+              ? { ...bare(), id: siteDeal, deal_id: siteDeal }
+              : {
+                  ...older,
+                  insight: {
+                    ...researchFact,
+                    evidence: { ...researchFact.evidence, source_url: "https://registry.example.test/go/unsafe" },
+                  },
+                };
+        const readOnly = scenario !== "full";
+        let payload: typeof fallback | typeof winner = fallback;
+        const { page, errors, writes } = await openDeal(t, browser, siteDeal, screen, {
+          payload: () => payload,
+          readOnly,
+        });
+        const stand = page.getByRole("region", { name: "Where we stand" });
+        await expect(stand).toContainText(scenario === "deferred" ? "No open step" : "Example client wants six rooms");
+        await expect(stand).not.toContainText(/Evidence|Client context|Registry updated|Draft opener/);
+        await expect(page.locator('a[href*="/go/"]')).toHaveCount(0);
+        assert.equal((await overflow(page)).horizontal, 0);
+        assert.deepEqual(errors, []);
+        payload = winner;
+        await page.reload();
+        await page.getByRole("region", { name: "Deal plan" }).waitFor();
+        await page.waitForLoadState("networkidle");
+        assert.deepEqual(errors, []);
+        assert.deepEqual(writes, []);
+        if (readOnly) await expect(stand.getByRole("button", { name: "Edit details" })).toBeDisabled();
+        await expect(stand).toContainText("Example client wants six rooms");
+        const { insight } = winner;
+        const text = (await stand.textContent()) ?? "";
+        assert.equal(text.split(insight.headline).length - 1, 1, `Expected one ${insight.headline} in ${text}`);
+        await expect(stand.getByText(insight.headline, { exact: false })).toBeVisible();
+        assert.ok(!text.includes(leadQuestion) && !text.includes(areaQuestion));
+        if (insight.kind !== "local_context") assert.match(text, /Client context/i);
+        if (insight.kind === "inquiry") {
+          assert.match(text, /Dec\s+23/);
+          assert.match(text, /Paid Facebook/);
+          assert.match(text, /Review the request/);
+        } else {
+          assert.match(text, insight.kind === "local_context" ? /Dec\s+27/ : /Dec\s+25/);
+          assert.match(text, /Verify location and timing/);
+        }
+        await inspectEvidence(page, stand, insight, width);
+        assert.deepEqual(writes, []);
+        assert.deepEqual(errors, []);
+      });
+    }
+  }
+}
+
+for (const { width, theme, withRadarItemId } of [
+  { width: 1440, theme: "light" as const, withRadarItemId: true },
+  { width: 390, theme: "dark" as const, withRadarItemId: false },
+]) {
+  test(`S07 pre-opening practice match with distinct research ID jumps once and keeps All Signals (${width}px ${theme}, radar_item_id=${withRadarItemId})`, async (t) => {
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const distinctSignalId = id(0xf901);
+    const deal = detail(siteDeal, "site_selection");
+    const payload = {
+      ...deal,
+      insight: practiceMatch,
+      before_deal: {
+        activities: [],
+        documents: [],
+        research: [
+          {
+            id: distinctSignalId,
+            summary: "Example earlier practice location filing",
+            date: "2026-12-25",
+            source_name: practiceMatch.evidence.source_label,
+            source_url: practiceMatch.evidence.source_url,
+            ...(withRadarItemId && { radar_item_id: practiceMatch.evidence.radar_item_id }),
+          },
+        ],
+      },
+    };
+    const screen = { width, height: width === 390 ? 844 : 900, theme, touch: width === 390 };
+    const { page, errors, writes } = await openDeal(t, browser, siteDeal, screen, {
+      payload: () => payload,
+      readOnly: true,
+    });
+    const stand = page.getByRole("region", { name: "Where we stand" });
+    await expect(stand).toContainText("Client context");
+    await expect(stand).toContainText("Possible practice match");
+    const summary = stand.getByText("Evidence", { exact: true });
+    await checkTarget(summary, width);
+    await summary.focus();
+    await page.keyboard.press("Enter");
+    await expect(stand.getByText(practiceMatch.source_id, { exact: false }).first()).toBeVisible();
+
+    const jump = stand.getByRole("link", { name: "View earlier research", exact: true });
+    await expect(jump).toHaveCount(1);
+    await checkTarget(jump, width);
+    await expect(jump).toHaveAttribute("href", `#deal-evidence-research-${distinctSignalId}`);
+
+    const allSignals = stand.getByRole("link", { name: "All Signals", exact: true });
+    await expect(allSignals).toHaveCount(1);
+    await checkTarget(allSignals, width);
+    await expect(allSignals).toHaveAttribute(
+      "href",
+      /\/territory-radar\?.*view=all.*item=00000000-0000-4000-8000-000000000005/,
+    );
+
+    const externalLinks = page.locator(`a[href="${practiceMatch.evidence.source_url}"]`);
+    await expect(externalLinks).toHaveCount(1);
+    await checkTarget(externalLinks, width);
+
+    await jump.click();
+    const targetRow = page.locator(`#deal-evidence-research-${distinctSignalId}`);
+    await expect(targetRow).toBeFocused();
+
+    assert.equal((await overflow(page)).horizontal, 0);
+    assert.deepEqual(writes, []);
+    assert.deepEqual(errors, []);
+  });
+}

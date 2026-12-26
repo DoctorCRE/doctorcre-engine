@@ -50,6 +50,7 @@ import {
 } from "../old-record-names.ts";
 import { isOpenOrdinaryStep, isOrdinaryStep } from "../ordinary-step.ts";
 import { asText } from "../reader.ts";
+import { readDealRecordInsight } from "../record-insights/deals.ts";
 import { activeOpenDeal, unansweredDealMail } from "./attention.ts";
 import { checklistType } from "./checklist.ts";
 import { closingRoomApplies, readClosingRoom } from "./closing-room.ts";
@@ -747,12 +748,27 @@ export async function readNextDealPage(
 			must_haves: need.must_haves,
 			target_move_in_on,
 		} satisfies DealRequirements);
+	const asOf = new Date().toISOString();
+	const insight = await readDealRecordInsight(
+		db,
+		userId,
+		deal,
+		asOf,
+		read.context?.insight_scope,
+		read.context?.radar,
+	);
 	const before_deal = linkLeadResearch(read.context?.history ?? null);
-	const radar_matches = dealRadarMatches(read.context?.radar ?? null);
+	const radar_matches = dealRadarMatches(
+		read.context?.radar ?? null,
+		insight?.kind === "local_context"
+			? insight.evidence.radar_item_id
+			: undefined,
+	);
 	const page = {
 		...read.timeline,
 		...(before_deal && { before_deal }),
 		...(radar_matches.length && { radar_matches }),
+		...(insight && { insight }),
 		plan: {
 			...read.timeline.plan,
 			...(review && { contract_review: review }),
@@ -1021,8 +1037,20 @@ async function readDealTimeline(
 					})),
 				}
 			: checklist;
+	const authorizedProposals = withHolders
+		? new Set(proposal_ball_holders.map(({ proposal_id }) => proposal_id))
+		: null;
 	const emailActivityIds = [
-		...new Set(email_follow_ups.map(({ email }) => email.activity_id)),
+		...new Set(
+			email_follow_ups
+				.filter(
+					({ proposal_id }) =>
+						!authorizedProposals ||
+						!proposal_id ||
+						authorizedProposals.has(proposal_id),
+				)
+				.map(({ email }) => email.activity_id),
+		),
 	];
 	const cards =
 		userId && emailActivityIds.length

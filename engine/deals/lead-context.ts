@@ -1,9 +1,13 @@
 import { type Expression, sql } from "kysely";
-import { z } from "zod";
 import type { DealLeadHistory, DealRadarMatch } from "../../shared/deals.ts";
 import { isoMillis } from "../answer.ts";
 import { sourceInMailbox } from "../home-email-thread.ts";
 import { isVisibleLeadNote } from "../leads/note-noise.ts";
+import {
+	type DealInsightScope,
+	dealInsightScopeOf,
+} from "../record-insights/deals.ts";
+import { publicHttpsUrl } from "../record-insights/radar.ts";
 import {
 	type MatchInputs,
 	radarDealClients,
@@ -12,17 +16,14 @@ import {
 import {
 	closedDevelopment,
 	corridorPlaces,
-	projectLiveMatches,
+	type LiveMatchSignalDetail,
+	projectLiveMatchDetails,
 } from "../territory-radar/matches.ts";
 import { activeRadar } from "../territory-radar/noise.ts";
 
 const HISTORY_LIMIT = 30;
 const RADAR_LIMIT = 10;
-const httpUrl = z.url({ protocol: /^https?$/ });
-const sourceUrl = (raw: string | null) =>
-	raw && /^https?:\/\//i.test(raw)
-		? (httpUrl.safeParse(raw).data ?? null)
-		: null;
+const sourceUrl = (raw: string | null) => publicHttpsUrl(raw);
 
 const leadHistoryOf = (
 	deal: Expression<string>,
@@ -74,14 +75,15 @@ const leadHistoryOf = (
 				and not exists (select from document filed where filed.deal_id = ${deal}::uuid and filed.sha256 = doc.sha256)
 			group by doc.id, doc.name order by at desc, doc.id desc limit ${HISTORY_LIMIT}
 		), research_page as (
-			select signal.id, signal.summary, source.name as source_name, signal.source_url, signal.signal_date as date
+			select signal.id, signal.summary, source.name as source_name, signal.source_url, signal.signal_date as date,
+				case when signal.signal_kind = 'practice_location_added' then nullif(btrim(signal.payload->>'radar_item_id'), '') end as radar_item_id
 			from parties join candidate c on c.promoted_party_id = parties.party_id
 			join candidate_signal signal on signal.candidate_id = c.id
 			join lead_radar_source source on source.id = signal.source_id
 			where signal.signal_date is null or signal.signal_date < (${opened} at time zone 'America/Chicago')::date
 			union all
 			select r.id, replace(initcap(r.kind), '_', ' ') || case when r.found then '' else ' · No findings' end,
-				r.source, null, (r.observed_at at time zone 'America/Chicago')::date
+				r.source, null, (r.observed_at at time zone 'America/Chicago')::date, null::text as radar_item_id
 			from clients join client_research r using (party_id)
 			where r.observed_at < ${opened}
 				and (r.changed_for_user_id is null or r.changed_for_user_id = ${userId}::uuid)
@@ -109,10 +111,14 @@ export function linkLeadResearch(
 		return;
 	return {
 		...history,
-		research: history.research.map((record) => ({
-			...record,
-			source_url: sourceUrl(record.source_url),
-		})),
+		research: history.research.map(({ radar_item_id, ...record }) => {
+			const url = sourceUrl(record.source_url);
+			return {
+				...record,
+				source_url: url,
+				...(radar_item_id && url && { radar_item_id }),
+			};
+		}),
 	};
 }
 
@@ -158,7 +164,11 @@ const dealRadarInputsOf = (deal: Expression<string>, userId: string) =>
 		) from target
 	)`;
 
-type ContextRecords = { history: DealLeadHistory; radar: MatchInputs | null };
+type ContextRecords = {
+	history: DealLeadHistory;
+	radar: MatchInputs | null;
+	insight_scope: DealInsightScope | null;
+};
 
 export const dealContextOf = (
 	deal: Expression<string>,
@@ -169,15 +179,61 @@ export const dealContextOf = (
 	signedIn && viewer
 		? sql<ContextRecords | null>`jsonb_build_object(
 			'history', ${leadHistoryOf(deal, opened, viewer)},
-			'radar', ${dealRadarInputsOf(deal, viewer)}
+			'radar', ${dealRadarInputsOf(deal, viewer)},
+			'insight_scope', ${dealInsightScopeOf(deal, viewer)}
 		)`
 		: sql<ContextRecords | null>`null`;
 
-export function dealRadarMatches(input: MatchInputs | null): DealRadarMatch[] {
+function qualifyingSignalsById(
+	targets: NonNullable<ReturnType<typeof projectLiveMatchDetails>>["targets"],
+) {
+	const qualifyingById = new Map<string, LiveMatchSignalDetail>();
+	for (const target of targets) {
+		for (const entry of target.qualifyingSignals) {
+			if (!qualifyingById.has(entry.signal.id)) {
+				qualifyingById.set(entry.signal.id, entry);
+			}
+		}
+	}
+	return qualifyingById;
+}
+
+function pickQualifyingSignal(
+	group: MatchInputs["signals"],
+	qualifyingById: ReadonlyMap<string, LiveMatchSignalDetail>,
+	preferredItemId?: string,
+) {
+	if (preferredItemId) {
+		const preferred = qualifyingById.get(preferredItemId);
+		if (preferred) return preferred;
+	}
+	return group.reduce<LiveMatchSignalDetail | undefined>(
+		(found, signal) => found ?? qualifyingById.get(signal.id),
+		undefined,
+	);
+}
+
+function radarMatchFromSignal(chosen: LiveMatchSignalDetail): DealRadarMatch {
+	const { signal, source } = chosen;
+	return {
+		id: signal.id,
+		title: signal.title,
+		source_name: signal.source_name,
+		source_url: sourceUrl(signal.source_url),
+		stage: source.stage,
+		date: new Date(signal.published_at ?? signal.detected_at).toISOString(),
+		href: `/territory-radar?${new URLSearchParams({ view: "all", item: signal.id, q: signal.title })}`,
+	};
+}
+
+export function dealRadarMatches(
+	input: MatchInputs | null,
+	preferredItemId?: string,
+): DealRadarMatch[] {
 	if (!input?.needs.length) return [];
 
-	const { needs, signals } = input;
-	signals.sort(
+	const { needs } = input;
+	const signals = [...input.signals].sort(
 		(a, b) =>
 			Date.parse(a.detected_at) - Date.parse(b.detected_at) ||
 			a.id.localeCompare(b.id),
@@ -185,18 +241,16 @@ export function dealRadarMatches(input: MatchInputs | null): DealRadarMatch[] {
 	const stories = Map.groupBy(signals, (signal) => signal.story_key);
 	const matches: DealRadarMatch[] = [];
 	for (const group of Array.from(stories.values()).reverse()) {
-		const [first] = group;
-		if (!first || closedDevelopment(group) || !projectLiveMatches(group, needs))
-			continue;
-		matches.push({
-			id: first.id,
-			title: first.title,
-			source_name: first.source_name,
-			source_url: sourceUrl(first.source_url),
-			stage: first.stage,
-			date: new Date(first.published_at ?? first.detected_at).toISOString(),
-			href: `/territory-radar?${new URLSearchParams({ view: "all", item: first.id, q: first.title })}`,
-		});
+		if (closedDevelopment(group)) continue;
+		const details = projectLiveMatchDetails(group, needs);
+		if (!details) continue;
+		const chosen = pickQualifyingSignal(
+			group,
+			qualifyingSignalsById(details.targets),
+			preferredItemId,
+		);
+		if (!chosen) continue;
+		matches.push(radarMatchFromSignal(chosen));
 		if (matches.length === RADAR_LIMIT) break;
 	}
 	return matches;
