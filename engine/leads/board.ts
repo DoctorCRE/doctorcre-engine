@@ -18,8 +18,16 @@ import {
 	type NextLeadWorkspace,
 	type NextLeadWorkspaceRow,
 } from "../../shared/leads.ts";
-import { heldParties } from "../contact-holds.ts";
+import {
+	type InsightSubjectKey,
+	insightSubjectKey,
+} from "../../shared/record-insight.ts";
+import { contactHolds, refusedPhone } from "../contact-holds.ts";
 import type { DB as NextDB } from "../next-database.d.ts";
+import {
+	type LocalContextMeta,
+	readRecordInsights,
+} from "../record-insights/read.ts";
 import { leadGroupFilter } from "./counts.ts";
 import {
 	copiedLeadIdentities,
@@ -31,6 +39,7 @@ import { reachability } from "./reachability.ts";
 import {
 	buildOwnerLeadSuggestions,
 	centralDay,
+	type LeadSuggestionInsights,
 	type SuggestionLead,
 } from "./suggestions.ts";
 import { leadVersions } from "./versions.ts";
@@ -126,10 +135,9 @@ export type NextLeadBoardRow = Row<
 			inquiry: InquirySummary | null;
 			new_inquiry: boolean;
 		}
->;
-
-// Suggestions match leads against the strongest recent radar items only.
-const RADAR_LIMIT = 100;
+> & {
+	contact_restricted?: boolean;
+};
 
 // Several matching markets place a lead nowhere.
 const singleMarket = sql`case when count(*) = 1
@@ -156,7 +164,7 @@ function leadSuggestionJoins(partyId?: RawBuilder<unknown>) {
 		from party_role r join party p on p.id = r.party_id
 		join stage s on s.role = r.role and s.slug = r.stage
 		left join app_user u on u.id = r.owner_user_id
-		left join (${heldParties}) dnc on dnc.party_id = p.id
+		left join (select distinct party_id from holds where party_id is not null) dnc on dnc.party_id = p.id
 		left join (${recordedContactDates(partyId)}) recorded on recorded.party_id = p.id
 		left join (
 			select party_id, min(due_on) as next_action_date
@@ -221,7 +229,8 @@ function leadContactRoutes(partyId?: RawBuilder<unknown>) {
 						'is_primary', is_primary
 					)
 					order by is_primary desc, created_at, id
-				) as phones
+				) as phones,
+				bool_or(${refusedPhone(sql.ref("number"))}) as refused_phone
 			from party_phone
 			${partyId ? sql`where party_id = ${partyId}` : sql``}
 			group by party_id
@@ -248,7 +257,8 @@ export function nextLeadBoardRows(
 	group?: LeadGroup,
 ) {
 	return sql<NextLeadBoardRow>`
-		with board as (
+		with holds as materialized (${contactHolds}),
+		board as (
 			select ${leadSuggestionFields}, p.name as entity_name,
 				case when p.kind = 'person' then p.name end as doctor_name,
 				r.created_at, array_position(${LEAD_STAGE_ORDER}::text[], r.stage) as stage_sort,
@@ -308,9 +318,14 @@ export function nextLeadBoardRows(
 			'[]'::jsonb as findings,
 			jsonb_build_object('party_id', b.party_id, 'created_at', b.created_at,
 				'email', email.address, 'phone', phones.phone, 'cell', phones.cell,
-				'activities', coalesce(contacts.items, '[]')) as contact
+				'activities', coalesce(contacts.items, '[]')) as contact,
+			(b.do_not_contact or held_email.party_id is not null or coalesce(phones.refused_phone, false)) as contact_restricted
 		from board b
 		${leadContactRoutes(partyId)}
+		left join (
+			select distinct e.party_id from party_email e join holds h on h.address = e.address
+			${partyId ? sql`where e.party_id = ${partyId}` : sql``}
+		) held_email on held_email.party_id = b.party_id
 		left join contacts on contacts.lead_id = b.id
 		order by b.stage_sort, b.name, b.id`;
 }
@@ -318,34 +333,29 @@ export function nextLeadBoardRows(
 export async function readNextLeadBoard(
 	db: Transaction<NextDB>,
 	group?: LeadGroup,
+	viewer?: string,
+	asOf = new Date().toISOString(),
 ) {
 	const { rows } = await nextLeadBoardRows(undefined, group).execute(db);
-	return nextLeadWorkspace(db, rows);
+	return nextLeadWorkspace(db, rows, viewer, asOf);
 }
 
-function leadRadar(db: Transaction<NextDB>) {
-	return db
-		.selectFrom("territory_radar_item")
-		.select([
-			"id",
-			"market_id",
-			"corridor",
-			"jurisdiction",
-			"category",
-			"signal_tier",
-			"relevance",
-			"title",
-			"source_url",
-			"published_at",
-			"detected_at",
-		])
-		.where("stage", "<>", "withdrawn")
-		.orderBy(sql`category = 'medical'`, "desc")
-		.orderBy("relevance", "desc")
-		.orderBy("signal_tier")
-		.orderBy("detected_at", "desc")
-		.orderBy("id")
-		.limit(RADAR_LIMIT);
+async function readLeadInsights(
+	db: Transaction<NextDB>,
+	leads: readonly Pick<SuggestionLead, "party_id">[],
+	viewer: string | undefined,
+	asOf: string,
+): Promise<LeadSuggestionInsights | undefined> {
+	if (viewer === undefined) return undefined;
+	const localContextMeta = new Map<InsightSubjectKey, LocalContextMeta>();
+	const winners = await readRecordInsights(
+		db,
+		viewer,
+		leads.map(({ party_id }) => ({ kind: "lead", id: party_id })),
+		asOf,
+		localContextMeta,
+	);
+	return { winners, localContextMeta };
 }
 
 type CallListInputs = {
@@ -358,9 +368,12 @@ type CallListInputs = {
 export async function readNextLeadCallList(
 	db: Transaction<NextDB>,
 	actorSlug: string,
+	viewer?: string,
+	asOf = new Date().toISOString(),
 ) {
 	const { rows } = await sql<CallListInputs>`
-		with eligible_leads as (
+		with holds as materialized (${contactHolds}),
+		eligible_leads as (
 			select ${leadSuggestionFields},
 				exists (select from deal_party d where d.party_id = p.id
 					and d.role in ('client', 'client_contact')) as is_deal
@@ -374,8 +387,11 @@ export async function readNextLeadCallList(
 		select to_jsonb(b) as lead, email.address as email, phones.phone as phone, phones.cell as cell
 		from eligible_leads b
 		${leadContactRoutes()}
+		left join (
+			select distinct e.party_id from party_email e join holds h on h.address = e.address
+		) held_email on held_email.party_id = b.party_id
+		where held_email.party_id is null and not coalesce(phones.refused_phone, false)
 	`.execute(db);
-	const radar = rows.length ? await leadRadar(db).execute() : [];
 	const contacts = new Map(rows.map((row) => [row.lead.id, row]));
 	// The board ranks on saved contact routes. This read needs no contact history or revision hashes.
 	const inputs = rows.map(
@@ -390,8 +406,8 @@ export async function readNextLeadCallList(
 	);
 	const targets = buildOwnerLeadSuggestions(
 		inputs,
-		radar,
-		centralDay(new Date()),
+		await readLeadInsights(db, inputs, viewer, asOf),
+		centralDay(asOf),
 	).slice(0, 10);
 	return {
 		schema_version: LEAD_CALL_LIST_VERSION,
@@ -420,11 +436,23 @@ export async function readNextLeadCallList(
 export async function nextLeadWorkspace(
 	db: Transaction<NextDB>,
 	rows: NextLeadBoardRow[],
+	viewer?: string,
+	asOf = new Date().toISOString(),
 ) {
-	const board = await leadBoard(rows);
+	const result = await readLeadWorkspace(db, rows, viewer, asOf);
+	return "workspace" in result ? result.workspace : result;
+}
+
+export async function readLeadWorkspace(
+	db: Transaction<NextDB>,
+	rows: NextLeadBoardRow[],
+	viewer: string | undefined,
+	asOf: string,
+) {
+	const board = await leadBoard(rows, asOf);
 	if (board.error) return { error: board.error } as const;
-	const { markets, radar } = await db
-		.selectNoFrom([
+	const { markets } = await db
+		.selectNoFrom(
 			jsonArrayFrom(
 				db
 					.selectFrom("market")
@@ -432,31 +460,46 @@ export async function nextLeadWorkspace(
 					.orderBy("name")
 					.orderBy("id"),
 			).as("markets"),
-			jsonArrayFrom(leadRadar(db)).as("radar"),
-		])
+		)
 		.executeTakeFirstOrThrow();
+	const insights = await readLeadInsights(db, board.leads, viewer, asOf);
+	const restricted = new Set(
+		rows
+			.filter((row) => row.contact_restricted)
+			.map((row) => row.lead.party_id),
+	);
 	const counts = Map.groupBy(board.leads, (lead) => lead.market?.id);
-	return {
+	const workspace = {
 		...board,
+		leads: board.leads.map((lead) => {
+			const insight = insights?.winners.get(
+				insightSubjectKey({ kind: "lead", id: lead.party_id }),
+			);
+			return insight ? { ...lead, insight_source_id: insight.source_id } : lead;
+		}),
 		market_counts: markets.map((market) => ({
 			...market,
 			count: counts.get(market.id)?.length ?? 0,
 		})),
 		suggested_targets: buildOwnerLeadSuggestions(
-			board.leads,
-			radar,
-			centralDay(board.generated_at),
+			board.leads.filter((lead) => !restricted.has(lead.party_id)),
+			insights,
+			centralDay(asOf),
 		),
 	} satisfies NextLeadWorkspace;
+	return { workspace, insights };
 }
 
-async function leadBoard<Lead extends LeadWorkspaceRow>(rows: Row<Lead>[]) {
+async function leadBoard<Lead extends LeadWorkspaceRow>(
+	rows: Row<Lead>[],
+	asOf: string,
+) {
 	const error = refusal(rows);
 	if (error) return { error } as const;
-	const now = Date.now();
+	const now = Date.parse(asOf);
 	return {
 		schema_version: LEAD_WORKSPACE_VERSION,
-		generated_at: new Date(now).toISOString(),
+		generated_at: asOf,
 		leads: await Promise.all(
 			rows.map(async ({ lead, findings, contact }) => {
 				const advised = advise(lead);

@@ -1,4 +1,5 @@
-import { type Expression, sql } from "kysely";
+import { type Expression, type RawBuilder, sql } from "kysely";
+import { asText } from "../reader.ts";
 import {
 	closedDevelopment,
 	corridorPlaces,
@@ -6,6 +7,7 @@ import {
 	type MatchSignal,
 	projectLiveMatches,
 } from "./matches.ts";
+import { activeRadar } from "./noise.ts";
 
 export type MatchInputs = { signals: MatchSignal[]; needs: LiveNeed[] };
 
@@ -124,6 +126,172 @@ export function radarMatchInputsFor(deal?: Expression<string>) {
 }
 
 export const radarMatchInputs = radarMatchInputsFor();
+
+// Scoped lead CTEs without a preselection cap: every nearby active story loads all of its items so whole-story conflict and withdrawal checks run before date filtering.
+// Expects upstream CTEs `eligible` (party_id, disposition, estimated_lease_on, segment) and `verified_practice` (story_key).
+export function leadRadarMatchCtes(partner: RawBuilder<unknown>) {
+	return sql`
+		corridor_place(corridor, place) as (
+			values ${sql.join(corridorPlaces.map(({ corridor, place }) => sql`(${corridor}::text, ${place}::text)`))}
+		),
+		corridor_place_keys as (
+			select distinct place from corridor_place
+		),
+		party_vertical as (
+			select v.party_id, nullif(v.vertical, 'Other') as use
+			from client_vertical v
+			join eligible el on el.party_id = v.party_id
+		),
+		party_first_specialty as (
+			select distinct on (ps.person_id) ps.person_id as party_id, btrim(sp.label) as use
+			from party_specialty ps
+			join eligible el on el.party_id = ps.person_id
+			join specialty sp on sp.slug = ps.specialty
+			where lower(btrim(sp.label)) not in ('', 'other')
+			order by ps.person_id, ps.specialty
+		),
+		party_use as materialized (
+			select
+				el.party_id,
+				coalesce(pv.use, pfs.use) as use,
+				el.estimated_lease_on as due,
+				el.segment
+			from eligible el
+			left join party_vertical pv on pv.party_id = el.party_id
+			left join party_first_specialty pfs on pfs.party_id = el.party_id
+			where coalesce(el.disposition, '') <> 'dropped'
+				and coalesce(pv.use, pfs.use) is not null
+		),
+		lead_base as materialized (
+			select
+				p.id,
+				p.name,
+				p.city,
+				lower(btrim(p.city)) as city_key,
+				p.county_fips,
+				pu.use,
+				pu.due,
+				pu.segment
+			from party_use pu
+			join party p on p.id = pu.party_id
+		),
+		city_market as (
+			select
+				city_key,
+				case when count(*) = 1 then min(id::text)::uuid end as market_id
+			from (
+				select lower(btrim(name)) as city_key, id from market where exists (select from lead_base)
+				union
+				select lower(btrim(c.city)) as city_key, c.market_id as id from market_city c where exists (select from lead_base)
+			) places
+			group by city_key
+		),
+		county_market as (
+			select
+				county_fips,
+				case when count(*) = 1 then min(market_id::text)::uuid end as market_id
+			from market_county
+			where exists (select from lead_base)
+			group by county_fips
+		),
+		lead_markets as materialized (
+			select
+				lb.id,
+				lb.name,
+				lb.city,
+				lb.use,
+				lb.due,
+				lb.segment,
+				coalesce(cm.market_id, km.market_id) as resolved_market_id
+			from lead_base lb
+			left join city_market cm on cm.city_key = lb.city_key
+			left join county_market km on cm.city_key is null and km.county_fips = lb.county_fips
+			left join corridor_place_keys cpk on cpk.place = lb.city_key
+			where coalesce(cm.market_id, km.market_id) is not null
+				or cpk.place is not null
+		),
+		market_places as (
+			select
+				m.id,
+				m.name,
+				array_prepend(
+					m.name,
+					coalesce(array_agg(c.city) filter (where c.city is not null), '{}'::text[])
+				) as places
+			from market m
+			left join market_city c on c.market_id = m.id
+			where m.id in (select resolved_market_id from lead_markets where resolved_market_id is not null)
+			group by m.id, m.name
+		),
+		lead_needs as materialized (
+			select
+				'lead'::text as kind,
+				lm.id,
+				lm.name,
+				m.id as market_id,
+				m.name as market_name,
+				array_remove(array_prepend(nullif(btrim(lm.city), ''), m.places), null) as places,
+				lm.use,
+				lm.due,
+				lm.segment
+			from lead_markets lm
+			left join market_places m on m.id = lm.resolved_market_id
+		),
+		radar_partner_state as materialized (
+			select distinct on (i.story_key) i.story_key, s.state
+			from territory_radar_partner_state s
+			join territory_radar_item i on i.id = s.item_id
+			where s.user_id = ${partner}
+				and (exists (select from verified_practice) or exists (select from lead_needs))
+			order by i.story_key, s.updated_at desc, s.item_id
+		),
+		radar_scope as materialized (
+			select i.*
+			from territory_radar_item i
+			left join radar_partner_state ps on ps.story_key = i.story_key
+			where exists (select from lead_needs)
+				and ${activeRadar}
+				and ps.state is distinct from 'dismissed'
+		),
+		needed_markets as (
+			select distinct market_id from lead_needs where market_id is not null
+		),
+		needed_corridors as (
+			select distinct cp.corridor
+			from lead_needs n
+			cross join lateral unnest(n.places) as np(place)
+			join corridor_place cp on cp.place = lower(btrim(np.place))
+		),
+		nearby_stories as (
+			select i.story_key
+			from radar_scope i
+			join needed_markets nm on nm.market_id = i.market_id
+			union
+			select i.story_key
+			from radar_scope i
+			join needed_corridors nc on nc.corridor = i.corridor
+			where i.market_id is null
+		),
+		radar_signals as (
+			select
+				i.id,
+				i.story_key,
+				i.corridor,
+				i.market_id,
+				i.category,
+				i.stage,
+				i.confidence,
+				i.title,
+				i.summary,
+				i.source_name,
+				i.source_url,
+				${asText(sql.ref("i.published_at"))} as published_at,
+				${asText(sql.ref("i.detected_at"))} as detected_at
+			from radar_scope i
+			join nearby_stories using (story_key)
+		)
+	`;
+}
 
 export function radarStoryReads({ signals, needs }: MatchInputs) {
 	const groups = new Map<string, MatchSignal[]>();

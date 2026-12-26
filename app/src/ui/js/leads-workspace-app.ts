@@ -1,3 +1,4 @@
+import { decodeRecordInsight, recordInsightRadarHref } from "../../../../shared/record-insight.ts";
 import { bindCardQuickMenu, dismissCardQuickMenu } from "../card-quick-menu.ts";
 import { mountEngineDirectorySelection } from "../directory-selection.ts";
 import { openDoc } from "../doc-companion.ts";
@@ -25,8 +26,14 @@ import {
   type FocusIdentity,
   focusIdentity,
   LANE_LIMIT,
+  ownerName,
 } from "./leads-board-views.ts";
-import { callOpenerLaunch, type projectCallList } from "./leads-call-list.ts";
+import {
+  callOpenerLaunch,
+  insightSourceLink,
+  type projectCallList,
+  recordInsightProofLine,
+} from "./leads-call-list.ts";
 import {
   createLeadBoardClient,
   hasLeadVersion,
@@ -215,6 +222,7 @@ export function mountLeadsWorkspace(
   let switchingDialog = false;
   let closingSilently = false;
   let closingFromPopstate = false;
+  let pageResultsPosition: ReturnType<typeof resultsPosition> | null = null;
   let reopenLastRecord: ReturnType<
     typeof createReopenLastRecord<{ id: string; trigger: FocusIdentity | null }>
   > | null = null;
@@ -250,6 +258,7 @@ export function mountLeadsWorkspace(
   const openDetailDialog = (mode: string | null) => {
     const dialog = dialogNode("leadDetail");
     const wasClosed = !dialog.open;
+    if (mode === "page" && detailMode !== "page") pageResultsPosition = resultsPosition();
     detailMode = mode;
     dialog.dataset.view = String(mode);
     doc.body.dataset.leadView = String(mode);
@@ -273,6 +282,7 @@ export function mountLeadsWorkspace(
         else if (dialog.contains(doc.activeElement) && canFocus(doc.activeElement)) doc.activeElement.blur();
       }
     }
+    if (mode !== "page") restoreFromPage();
   };
   const onPhoneChange = () => {
     placeFilterControls();
@@ -513,10 +523,12 @@ export function mountLeadsWorkspace(
     glyph,
     followUp,
     foldMarkets,
-    ownerMark: (lead): Child => ownerMark(lead),
+    ownerMark: (lead): Child =>
+      lead.owner ? el("span", { class: "lead-owner-name" }, ownerName(lead.owner)) : ownerMark(lead),
     resetFilters,
     showBoard: () => changeView("board"),
     draftCall(entry) {
+      if (!state.identityReady || state.writing || state.pending || privateSession()?.readOnly) return;
       const { href, ...options } = callOpenerLaunch(entry, live);
       openDoc(href, options);
     },
@@ -578,7 +590,7 @@ export function mountLeadsWorkspace(
     disposeLeadSinceLastVisit,
     paintPaneActions,
     paintPaneDoc,
-    paintDetail,
+    paintDetail: paintLeadDetail,
     clearSharedNote,
     clearResearch,
     clearGuidance,
@@ -607,6 +619,17 @@ export function mountLeadsWorkspace(
     reportLeadFailure,
   });
   win.addEventListener("doctorcre-session-invalidated", disposeLeadSinceLastVisit);
+
+  function paintDetail(detail: LeadDetail, intent?: DetailIntent | null) {
+    paintLeadDetail(detail, intent);
+    const insight = decodeRecordInsight(detail.insight);
+    if (!insight || !("radar_item_id" in insight.evidence)) return;
+    const panel = node("detailBody").querySelector("[data-record-insight]");
+    const headline = panel?.querySelector("p");
+    const citations = panel?.querySelector("details > ul");
+    if (headline) headline.textContent = recordInsightProofLine(insight);
+    citations?.append(el("li", null, insightSourceLink(el, "All Signals", recordInsightRadarHref(insight.evidence))));
+  }
 
   const { loadHistory, clearEmailBadge, leadLink, readDetail } = createLeadsDetailLoader<Lead, LeadDetail>({
     doc,
@@ -720,16 +743,47 @@ export function mountLeadsWorkspace(
     render();
   }
 
+  function resultsPosition() {
+    return {
+      view: board.dataset.view,
+      windowTop: win.scrollY,
+      columnsLeft: board.querySelector(".stage-columns")?.scrollLeft ?? 0,
+      listTop: board.querySelector(".lead-list")?.scrollTop ?? 0,
+      laneTop: new Map(
+        [...board.querySelectorAll<HTMLElement>(".stage-column[data-stage]")].map((lane) => [
+          lane.dataset.stage,
+          lane.scrollTop,
+        ]),
+      ),
+    };
+  }
+
+  function restoreResultsPosition(position: ReturnType<typeof resultsPosition>) {
+    if (position.view !== board.dataset.view) return;
+    const columns = board.querySelector(".stage-columns");
+    if (columns) columns.scrollLeft = position.columnsLeft;
+    const list = board.querySelector(".lead-list");
+    if (list) list.scrollTop = position.listTop;
+    for (const lane of board.querySelectorAll<HTMLElement>(".stage-column[data-stage]"))
+      lane.scrollTop = position.laneTop.get(lane.dataset.stage) ?? 0;
+  }
+
+  function restoreFromPage() {
+    if (!pageResultsPosition) return;
+    restoreResultsPosition(pageResultsPosition);
+    if (phoneLeads?.matches) win.scrollTo({ top: pageResultsPosition.windowTop, behavior: "instant" });
+    pageResultsPosition = null;
+  }
+
   function render({ filterSelectedLead = false } = {}) {
-    dismissCardQuickMenu(node("leadBoard"));
+    dismissCardQuickMenu(board);
     renderedQuiet = state.quiet;
     const focused = focusIdentity(doc.activeElement);
-    const boardScroll = node("leadBoard").querySelector(".stage-columns")?.scrollLeft || 0;
-    const laneScroll = new Map(
-      [...node("leadBoard").querySelectorAll<HTMLElement>(".stage-column[data-stage]")].map((lane) => [
-        lane.dataset.stage,
-        lane.scrollTop,
-      ]),
+    const position = resultsPosition();
+    const openEvidence = new Set(
+      [...board.querySelectorAll<HTMLElement>("details[open] > [data-call-evidence]")].map(
+        (summary) => summary.dataset.callEvidence,
+      ),
     );
     const leads = state.board?.leads || [];
     const { owners, markets, specialties } = filterOptions(leads);
@@ -770,13 +824,15 @@ export function mountLeadsWorkspace(
 
     paintBoardFreshness();
     paintWriteControls();
-    const columns = node("leadBoard").querySelector(".stage-columns");
-    if (columns) columns.scrollLeft = boardScroll;
-    for (const lane of node("leadBoard").querySelectorAll<HTMLElement>(".stage-column[data-stage]"))
-      lane.scrollTop = laneScroll.get(lane.dataset.stage) || 0;
+    for (const evidence of board.querySelectorAll<HTMLDetailsElement>("details:has(> [data-call-evidence])")) {
+      const summary = evidence.querySelector<HTMLElement>("summary");
+      if (openEvidence.has(summary?.dataset.callEvidence)) evidence.open = true;
+    }
+    restoreResultsPosition(position);
     if (focused?.container) restoreFocus(focused);
   }
   function clearPrivateView() {
+    pageResultsPosition = null;
     inquiries.clear();
     reopenLastRecord?.clear();
     clearSelection();
@@ -1308,6 +1364,7 @@ export function mountLeadsWorkspace(
     detailMode = null;
     delete node("leadDetail").dataset.view;
     delete doc.body.dataset.leadView;
+    restoreFromPage();
     clearGuidance();
     disposeLeadSinceLastVisit();
     ++state.detailEpoch;
@@ -1369,6 +1426,7 @@ export function mountLeadsWorkspace(
     const route = parseLeadRoute(win.location.search);
     if (!route) {
       if (dialogNode("leadDetail").open) {
+        ++state.detailEpoch;
         closingFromPopstate = true;
         dialogNode("leadDetail").close();
       }
@@ -1430,10 +1488,31 @@ export function mountLeadsWorkspace(
     }
   }
 
+  async function openBoardLead(card: HTMLElement) {
+    const id = String(card.dataset.leadId);
+    const sourceId = card.dataset.insightSourceId;
+    const opening = readDetail(id, {
+      viewMode: "beside",
+      updateUrl: true,
+      trigger: card.querySelector("[data-open]"),
+    });
+    const epoch = state.detailEpoch;
+    await opening;
+    if (!sourceId || epoch !== state.detailEpoch || state.detailId !== id || doc.activeElement !== node("detailTitle"))
+      return;
+    const summary = node("detailBody").querySelector<HTMLElement>(
+      `[data-record-insight] details[data-entry-key="${CSS.escape(`record-insight:${sourceId}`)}"] > summary`,
+    );
+    if (!summary) return;
+    const body = paneBody();
+    body.scrollTop += summary.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    summary.focus({ preventScroll: true });
+  }
+
   function clickLead(event: Event) {
     const target = event.target;
     if (!(target instanceof win.Element)) return;
-    if (target.closest<HTMLElement>(".directory-select")) return;
+    if (target.closest(".directory-select, .lead-call-reason details")) return;
     const notFit = target.closest<HTMLElement>("[data-not-fit]");
     if (notFit) {
       if (!(notFit instanceof win.HTMLButtonElement && notFit.disabled))
@@ -1468,12 +1547,7 @@ export function mountLeadsWorkspace(
       return;
     }
     const card = target.closest<HTMLElement>("[data-lead-id]");
-    if (card)
-      void readDetail(String(card.dataset.leadId), {
-        viewMode: "beside",
-        updateUrl: true,
-        trigger: card.querySelector("[data-open]"),
-      });
+    if (card) void openBoardLead(card);
   }
   node("detailBody").addEventListener("click", clickLead);
   node("leadPaneActions").addEventListener("click", clickLead);
@@ -1483,7 +1557,7 @@ export function mountLeadsWorkspace(
   board.before(quickMenuStatus);
   const unbindQuickMenu = bindCardQuickMenu(board, {
     card: "[data-lead-id]",
-    exclude: ".directory-select, [data-claim]",
+    exclude: ".directory-select, [data-claim], .lead-call-reason details",
     rowLink: "[data-open]",
     name: (card) => leadTitle(leadById(card.dataset.leadId) ?? {}),
     focusTarget: (card) => card.querySelector<HTMLElement>("[data-open]"),

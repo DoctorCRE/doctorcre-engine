@@ -199,7 +199,9 @@ export const homeBoot = new Hono<
 			async ({ put }) => {
 				await put("calendar/critical-dates", readNextCalendarDates);
 				await put("home/partner-activity", readHomePartnerActivity);
-				await put("leads/call-list", (db) => readNextLeadCallList(db, partner));
+				await put("leads/call-list", (db, id, at) =>
+					readNextLeadCallList(db, partner, id, at),
+				);
 				await put(
 					"doc/work/ranked",
 					async (db, id) => {

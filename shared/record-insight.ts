@@ -58,8 +58,9 @@ type PublishedPost = {
 
 type PublicSource = { source_label: string; source_url: string };
 type RegistryEvidence = PublicSource & { registry_source_id: string };
-type RadarEvidence = PublicSource & {
+export type RadarEvidence = PublicSource & {
 	radar_item_id: string;
+	radar_item_title?: string;
 	radar_stage: (typeof radarStages)[number];
 };
 
@@ -137,6 +138,14 @@ export type RecordInsight =
 	| PostOriginInsight
 	| LocalContextInsight;
 
+export type RecordInsightOpenerFact = Pick<
+	RecordInsight,
+	"headline" | "event_date" | "source_id" | "link_reason"
+> & {
+	opener_prompt: NonNullable<RecordInsight["opener_prompt"]>;
+	source_url?: string;
+};
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	value !== null &&
 	typeof value === "object" &&
@@ -174,8 +183,21 @@ function isDate(value: unknown): value is string {
 const isCount = (value: unknown): value is number =>
 	typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
-const isPublicUrl = (value: unknown) =>
-	isLine(value) && leadCallRadarSource(value) !== null;
+const TRACKING_PATH = /\/go(?:\/|$)/i;
+const UNSAFE_SOURCE_LABEL = /(?:https?:\/\/|\/go(?:[/?#\s]|$))/i;
+
+export function publicInsightUrl(value: unknown): string | null {
+	if (!isLine(value)) return null;
+	const href = leadCallRadarSource(value);
+	if (!href) return null;
+	const url = URL.parse(href);
+	return url && !TRACKING_PATH.test(url.pathname) ? href : null;
+}
+
+export const isSafeSourceLabel = (value: unknown): value is string =>
+	isLine(value) && !UNSAFE_SOURCE_LABEL.test(value);
+
+const isPublicUrl = (value: unknown) => publicInsightUrl(value) !== null;
 
 function isWholePostMetrics(value: unknown): value is WholePostMetrics {
 	return (
@@ -276,11 +298,14 @@ function isRadarEvidence(
 			"source_label",
 			"source_url",
 			"radar_item_id",
+			"radar_item_title",
 			"radar_stage",
 		]) &&
-		isLine(evidence.source_label) &&
+		isSafeSourceLabel(evidence.source_label) &&
 		isPublicUrl(evidence.source_url) &&
 		isLine(evidence.radar_item_id) &&
+		(evidence.radar_item_title === undefined ||
+			isLine(evidence.radar_item_title)) &&
 		radarStages.some((stage) => stage === evidence.radar_stage)
 	);
 }
@@ -295,7 +320,7 @@ function isPublicResearch(
 		value.date_basis === "event" &&
 		value.headline === "Registry updated" &&
 		onlyKeys(evidence, ["source_label", "source_url", "registry_source_id"]) &&
-		isLine(evidence.source_label) &&
+		isSafeSourceLabel(evidence.source_label) &&
 		isPublicUrl(evidence.source_url) &&
 		isLine(evidence.registry_source_id)
 	);
@@ -376,6 +401,37 @@ export function decodeRecordInsight(value: unknown): RecordInsight | undefined {
 	return isRecordInsight(value) ? value : undefined;
 }
 
+export function recordInsightRadarHref({
+	radar_item_id,
+	radar_item_title,
+}: Pick<RadarEvidence, "radar_item_id" | "radar_item_title">): string {
+	const query = new URLSearchParams({ view: "all", item: radar_item_id });
+	if (radar_item_title) query.set("q", radar_item_title);
+	return `/territory-radar?${query}`;
+}
+
+export function recordInsightOpenerFact(
+	value: unknown,
+): RecordInsightOpenerFact | undefined {
+	const insight = decodeRecordInsight(value);
+	if (!insight?.opener_prompt) return undefined;
+	const { headline, event_date, source_id, link_reason, opener_prompt } =
+		insight;
+	const fact: RecordInsightOpenerFact = {
+		headline,
+		event_date,
+		source_id,
+		link_reason,
+		opener_prompt,
+	};
+	if (insight.kind !== "local_context") return fact;
+	const href = publicInsightUrl(insight.evidence.source_url);
+	if (!href) return fact;
+	const url = URL.parse(href);
+	// Query strings and fragments can carry tracking codes.
+	return !url || url.search || url.hash ? fact : { ...fact, source_url: href };
+}
+
 const unseenRequest = (insight: RecordInsight) =>
 	Number(insight.kind === "inquiry" && insight.unseen === true);
 
@@ -395,6 +451,14 @@ export function compareRecordInsights(
 		(a.source_id === b.source_id ? 0 : a.source_id < b.source_id ? -1 : 1)
 	);
 }
+
+const exampleRadarEvidence = {
+	radar_item_id: "00000000-0000-4000-8000-000000000005",
+	radar_item_title: "Example dental permit filed",
+	radar_stage: "filed",
+	source_label: "Example permit registry",
+	source_url: "https://permits.example.test/filings/1",
+} satisfies RadarEvidence;
 
 export const recordInsightExamples = {
 	inquiry: {
@@ -446,6 +510,16 @@ export const recordInsightExamples = {
 			source_url: "https://registry.example.test/entries/1",
 		},
 	},
+	practice_match: {
+		kind: "public_research",
+		source_id: exampleRadarEvidence.radar_item_id,
+		priority: 3,
+		headline: "Possible practice match",
+		event_date: "2026-12-27",
+		date_basis: "published",
+		link_reason: "Saved practice promotion",
+		evidence: exampleRadarEvidence,
+	},
 	post_origin: {
 		kind: "post_origin",
 		source_id: "00000000-0000-4000-8000-000000000004",
@@ -463,20 +537,20 @@ export const recordInsightExamples = {
 	},
 	local_context: {
 		kind: "local_context",
-		source_id: "00000000-0000-4000-8000-000000000005",
+		source_id: exampleRadarEvidence.radar_item_id,
 		priority: 5,
 		headline: "Local context · Dental permit filed",
 		event_date: "2026-12-27",
 		date_basis: "published",
 		link_reason: "Market and dental use match",
 		opener_prompt: recordInsightOpeners.local_context,
-		evidence: {
-			radar_item_id: "00000000-0000-4000-8000-000000000005",
-			radar_stage: "filed",
-			source_label: "Example permit registry",
-			source_url: "https://permits.example.test/filings/1",
-		},
+		evidence: exampleRadarEvidence,
 	},
 } satisfies {
 	[Kind in RecordInsightKind]: Extract<RecordInsight, { kind: Kind }>;
+} & {
+	practice_match: Extract<
+		PublicResearchInsight,
+		{ headline: "Possible practice match" }
+	>;
 };

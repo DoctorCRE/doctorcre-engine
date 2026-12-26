@@ -1,11 +1,16 @@
 import { leadCallRadarSource } from "../../../../shared/leads.ts";
+import { decodeRecordInsight } from "../../../../shared/record-insight.ts";
 import { openDoc } from "../doc-companion.ts";
 import { callOpenerLaunch } from "../js/leads-call-list.ts";
 import { leadTitle, stageLabel } from "../js/leads-model.ts";
 import { contactEmailHref, contactPhoneLinks } from "../js/workspace-business-model.ts";
+import { RecordInsightBlock } from "../record-insight.tsx";
 import type { DailyCallTarget } from "./dashboard-read.ts";
 
 const CALL_LIST = "/leads?view=calls";
+const CALL_LIST_LIMIT = 10;
+const rowBodyStyle = { minInlineSize: "0" } as const;
+
 export function callListOpenerLaunch(item: DailyCallTarget, live: boolean) {
   return callOpenerLaunch(
     {
@@ -44,14 +49,15 @@ export default function DailyCallList({
         </a>
       </header>
       <ol className="home-call-list">
-        {items.map((item, index) => {
-          const source = leadCallRadarSource(item.radar_signal?.source_url);
+        {items.slice(0, CALL_LIST_LIMIT).map((item, index) => {
+          const insight = decodeRecordInsight(item.insight);
+          const source = !("insight" in item) && leadCallRadarSource(item.radar_signal?.source_url);
           const phone = contactPhoneLinks(item.phone)?.tel;
           const email = contactEmailHref(item.email);
           return (
             <li className="home-call-row" key={item.lead_id}>
               <span className="v2-count">{index + 1}</span>
-              <div>
+              <div style={rowBodyStyle}>
                 <a className="home-call-name" href={item.href}>
                   {leadTitle({ name: item.name })}
                 </a>
@@ -61,6 +67,7 @@ export default function DailyCallList({
                 <p>
                   <b>Why now</b> {item.reason_summary}
                 </p>
+                {insight && <RecordInsightBlock insight={insight} />}
                 <div className="home-call-actions">
                   {phone && (
                     <a className="v2-btn v2-btn--quiet" href={phone}>
@@ -82,6 +89,7 @@ export default function DailyCallList({
                     disabled={readOnly}
                     type="button"
                     onClick={() => {
+                      if (readOnly) return;
                       const { href, ...options } = callListOpenerLaunch(item, live);
                       openDoc(href, options);
                     }}

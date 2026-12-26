@@ -1,4 +1,4 @@
-import type { RecordInsight } from "../../../shared/record-insight.ts";
+import { publicInsightUrl, type RecordInsight, recordInsightRadarHref } from "../../../shared/record-insight.ts";
 import { BUSINESS_TIME_ZONE } from "./js/business-date.ts";
 
 const insightDay = new Intl.DateTimeFormat("en-US", {
@@ -21,7 +21,14 @@ const insightChecks = {
 const recordInsightStyles = {
   section: { minInlineSize: "0", overflowWrap: "anywhere" },
   summary: { minBlockSize: "44px", alignContent: "center", cursor: "pointer" },
-  link: { maxInlineSize: "100%" },
+  link: {
+    display: "inline-grid",
+    alignContent: "center",
+    minBlockSize: "44px",
+    minInlineSize: "44px",
+    maxInlineSize: "100%",
+    overflowWrap: "anywhere",
+  },
 } as const;
 
 type Citation = { text: string; href?: string };
@@ -50,13 +57,29 @@ function wholePostMetricsText(metrics: NonNullable<InsightPost["whole_post_metri
 function postCitation(post: InsightPost, sourceId: string, channel: string): Citation[] {
   const citation: Citation[] = [{ text: `${channel} · Published ${formatInsightDate(post.published_on)}` }];
   if (post.post_id !== sourceId) citation.push({ text: `Post ID · ${post.post_id}` });
-  if (post.source_url && !/^\/go\/[a-z0-9]{7}\/?$/.test(new URL(post.source_url).pathname)) {
-    citation.push({ text: "Open post", href: post.source_url });
-  }
+  const postUrl = publicInsightUrl(post.source_url);
+  if (postUrl) citation.push({ text: "Open post", href: postUrl });
   if (post.whole_post_metrics) {
     citation.push({ text: wholePostMetricsText(post.whole_post_metrics) });
   }
   return citation;
+}
+
+function publicSourceCitations(
+  evidence: Extract<RecordInsight, { kind: "public_research" | "local_context" }>["evidence"],
+): Citation[] {
+  const sourceUrl = publicInsightUrl(evidence.source_url);
+  const first: Citation = sourceUrl
+    ? { text: evidence.source_label, href: sourceUrl }
+    : { text: evidence.source_label };
+  if ("registry_source_id" in evidence) {
+    return [first, { text: `Registry source ID · ${evidence.registry_source_id}` }];
+  }
+  return [
+    first,
+    { text: `Radar item ID · ${evidence.radar_item_id}` },
+    { text: "All Signals", href: recordInsightRadarHref(evidence) },
+  ];
 }
 
 function recordInsightView(insight: RecordInsight) {
@@ -65,9 +88,9 @@ function recordInsightView(insight: RecordInsight) {
   const platform = post && insightPlatforms[post.platform];
   const distribution = post?.distribution === "paid" ? "Paid" : post?.distribution === "organic" ? "Organic" : "";
   const channel = [distribution, platform].filter(Boolean).join(" ");
-  const headline = [insight.headline, formatInsightDate(insight.event_date), kind === "inquiry" ? channel : platform]
-    .filter(Boolean)
-    .join(" · ");
+  const date = formatInsightDate(insight.event_date);
+  const dateLabel = insight.date_basis === "detected" ? `Detected ${date}` : date;
+  const headline = [insight.headline, dateLabel, kind === "inquiry" ? channel : platform].filter(Boolean).join(" · ");
   const context = insight.opener_prompt ?? insightChecks[kind];
   const citation: Citation[] = [{ text: insight.link_reason }, { text: `Source ID · ${source_id}` }];
 
@@ -77,15 +100,7 @@ function recordInsightView(insight: RecordInsight) {
     const { sequence_name, last_sent_step } = evidence;
     citation.push({ text: last_sent_step === undefined ? sequence_name : `${sequence_name} · Step ${last_sent_step}` });
   }
-  if (kind === "public_research" || kind === "local_context") {
-    citation.push({ text: evidence.source_label, href: evidence.source_url });
-    citation.push({
-      text:
-        "registry_source_id" in evidence
-          ? `Registry source ID · ${evidence.registry_source_id}`
-          : `Radar item ID · ${evidence.radar_item_id}`,
-    });
-  }
+  if (kind === "public_research" || kind === "local_context") citation.push(...publicSourceCitations(evidence));
   return { headline, context, citation };
 }
 

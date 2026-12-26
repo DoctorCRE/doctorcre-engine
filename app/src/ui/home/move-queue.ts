@@ -51,6 +51,7 @@ type QueueRow = {
 export type HomeMove = MoveSource & QueueRow;
 export type WarmReplyMove = QueueRow & {
   kind: "warm_reply";
+  partyId?: string;
   header: string;
   facts: { label: string; value: string }[];
   openHref: string;
@@ -654,6 +655,7 @@ export function queueMoves(
   const warmReplyMoves = warmReplies.map(
     (reply): WarmReplyMove => ({
       kind: "warm_reply",
+      partyId: reply.party_id,
       id: `warm-reply:${reply.enrollment_id}`,
       title: reply.contact
         ? contactLine(reply.contact, reply.practice_name)

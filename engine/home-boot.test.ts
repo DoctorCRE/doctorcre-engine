@@ -440,3 +440,49 @@ test("a partner without an account is refused, not shown an outage", async (t) =
 		});
 	}
 });
+
+test("S06 read-only Home and direct Calls cap due work at ten and annotate the same warm reply once", async (t) => {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: new Date("2026-12-28T18:00:00Z"),
+	});
+	const { db, read, partner } = await fixture(t);
+	const lead = randomUUID();
+	const enrollment = randomUUID();
+	await db.query(`
+		set engine.job='old_system';
+		insert into how_found values ('referral','Referral');
+		insert into role values ('lead','Lead');
+		insert into stage values ('lead','opportunity','Opportunity');
+		insert into party(id,kind,name,how_found)
+			select case when n=1 then '${lead}'::uuid else gen_random_uuid() end,'person','Example lead '||n,'referral'
+			from generate_series(1,12) n;
+		insert into party_role(party_id,role,stage,owner_user_id)
+			select id,'lead','opportunity','${partner}' from party where how_found='referral';
+		insert into party_email(party_id,address,label,is_primary)
+			select id, case when id='${lead}' then 'lead@example.test' else id||'@example.test' end,'work',true
+			from party where how_found='referral';
+		set engine.job='';
+		set engine.user_id='${partner}';
+		insert into next_step(party_id,what,due_on,owner_party_id)
+			select party_id,'Example call',case when party_id='${lead}' then date '2026-12-27' else date '2026-12-28' end,
+				'${partner}' from party_role;
+		insert into lead_sequence(slug,name,play_category) values ('fixture','Example follow-up','expansion');
+		insert into lead_sequence_enrollment(id,sequence_id,party_id,owner_user_id,recipient_email,status,stopped_at,batch_id)
+			select '${enrollment}',id,'${lead}','${partner}','lead@example.test','stopped_reply','2026-12-24T15:00Z',gen_random_uuid()
+			from lead_sequence where slug='fixture'`);
+	const direct = (await read(callList, true)).body;
+	assert.deepEqual((await read(boot, true)).body[callList], direct);
+	assert.deepEqual(
+		(await read(boot, true, streamRequest)).body[callList],
+		direct,
+	);
+	assert.ok(Array.isArray(direct.items));
+	assert.equal(direct.items.length, 10);
+	assert.equal(new Set(direct.items.map((row) => row.party_id)).size, 10);
+	assert.partialDeepStrictEqual(direct.items[0], {
+		party_id: lead,
+		reason_kind: "overdue_next_step",
+		insight: { kind: "warm_reply", source_id: enrollment },
+	});
+});
