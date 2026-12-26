@@ -687,6 +687,13 @@ for (const width of [390, 820, 1440])
           },
           { verb: "email", summary: "Email from demo@example.test: (no subject)", detail: "The saved email body." },
           { verb: "call", summary: "Called about timing", actor: "agent" },
+          {
+            verb: "email",
+            email_subject: "Earlier lease update",
+            summary: "Email from Demo Practice 01: Earlier lease update",
+            deal_id: deal.id,
+            detail: "The first lease draft is ready.",
+          },
           { verb: "note", summary: "Earlier note" },
         ];
         await route.fulfill({
@@ -703,7 +710,7 @@ for (const width of [390, 820, 1440])
                     catch_up: {
                       timeline: entries.reverse().map((entry, index) => ({
                         entry_kind: "activity",
-                        occurred_at: `2026-09-2${index}T15:00:00Z`,
+                        occurred_at: `2026-09-${19 + index}T15:00:00Z`,
                         actor: "old_system",
                         ...entry,
                       })),
@@ -754,11 +761,12 @@ for (const width of [390, 820, 1440])
       const readEmail = linkedEmail.getByText("Read email", { exact: true });
       assert.equal(await readEmail.isVisible(), true);
       await readEmail.scrollIntoViewIfNeeded();
-      const summary = await readEmail.evaluate((el) => ({
+      const disclosureStyle = (el: Element) => ({
         display: getComputedStyle(el).display,
         marker: getComputedStyle(el).listStyleType,
         height: el.getBoundingClientRect().height,
-      }));
+      });
+      const summary = await readEmail.evaluate(disclosureStyle);
       assert.equal(summary.display, "list-item");
       assert.equal(summary.marker, "disclosure-closed");
       if (touch) assert.ok(summary.height >= 44);
@@ -775,8 +783,20 @@ for (const width of [390, 820, 1440])
       assert.equal(await activity.getByText("The saved email body.").isVisible(), false);
       await activity.getByText("Email without a subject", { exact: true }).click();
       assert.equal(await activity.getByText("The saved email body.").isVisible(), true);
-      await activity.getByText("Show all", { exact: true }).click();
+      const showAll = activity.locator("summary").filter({ has: page.getByText("Show all", { exact: true }) });
+      const olderEmail = showAll.locator("..").getByText("Read email", { exact: true });
+      assert.equal(await olderEmail.isVisible(), false);
+      await showAll.scrollIntoViewIfNeeded();
+      const showAllStyle = await showAll.evaluate(disclosureStyle);
+      assert.equal(showAllStyle.display, "flex");
+      if (touch) assert.ok(showAllStyle.height >= 44);
+      await showAll.click();
       assert.equal(await activity.getByText("Earlier note").isVisible(), true);
+      await olderEmail.scrollIntoViewIfNeeded();
+      const nested = await olderEmail.evaluate(disclosureStyle);
+      assert.equal(nested.display, "list-item", "Read email inside Show all keeps its native disclosure");
+      assert.equal(nested.marker, "disclosure-closed");
+      if (touch) assert.ok(nested.height >= 44);
       await page.screenshot({
         animations: "disabled",
         path: `out/test-artifacts/w5/clients-activity-${width}-${theme}.png`,
