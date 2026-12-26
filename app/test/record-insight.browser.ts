@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import test, { describe, type TestContext } from "node:test";
 import { expect } from "@playwright/test";
 import type { Locator, Page } from "playwright";
 import type { LeadProfileV2 } from "../../shared/lead-management-wire.ts";
@@ -7,6 +9,7 @@ import type { OpportunityPractice } from "../../shared/opportunities.ts";
 import { recordInsightExamples } from "../../shared/record-insight.ts";
 import { animationsSettled, chromium, quietLiveSocket } from "./browser-harness.ts";
 import { ownedServer } from "./fixture-probe.ts";
+import { dashboard, id, outDir, useHomeSectionsArtifact } from "./home-sections-fixture.ts";
 import { routeLeads } from "./leads-browser-fixture.ts";
 import { detail, lead, workspace } from "./leads-workspace-fixture.ts";
 
@@ -491,5 +494,234 @@ test("whole-post metrics with different measurement dates show each metric's own
     );
     assert.deepEqual(errors, []);
     assert.deepEqual(mutations, []);
+  }
+});
+
+const currentMonday = "2026-12-28";
+const { opener_prompt: _opener, ...clientRequest } = inquiry;
+const { practice_match: practiceMatch, warm_reply: warmReply } = recordInsightExamples;
+
+async function reviewPage(t: TestContext, width: number, theme: "light" | "dark") {
+  const { page, open, state } = await dashboard(t, width, theme, "America/Chicago");
+  state.items = [];
+  await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+  await page.clock.setFixedTime(new Date("2026-12-28T18:00Z"));
+  await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+  await quietLiveSocket(page);
+  await page.route("**/auth/session", (r) =>
+    r.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic", read_only: true } }),
+  );
+  const log = monitor(page);
+  page.on("response", (response) => {
+    if (response.status() >= 400) log.errors.push(`${response.status()} ${response.url()}`);
+  });
+  const check = async () => {
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    assert.deepEqual(log.errors, []);
+    assert.deepEqual(
+      log.requests.filter((path) =>
+        /\/api\/engine\/(?:(?:leads|deals)\/[0-9a-f-]{36}|opportunities\/profile\/|.*insight|marketing\/)/.test(path),
+      ),
+      [],
+    );
+    assert.deepEqual(log.mutations, []);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  };
+  return { page, open, check, requests: log.requests };
+}
+
+function weeklyPractice(n: number, name: string): OpportunityPractice {
+  return {
+    id: id(n),
+    name,
+    href: `/leads/${id(n)}`,
+    city: null,
+    county: null,
+    specialty: null,
+    timing: { band: "unknown", window: null, evidence: [] },
+    contact: "reachable",
+    changes: [],
+    review: null,
+    suggestion: null,
+    research: [],
+  };
+}
+
+async function checkWeeklyHome(t: TestContext, width: number, theme: "light" | "dark") {
+  const { page, open, check, requests } = await reviewPage(t, width, theme);
+  const changes = [
+    { kind: "practice_change", id: "a".repeat(64), href: practiceMatch.evidence.source_url, proof: practiceMatch },
+    { kind: "response", id: warmReply.source_id, href: `/leads/${id(16)}`, proof: warmReply },
+  ] as const;
+  const practices = [
+    weeklyPractice(11, "Example Older"),
+    { ...weeklyPractice(12, "Example Invalid"), insight: malformed },
+    { ...weeklyPractice(13, "Example Audit"), insight: inquiry },
+    {
+      ...weeklyPractice(14, "Example Registry"),
+      insight: longSource,
+      changes: [
+        {
+          kind: "registry",
+          id: registry.source_id,
+          text: registry.headline,
+          on: registry.event_date,
+          label: "Registry",
+          href: registry.evidence.source_url,
+        },
+      ],
+    },
+    ...changes.map(({ kind, id, href, proof }, i) => ({
+      ...weeklyPractice(15 + i, `Example ${kind}`),
+      insight: proof,
+      changes: [{ kind, id, href, text: proof.headline, on: proof.event_date.slice(0, 10), label: "Example source" }],
+    })),
+  ];
+  await page.route("**/api/engine/opportunities/week", (r) =>
+    r.fulfill({
+      json: {
+        contract: "opportunity-week.v1",
+        week_of: currentMonday,
+        practices,
+        follow_ups: [],
+        replies: [],
+        prepared: [],
+        unavailable: [],
+      },
+    }),
+  );
+  await open("/?mode=live");
+  const weekly = page.locator(".home-move-row").filter({ hasText: "Weekly opportunities" });
+  await weekly.press("Enter");
+  const rows = page.locator(".home-weekly-review .home-weekly-list > li");
+  await expect(rows).toHaveCount(practices.length);
+  await noInsight(rows.nth(0));
+  await noInsight(rows.nth(1));
+  await check();
+  assert.equal(requests.filter((path) => path === "/api/engine/opportunities/week").length, 1);
+  assert.equal(await evidence(rows).count(), 4);
+  await inspect(page, rows.nth(2), requests, inquiry);
+  await inspect(page, rows.nth(3), requests, longSource);
+  for (const [index, proof] of [longSource, practiceMatch, warmReply].entries()) {
+    const row = rows.nth(index + 3);
+    assert.equal((await row.textContent())?.split(proof.headline).length, 2);
+    await expect(evidence(row)).toHaveCount(1);
+    await expect(row.locator("details")).toContainText(proof.source_id);
+  }
+  await returnFromSource(page, rows.nth(3));
+  await check();
+}
+
+const callDeal = {
+  id: id(51),
+  name: "Example Active Search",
+  owner: "joe",
+  phase: "research",
+  next_step: "Check the lease dates",
+};
+const call = {
+  viewer: "joe",
+  call: {
+    id: id(52),
+    week_of: currentMonday,
+    opened_by: "joe",
+    started_at: "2026-12-28T17:00:00Z",
+    ended_at: null,
+    window_start: null,
+    revision: 1,
+    prepared_revision: null,
+  },
+  roster: [
+    { ...callDeal, due_on: null, scope: "local", account_name: null, active: true, notes: [], evidence_revision: 1 },
+  ],
+  inputs: [],
+  excerpts: [],
+  coverage: [{ deal_id: callDeal.id, status: "pending", discussed: false, preparation: null }],
+};
+
+async function checkMonday(t: TestContext, width: number, theme: "light" | "dark") {
+  const { page, open, check, requests } = await reviewPage(t, width, theme);
+  const html = (await readFile(join(outDir, "site", "monday-review.html"), "utf8")).replace(
+    "<html ",
+    '<html data-partner-sign-in="engine" ',
+  );
+  await page.route(/\/deals\?view=review&mode=live/, (r) =>
+    r.fulfill({ body: html, contentType: "text/html", headers: { "x-doctorcre-partner-sign-in": "engine" } }),
+  );
+  const proofs = [clientRequest, longSource, malformed, undefined, { ...clientRequest, source_id: id(59) }];
+  const items = [
+    { ...callDeal, deal_id: callDeal.id, since_review: { status: "changed", highlights: ["1 call"] } },
+    { party_id: id(53), name: "Example Prospect" },
+    { party_id: id(54), name: "Example Malformed" },
+    { party_id: id(55), name: "Example Older" },
+    { deal_id: id(56), name: "Example Review Deal", phase: "research" },
+  ];
+  await page.route("**/api/engine/weekly-reviews?*", (r) => {
+    const week = new URL(r.request().url()).searchParams.get("week_of");
+    return r.fulfill({
+      json: { items: items.map((item, i) => ({ ...item, insight: week === currentMonday ? proofs[i] : undefined })) },
+    });
+  });
+  await page.route("**/api/engine/weekly-calls?*", (r) =>
+    r.fulfill({
+      body: new URL(r.request().url()).searchParams.get("week_of") === currentMonday ? JSON.stringify(call) : "null",
+      contentType: "application/json",
+    }),
+  );
+  const path = "/deals?view=review&mode=live";
+  const review = page.locator(".monday-review-item");
+  await open(`${path}&week=2026-12-21`);
+  await expect(review).toHaveCount(items.length);
+  await noInsight(page.locator("#mondayReview"));
+  await check();
+  await open(path);
+  const row = page.locator("li[tabindex][data-call-deal]");
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("1 call");
+  await expect(row).toContainText(callDeal.next_step);
+  await expect(review).toHaveCount(items.length - 1);
+  await noInsight(review.filter({ hasText: "Example Malformed" }));
+  await noInsight(review.filter({ hasText: "Example Older" }));
+  await check();
+  assert.equal(await evidence(row).count(), 1);
+  assert.equal((await page.locator("#mondayReview").textContent())?.split(clientRequest.source_id).length, 2);
+  assert.equal((await row.textContent())?.split(inquiry.headline).length, 2);
+  await expect(row).toContainText("Client context");
+  await expect(review.filter({ hasText: "Example Review Deal" })).toContainText("Client context");
+  const prospect = review.filter({ hasText: "Example Prospect" });
+  await expect(prospect).not.toContainText("Client context");
+  const summary = evidence(row);
+  await summary.scrollIntoViewIfNeeded();
+  await animationsSettled(page);
+  const box = await summary.boundingBox();
+  if (width <= 728) assert.ok(box && box.height >= 44 && box.width >= 44);
+  const start = requests.length;
+  const selected = await row.getAttribute("data-selected");
+  await summary.focus();
+  for (const key of ["Enter", "Space"]) {
+    for (const expanded of [true, false]) {
+      await page.keyboard.press(key);
+      await expect(summary.locator("..")).toHaveJSProperty("open", expanded);
+      await expect(summary).toBeFocused();
+      assert.equal(await row.getAttribute("data-selected"), selected);
+      if (expanded) {
+        await expect(summary.locator("..")).toContainText(clientRequest.source_id);
+        await check();
+      }
+    }
+  }
+  assert.deepEqual(requests.slice(start), []);
+  await inspect(page, prospect, requests, longSource);
+  await returnFromSource(page, prospect);
+  await check();
+}
+
+describe("S09/S10 read-only weekly evidence", () => {
+  useHomeSectionsArtifact();
+  for (const width of [1440, 728, 390]) {
+    for (const theme of ["light", "dark"] as const) {
+      test(`Home Weekly Review ${width}px ${theme}`, (t) => checkWeeklyHome(t, width, theme));
+      test(`Monday and call ${width}px ${theme}`, (t) => checkMonday(t, width, theme));
+    }
   }
 });
