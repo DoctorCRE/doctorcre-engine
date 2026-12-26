@@ -1,3 +1,5 @@
+import { decodeRecordInsight, type RecordInsight } from "../../../shared/record-insight.ts";
+
 export type ReviewFacts = {
   since: {
     reviewedBefore: boolean;
@@ -10,6 +12,7 @@ export type ReviewFacts = {
   blocker: { kind: "parked" | "held"; until: string | null; reason: string | null } | null;
   decision: string | null;
   handoff: { from: string | null; what: string; due: string | null } | null;
+  insight?: RecordInsight;
 };
 
 type Labels = { person: (slug: string | null) => string; date: (day: string) => string | null };
@@ -23,6 +26,7 @@ const words = (value: string) => value.replaceAll("_", " ");
 export function parseReviewFacts(row: Record<string, unknown>): ReviewFacts {
   const { since_review, blocker, next_decision, handoff } = row;
   const handoffWhat = record(handoff) ? text(handoff.what) : null;
+  const insight = decodeRecordInsight(row.insight);
   return {
     since: record(since_review)
       ? {
@@ -47,6 +51,7 @@ export function parseReviewFacts(row: Record<string, unknown>): ReviewFacts {
       record(handoff) && handoffWhat
         ? { from: text(handoff.from), what: handoffWhat, due: text(handoff.due_on) }
         : null,
+    ...(insight && { insight }),
   };
 }
 
