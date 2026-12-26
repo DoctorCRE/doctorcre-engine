@@ -80,6 +80,8 @@ The workbench opens one meeting, introduction or follow-up at a time. **+ More v
 
 **Weekly opportunities** stays in **Today** under **All** and **Tasks**. Review the ranked practices, follow-ups, offers ready and replies. Each partner sees the other partner’s review marks in Monday review. Undo removes your mark for both partners. A section that fails to load leaves the other sections available.
 
+For the current Central week, a practice linked to a lead can show one dated fact, a fixed question or internal check, and expandable **Evidence** with the source and why it belongs. When that fact is the practice’s latest change or recorded reply, it replaces the change line. A different change stays above it.
+
 A confirmed lead step appears as **Follow up** when due. Relevant new evidence can bring the same move back early with a dated reason and a link to the source. Snooze holds the move until its return time. The weekly review opens that same move, and **Mark done** clears it. A lead under a contact hold shows **Do not contact · Research only** when its reminder appears.
 
 ## Daily outreach

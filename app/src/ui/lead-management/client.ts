@@ -923,6 +923,7 @@ const opportunityPracticeSchema: z.ZodType<OpportunityPractice> = z.object({
     .nullable(),
   suggestion: z.object({ deliverable: opportunityDeliverableName, reason: z.string() }).nullable(),
   research: z.array(z.string()),
+  insight: z.unknown().optional().transform(decodeRecordInsight),
 });
 const opportunityWeekSchema: z.ZodType<OpportunityWeek> = z.object({
   contract: z.literal("opportunity-week.v1"),
@@ -1050,6 +1051,17 @@ const comparisonSchema = z.object({
     calculation: z.object({ label: z.string(), value: z.number() }).nullable(),
   }),
 });
+
+export const timingLabel = {
+  confirmed: "Confirmed timing",
+  possible: "Possible timing",
+  unknown: "Timing unknown",
+} as const;
+export const contactLabel = {
+  reachable: "Reachable",
+  research: "Research needed",
+  do_not_contact: "Do not contact",
+} as const;
 
 export function createOpportunityClient(request: SessionRequest = sessionRequest) {
   async function send(path: string, init: RequestInit) {

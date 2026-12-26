@@ -3,7 +3,10 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { Hono } from "hono";
 import { z } from "zod";
+import type { OpportunityWeek } from "../../shared/opportunities.ts";
 import { leadProfile } from "../lead-management/profile.ts";
+import { leads } from "../leads/routes.ts";
+import { recordInquiry } from "../marketing/inquiries/record.ts";
 import { mondayReviewMarks } from "../monday-review/marks.ts";
 import { readReview } from "../monday-review/read.ts";
 import { nextPartnerRead } from "../next-connection.ts";
@@ -37,6 +40,7 @@ async function opportunityApi(t: import("node:test").TestContext) {
 		await next();
 	});
 	app.route("/api/engine", opportunityRoutes);
+	app.route("/api/engine", leads);
 	app.route("/api/engine", mondayReviewMarks);
 	const binding = { connectionString: database.connectionString };
 	const files = new Map<string, string>();
@@ -726,3 +730,190 @@ test("lead profile touch history hides private-only emails from the other partne
 		),
 	);
 });
+
+async function currentWeek(t: import("node:test").TestContext) {
+	const { database, request, api } = await opportunityApi(t);
+	t.mock.timers.setTime(Date.parse("2026-12-28T18:00Z"));
+	const { db } = database;
+	const audit = randomUUID();
+	const post = randomUUID();
+	const registry = randomUUID();
+	await db.query(`
+		set engine.user_id = '${f.avery}';
+		insert into stage(role,slug,label) values ('lead','opportunity','Opportunity');
+		set session_replication_role = replica;
+		update party_role set stage='opportunity' where party_id='${f.harbor}' and role='lead';
+		set session_replication_role = origin;
+		insert into party_phone(party_id,number,label,is_primary) values ('${f.harbor}','+12025550141','work',true);
+		insert into candidate_email_check(email,status,provider,checked_at) values ('harbor@example.test','verified','fixture','2026-12-20');
+		insert into candidate_signal(id,candidate_id,source_id,signal_kind,signal_date,summary,source_url,payload)
+			select '${registry}',id,'fixture-lead','registry_update','2026-12-27','Example registry change','https://public.example.test/current','{}'
+			from candidate where promoted_party_id='${f.harbor}';
+		insert into social_account(id,platform,owner_party_id,handle) values ('${f.avery}','facebook','${f.avery}','example');
+		insert into post(id,social_account_id,platform,format,scheduled_at,status,published_at,platform_post_id)
+			values ('${post}','${f.avery}','facebook','text','2026-12-15','published','2026-12-15T15:00Z','101');
+		insert into tracked_link(code,post_id,destination,offer)
+			values ('audit01','${post}','https://go.example.test/inquire/audit01','lease_timeline_audit');
+		alter table marketing_inquiry alter column received_at set default '2026-12-23T15:00Z'`);
+	const input = {
+		name: "Example Practice",
+		email: "harbor@example.test",
+		phone: "+12025550141",
+	};
+	assert.equal(
+		await recordInquiry(
+			database.connectionString,
+			{ submission_id: audit, code: "audit01", input },
+			null,
+		),
+		"recorded",
+	);
+	async function week(actor = "avery", query = ""): Promise<OpportunityWeek> {
+		const response = await request(`week${query}`, actor);
+		assert.equal(response.status, 200, await response.clone().text());
+		const body: OpportunityWeek = await response.json();
+		assert.deepEqual(body.unavailable, []);
+		return body;
+	}
+	return { db, week, api, request, audit, registry, post };
+}
+
+function practice(week: OpportunityWeek, party: string) {
+	const row = week.practices.find(({ id }) => id === party);
+	assert.ok(row, party);
+	return row;
+}
+
+test("S09 Weekly keeps the ranked firm representative and 50 candidates, citing only the linked lead", async (t) => {
+	const { db, week, api, audit, registry } = await currentWeek(t);
+	await db.query(`
+		insert into party_company(person_id,company_id) values ('${f.harbor}','${f.supply}'), ('${f.coastal}','${f.supply}');
+		insert into candidate(source,source_key,name,qualification,source_row,estimated_lease_on,lease_estimate_source)
+			select 'public-registry','weekly-' || i,'Example Practice ' || i,'Research','{}','2027-01-01'::date + i,'Recorded estimate'
+			from generate_series(1,52) i;
+		set session_replication_role = replica;
+		update candidate set changed_at='2026-12-01' where source_key like 'weekly-%';
+		set session_replication_role = origin`);
+	const current = await week();
+	assert.equal(current.week_of, "2026-12-28");
+	assert.deepEqual(await week("avery", "?week_of=2026-12-28"), current);
+	assert.equal(current.practices[0]?.id, f.harbor);
+	assert.equal(
+		current.practices.some((row) => row.id === f.coastal),
+		false,
+	);
+	const candidates = current.practices.filter((row) => row.review === null);
+	assert.deepEqual(
+		candidates.map((row) => row.name),
+		Array.from({ length: 50 }, (_, i) => `Example Practice ${i + 1}`),
+	);
+	for (const row of candidates) assert.equal(row.insight, undefined);
+	const prior = await week("avery", "?week_of=2026-12-21");
+	practice(prior, f.harbor);
+	for (const row of prior.practices) assert.equal(row.insight, undefined);
+	const lead = await api(`leads/${f.harbor}`, "avery");
+	const profile = await api(`opportunities/profile/${f.harbor}`, "avery");
+	assert.partialDeepStrictEqual(await lead.json(), {
+		detail: { insight: { source_id: audit } },
+	});
+	assert.partialDeepStrictEqual(await profile.json(), {
+		insight: { source_id: audit },
+	});
+	const row = practice(current, f.harbor);
+	assert.ok(row.changes.some((change) => change.id === registry));
+	assert.equal(row.insight?.source_id, audit);
+});
+
+test("S09/S10 a colleague's reply cannot follow the firm or pass to the other viewer", async (t) => {
+	const { db, week } = await currentWeek(t);
+	await db.query(`
+		set session_replication_role = replica;
+		update party_role set owner_user_id=null where party_id='${f.coastal}';
+		update lead_sequence_enrollment set stopped_at='2026-12-24T15:00Z' where party_id='${f.coastal}';
+		update party_role set estimated_lease_on='2027-03-01', lease_estimate_source='Example estimate',changed_at='2026-12-20'
+			where party_id='${f.emerald}';
+		update territory_radar_item set detected_at='2026-10-01', updated_at='2026-10-01';
+		set session_replication_role = origin`);
+	const first = await week();
+	const reply = first.replies.find((r) => r.href === `/leads/${f.coastal}`);
+	assert.ok(reply);
+	const other = await week("blake");
+	assert.equal(practice(other, f.coastal).insight, undefined);
+	assert.equal(
+		other.practices.some((row) => row.id === f.harbor),
+		false,
+	);
+	assert.deepEqual(other.replies, []);
+	await db.query(
+		`insert into party_company(person_id,company_id) values ('${f.coastal}','${f.supply}'), ('${f.emerald}','${f.supply}')`,
+	);
+	const grouped = await week();
+	assert.equal(
+		grouped.practices.some((row) => row.id === f.coastal),
+		false,
+	);
+	assert.equal(practice(grouped, f.emerald).insight, undefined);
+	assert.equal(practice(first, f.coastal).insight?.source_id, reply.id);
+});
+
+test("S10 Weekly respects a practice story dismissal only for that viewer", async (t) => {
+	const { db, week, registry, api } = await currentWeek(t);
+	await db.query(`
+		set session_replication_role = replica;
+		update party_role set owner_user_id=null where party_id='${f.harbor}';
+		update candidate_signal set payload=payload || jsonb_build_object('fingerprint',repeat('a',64))
+			where signal_kind='practice_location_added';
+		update territory_radar_item set detected_at='2026-12-28T13:00Z', updated_at='2026-12-28T13:00Z' where id='${f.radar}';
+		update marketing_inquiry set received_at='2026-10-01';
+		set session_replication_role = origin`);
+	const before = await week();
+	assert.partialDeepStrictEqual(
+		await (await api(`leads/${f.harbor}`, "avery")).json(),
+		{ detail: { insight: { source_id: f.radar } } },
+	);
+	await db.query(`insert into territory_radar_partner_state(user_id,item_id,state,updated_at)
+		values ('${f.avery}','${f.radar}','dismissed','2026-12-28T16:00Z')`);
+	assert.partialDeepStrictEqual(
+		await (await api(`leads/${f.harbor}`, "avery")).json(),
+		{ detail: { insight: { source_id: registry } } },
+	);
+	const sources = [before, await week(), await week("blake")].map(
+		(result) => practice(result, f.harbor).insight?.source_id,
+	);
+	assert.deepEqual(sources, [f.radar, registry, f.radar]);
+});
+
+for (const stop of [
+	"firm hold",
+	"refused phone",
+	"failed source query",
+] as const) {
+	test(`S10 Weekly refresh after ${stop} keeps the practice and drops its proof`, async (t) => {
+		const { db, week, request, audit, post } = await currentWeek(t);
+		assert.equal((await request("week")).status, 403);
+		const before = await week();
+		const refusal = randomUUID();
+		if (stop === "firm hold") {
+			await db.query(`insert into party_company(person_id,company_id) values ('${f.harbor}','${f.supply}');
+			insert into do_not_contact(party_id,reason) values ('${f.supply}','Example hold')`);
+		} else if (stop === "refused phone") {
+			await db.query(`insert into marketing_inquiry(id,link_code,post_id,offer,name,phone,outcome,received_at)
+				values ('${refusal}','audit01','${post}','lease_timeline_audit','Example refusal','+12025550141','needs_review','2026-12-20');
+				insert into marketing_inquiry_response(inquiry_id,revision,responder_id,action,recorded_at)
+				values ('${refusal}',1,'${f.avery}','claim','2026-12-21'),('${refusal}',2,'${f.avery}','opt_out','2026-12-22')`);
+		} else {
+			await db.query(
+				"alter function post_day_7(timestamptz) rename to unavailable_post_metrics",
+			);
+		}
+		const after = await week();
+		assert.equal(practice(after, f.harbor).insight, undefined);
+		if (stop === "failed source query") {
+			assert.deepEqual(after, {
+				...before,
+				practices: before.practices.map(({ insight: _proof, ...row }) => row),
+			});
+		}
+		assert.equal(practice(before, f.harbor).insight?.source_id, audit);
+	});
+}

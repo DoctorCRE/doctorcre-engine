@@ -350,10 +350,12 @@ test("Doc weekly opportunities match owned App rows and exclude the other partne
 			practices.map(({ id }: { id: string }) => id),
 			[included],
 		);
-		assert.partialDeepStrictEqual(
-			practices[0],
-			screen.practices.find(({ id }) => id === included),
-		);
+		const screenRow = screen.practices.find(({ id }) => id === included);
+		assert.ok(screenRow);
+		// Record insights decorate only the partner's own screen response.
+		const { insight: _screenOnly, ...shared } = screenRow;
+		assert.partialDeepStrictEqual(practices[0], shared);
+		assert.equal("insight" in practices[0], false);
 		assert.ok(!JSON.stringify(result).includes(excluded));
 		assert.equal(
 			JSON.stringify(result).includes(privateDraft),

@@ -1,6 +1,10 @@
 import { type Context, Hono } from "hono";
 import type { Transaction } from "kysely";
 import { z } from "zod";
+import type {
+	OpportunityPractice,
+	OpportunityWeek,
+} from "../../shared/opportunities.ts";
 import {
 	insightSubjectKey,
 	type RecordInsight,
@@ -97,6 +101,39 @@ function withoutOpener(insight: RecordInsight): RecordInsight {
 	const { opener_prompt: _removed, ...rest } = insight;
 	return rest;
 }
+
+function isExplicitLeadPractice(practice: OpportunityPractice): boolean {
+	// Candidate-only reservoir rows carry review: null; only party-backed leads resolve insights.
+	return (
+		practice.review !== null &&
+		practice.contact !== "do_not_contact" &&
+		practice.href === `/leads/${practice.id}`
+	);
+}
+
+async function enrichOpportunityWeek(
+	tx: Transaction<DB>,
+	viewer: string,
+	week: OpportunityWeek,
+	at: string,
+): Promise<OpportunityWeek> {
+	const subjects = week.practices
+		.filter(isExplicitLeadPractice)
+		.map((practice) => ({ kind: "lead", id: practice.id }) as const);
+	if (subjects.length === 0) return week;
+	const insights = await readRecordInsights(tx, viewer, subjects, at);
+	if (insights.size === 0) return week;
+	return {
+		...week,
+		practices: week.practices.map((practice) => {
+			if (!isExplicitLeadPractice(practice)) return practice;
+			const insight = insights.get(
+				insightSubjectKey({ kind: "lead", id: practice.id }),
+			);
+			return insight ? { ...practice, insight } : practice;
+		}),
+	};
+}
 const idOf = (c: Context<NextSaveEnv>) =>
 	z.guid().safeParse(c.req.param("id")).data?.toLowerCase();
 const period = z
@@ -132,9 +169,18 @@ opportunityRoutes.get("/opportunities/week", async (c): Promise<Response> => {
 	const week = c.req.query("week_of");
 	if (week !== undefined && !isMonday(week))
 		return refuse(c, invalid("week_of"));
-	return read(c, (tx, { viewer, at }) =>
-		readOpportunityWeek(tx, viewer, week ?? centralWeek(at), at),
-	);
+	return read(c, async (tx, { viewer, at }) => {
+		const currentWeek = centralWeek(at);
+		const result = await readOpportunityWeek(
+			tx,
+			viewer,
+			week ?? currentWeek,
+			at,
+		);
+		return result.week_of === currentWeek
+			? enrichOpportunityWeek(tx, viewer, result, at)
+			: result;
+	});
 });
 
 opportunityRoutes.get(

@@ -1,8 +1,21 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import type { OpportunityWeek } from "../../shared/opportunities.ts";
+import { routePortal } from "../client-portal/router.ts";
+import {
+	cookieNames,
+	randomToken,
+	tokenDigest,
+} from "../client-portal/session.ts";
+import { recordInquiry } from "../marketing/inquiries/record.ts";
+import { nextTransaction, setNextReadViewer } from "../next-connection.ts";
 import { isArguments } from "../save-door.ts";
+import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
+import { copyUnits } from "../weekly-call/copy.ts";
+import { readDealEvidence } from "../weekly-call/evidence.ts";
+import { project, structuredFacts } from "../weekly-call/projection.ts";
 
 const { db, setup, cleanup, save } = doorTest();
 const joe = { user: "joe" };
@@ -1041,3 +1054,322 @@ test("only a partner's own action marks a review item, never a job or an accepte
 		null,
 	);
 });
+
+const monday = "2026-12-28";
+const noon = "2026-12-28T18:00Z";
+const priorMonday = "2026-12-21";
+type ReviewRow = {
+	party_id?: string;
+	deal_id?: string;
+	insight?: { source_id: string };
+};
+
+async function reviewFixture(t: import("node:test").TestContext) {
+	t.mock.timers.enable({ apis: ["Date"], now: Date.parse(noon) });
+	const session = doorTest();
+	await session.setup();
+	t.after(session.cleanup);
+	const { db, writerUrl, request } = session;
+	const lead = randomUUID(),
+		neighbor = randomUUID(),
+		audit = randomUUID(),
+		benchmark = randomUUID();
+	const email = randomUUID(),
+		post = randomUUID(),
+		ad = randomUUID(),
+		staff = randomUUID();
+	const clock = (at: string) =>
+		db.query(`create or replace function pg_catalog.now() returns timestamptz
+		language sql stable as $$ select timestamptz '${at}' $$`);
+	await clock("2026-12-20T15:00Z");
+	await db.query(`
+		set engine.job = 'old_system';
+		insert into party(id,kind,name) values ('${joeId}','person','Example A'),('${dellId}','person','Example B'),('${staff}','person','Example Staff');
+		insert into app_user(id,slug,is_account_partner) values ('${joeId}','joe',true),('${dellId}','dell',true),('${staff}','staff',false);
+		insert into role(slug,label) values ('lead','Lead'),('client','Client'),('client_contact','Client contact');
+		insert into stage(role,slug,label) values ('lead','opportunity','Opportunity'),('lead','new','New');
+		insert into phase(slug,label) values ('research','Research');
+		insert into how_found values ('referral','Referral');
+		insert into party(id,kind,name,how_found) values ('${lead}','person','Example Lead','referral'),('${neighbor}','person','Example Neighbor','referral');
+		insert into party_role(party_id,role,stage,owner_user_id) values ('${lead}','lead','opportunity','${joeId}'),('${neighbor}','lead','opportunity','${joeId}');
+		insert into party_email(id,party_id,address,label,is_primary) values ('${email}','${lead}','lead@example.test','work',true),(gen_random_uuid(),'${neighbor}','neighbor@example.test','work',true);
+		insert into party_phone(party_id,number,label,is_primary) values ('${lead}','+12025550141','work',true),('${neighbor}','+12025550142','work',true);
+		insert into candidate_email_check(email,status,provider,checked_at) values ('lead@example.test','verified','fixture','2026-12-20');
+		set engine.job = ''; set engine.user_id = '${joeId}';
+		insert into lead_radar_source(id,name,adapter,cadence) values ('fixture','Example registry','fixture','manual');
+		insert into candidate(source,source_key,source_row,name,qualification,status,promoted_party_id)
+			select 'fixture',id::text,'{"street_address":"1 Example Plaza"}',name,'Matched','promoted',id from party where id in ('${lead}','${neighbor}');
+		insert into candidate_signal(candidate_id,source_id,signal_kind,signal_date,summary,source_url,payload)
+			select id,'fixture','registry_update','2026-12-27','Registry updated','https://registry.example.test/update','{}' from candidate where promoted_party_id='${lead}';
+		insert into social_account(id,platform,owner_party_id,handle) values ('${joeId}','facebook','${joeId}','example');
+		insert into post(id,social_account_id,platform,format,scheduled_at,status,published_at,platform_post_id)
+			values ('${post}','${joeId}','facebook','text','2026-12-15','published','2026-12-15T15:00Z','101');
+		insert into ad(id,created_by_user_id,post_id,name) values ('${ad}','${joeId}','${post}','Example audit');
+		insert into tracked_link(code,post_id,destination,offer,ad_id) values
+			('audit01','${post}','https://go.example.test/inquire/audit01','lease_timeline_audit','${ad}'),
+			('sites01','${post}','https://go.example.test/inquire/sites01','site_benchmark',null);
+		insert into measurement(post_id,platform,metric,taken_at,source,value) values ('${post}','facebook','reactions','2026-12-22T15:00Z','fixture',12);
+		insert into weekly_review(week_of,party_id) values ('${monday}','${neighbor}');
+		insert into next_step(party_id,owner_party_id,what,hold_until) values ('${neighbor}','${joeId}','Example follow-up','2027-01-15');
+		insert into home_mark(user_id,next_step_id,disposition,snoozed_until)
+			select '${joeId}',id,'snoozed','2026-12-30T15:00Z' from next_step where party_id='${neighbor}'`);
+	const input = {
+		name: "Example Lead",
+		email: "lead@example.test",
+		phone: "+12025550141",
+	};
+	await clock("2026-12-23T15:00Z");
+	const submission = { submission_id: audit, code: "audit01", input };
+	assert.equal(await recordInquiry(writerUrl, submission, null), "recorded");
+	assert.equal(await recordInquiry(writerUrl, submission, null), "replayed");
+	await clock("2026-12-24T15:00Z");
+	assert.equal(
+		await recordInquiry(
+			writerUrl,
+			{ submission_id: benchmark, code: "sites01", input },
+			null,
+		),
+		"recorded",
+	);
+	await db.query(
+		`insert into marketing_inquiry_seen(inquiry_id,seen_by_user_id,seen_at) values ('${benchmark}','${joeId}','2026-12-24T16:00Z')`,
+	);
+	await clock(noon);
+	async function get<T = unknown>(path: string, actor = joe) {
+		const response = await request(actor, path, {});
+		assert.equal(response.status, 200, await response.clone().text());
+		return response.json<T>();
+	}
+	async function review(actor = joe, weekOf = monday) {
+		const result: { items: ReviewRow[] } = await get(
+			`weekly-reviews?week_of=${weekOf}`,
+			actor,
+		);
+		return result.items;
+	}
+	async function convert() {
+		await clock("2026-12-26T15:00Z");
+		const [status, result] = await session.save(joe, "deals", {
+			...key(),
+			name: "Example Search",
+			owner: "joe",
+			phase: "research",
+			prospect_id: lead,
+			client: {
+				name: "Example Practice",
+				kind: "company",
+				how_found: "referral",
+			},
+		});
+		assert.equal(status, 201, JSON.stringify(result));
+		assert.ok(typeof result.deal_id === "string");
+		await clock(noon);
+		return result.deal_id;
+	}
+	async function effects() {
+		return (
+			await db.query(`select
+			(select jsonb_agg(m order by id) from weekly_review m) marks,
+			(select jsonb_agg(s order by id) from next_step s) steps,
+			(select jsonb_agg(h order by item_id) from home_mark h) snoozes,
+			(select count(*) from change) changes,
+			(select count(*) from marketing_inquiry_seen) seen,
+			(select count(*) from weekly_update) updates,
+			(select count(*) from partner_push_event) notices,
+			(select count(*) from doc_turn) turns,
+			(select count(*) from doc_judgment_job) jobs`)
+		).rows;
+	}
+	return {
+		...session,
+		lead,
+		neighbor,
+		email,
+		audit,
+		benchmark,
+		review,
+		convert,
+		get,
+		effects,
+	};
+}
+
+type ReviewFixture = Awaited<ReturnType<typeof reviewFixture>>;
+
+async function clientOutputs(
+	{ db, connectionString, writerUrl, lead, email, get }: ReviewFixture,
+	deal: string,
+) {
+	assert.ok(joeId);
+	const portal = new URL(connectionString);
+	portal.username = "engine_client_portal";
+	portal.password = "";
+	const token = randomToken(32);
+	const origin = "https://client.example.test";
+	await db.query(await readSchema("partner-auth.sql"));
+	await db.query(`
+		insert into portal_contact(party_id,email_id) values ('${lead}','${email}');
+		insert into portal_enrollment(deal_id,party_id,deal_party_role,enrolled_by) values ('${deal}','${lead}','client_contact','${joeId}')`);
+	await db.query(
+		"insert into portal_session(digest,kind,party_id,email_id,expires_at) values ($1,'client',$2,$3,now()+interval '1 day')",
+		[await tokenDigest(token), lead, email],
+	);
+	const call_id = randomUUID();
+	const env = {
+		CLIENT_PORTAL_ORIGIN: origin,
+		CLIENT_PORTAL_DATABASE: { connectionString: portal.href },
+		PARTNER_APP_ORIGIN: "https://app.example.test",
+		PORTAL_SESSION_SECRET: randomToken(32),
+		PORTAL_TURNSTILE_SITE_KEY: "example",
+		PORTAL_TURNSTILE_SECRET: "example",
+		PORTAL_SIGN_IN_LIMIT: { limit: async () => ({ success: true }) },
+		PORTAL_MAIL: { send: async () => assert.fail("unexpected portal mail") },
+	};
+	return async () => {
+		const response = await routePortal(
+			new Request(`${origin}/deals/${deal}`, {
+				headers: { cookie: `${cookieNames.client}=${token}` },
+			}),
+			env,
+			() => assert.fail("unexpected portal notification"),
+		);
+		assert.equal(response.status, 200, await response.clone().text());
+		const home = await response.json();
+		assert.partialDeepStrictEqual(home, { deal: { id: deal } });
+		const snapshot = await get("weekly-calls/partner-snapshot");
+		assert.ok(JSON.stringify(snapshot).includes(deal));
+		const copy = await nextTransaction(writerUrl, "job", async (tx) => {
+			await setNextReadViewer(tx, joeId);
+			const scope = {
+				deal_id: deal,
+				call_id,
+				viewer: joeId,
+				week_of: monday,
+				window_start: priorMonday,
+				cutoff: noon,
+			};
+			const { shared } = await readDealEvidence(tx, scope);
+			const reader = {
+				audience: "client",
+				role: "client_contact",
+				party_id: lead,
+				contact_id: lead,
+				name: "Example Lead",
+				address: "lead@example.test",
+				cc: "",
+			} as const;
+			const packet = project(
+				{ ...scope, complete: true, owner: joeId, evidence: shared.evidence },
+				reader,
+				structuredFacts(shared.evidence, [reader]),
+			);
+			assert.equal(packet.state, "verified");
+			return copyUnits(packet, {
+				reader_name: reader.name,
+				sender_name: "Joe",
+				week_of: monday,
+			});
+		});
+		return { home, snapshot, copy };
+	};
+}
+
+test("S09 Monday follows the request from prospect to client contact without changing shared or client reads", async (t) => {
+	const fixture = await reviewFixture(t);
+	const { lead, neighbor, review, get, convert, audit, benchmark, effects } =
+		fixture;
+	const before = await effects();
+	const opportunities = async () =>
+		(await get<OpportunityWeek>("opportunities/week")).practices.find(
+			(row) => row.id === lead,
+		);
+	const practice = await opportunities();
+	assert.ok(practice);
+	const prospect = await review();
+	assert.deepEqual(await review(), prospect);
+	assert.deepEqual(await effects(), before);
+	assert.deepEqual(
+		prospect.map((row) => row.party_id).sort(),
+		[lead, neighbor].sort(),
+	);
+	assert.equal(
+		prospect.find((row) => row.party_id === neighbor)?.insight,
+		undefined,
+	);
+	assert.partialDeepStrictEqual(await get(`leads/${lead}`), {
+		detail: { insight: { source_id: audit } },
+	});
+	const old = await review(joe, priorMonday);
+	assert.ok(old.some((row) => row.party_id === lead));
+	for (const row of old) assert.equal(row.insight, undefined);
+	const deal = await convert();
+	const outputs = await clientOutputs(fixture, deal);
+	const shared = await outputs();
+	const saved = await effects();
+	const converted = await review();
+	assert.equal((await opportunities())?.insight, undefined);
+	assert.deepEqual(await review(), converted);
+	assert.deepEqual(await effects(), saved);
+	assert.deepEqual(await outputs(), shared);
+	assert.deepEqual(
+		converted.map((row) => row.party_id ?? row.deal_id).sort(),
+		[deal, neighbor].sort(),
+	);
+	assert.partialDeepStrictEqual(await get(`deals/${deal}`), {
+		insight: { source_id: audit },
+	});
+	const prior = await review(joe, priorMonday);
+	assert.ok(prior.some((row) => row.deal_id === deal));
+	assert.ok(prior.some((row) => row.party_id === neighbor));
+	for (const row of prior) assert.equal(row.insight, undefined);
+	const other = await review(dell);
+	assert.ok(other.some((row) => row.deal_id === deal));
+	for (const body of [shared, other]) {
+		const text = JSON.stringify(body);
+		assert.ok(!text.includes(audit) && !text.includes(benchmark));
+		assert.doesNotMatch(text, /Lease timeline audit requested/);
+	}
+	assert.deepEqual(
+		[
+			practice.insight?.source_id,
+			prospect.find((row) => row.party_id === lead)?.insight?.source_id,
+			converted.find((row) => row.deal_id === deal)?.insight?.source_id,
+		],
+		[audit, audit, audit],
+	);
+});
+
+for (const subject of ["prospect", "deal"] as const) {
+	test(`S10 Monday refuses unsigned reads and preserves the ${subject} when the proof query fails`, async (t) => {
+		const { db, lead, request, review, audit, effects, convert } =
+			await reviewFixture(t);
+		const target = subject === "deal" ? await convert() : lead;
+		const matches = (row: ReviewRow) =>
+			(row.deal_id ?? row.party_id) === target;
+		const path = `weekly-reviews?week_of=${monday}`;
+		const signedOut = await request(joe, path, { headers: { Cookie: "" } });
+		assert.equal(signedOut.status, 401);
+		for (const response of [
+			signedOut,
+			await request({ user: "staff" }, path, {}),
+		]) {
+			const text = await response.text();
+			assert.doesNotMatch(text, /"insight"|Lease timeline audit/);
+			assert.ok(!text.includes(audit));
+		}
+		const saved = await effects();
+		const first = await review();
+		const other = await review(dell);
+		assert.ok(other.some(matches));
+		assert.ok(!JSON.stringify(other).includes(audit));
+		await db.query(
+			"revoke execute on function post_day_7(timestamptz) from public,engine_reader",
+		);
+		assert.deepEqual(
+			await review(),
+			first.map(({ insight: _proof, ...host }) => host),
+		);
+		assert.deepEqual(await effects(), saved);
+		assert.equal(first.find(matches)?.insight?.source_id, audit);
+	});
+}
