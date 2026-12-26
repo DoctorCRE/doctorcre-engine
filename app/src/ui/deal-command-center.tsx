@@ -251,6 +251,7 @@ function DealInsight({
           <details>
             <summary style={{ minBlockSize: 44, alignContent: "center", cursor: "pointer" }}>Evidence</summary>
             <p>{insight.link_reason}</p>
+            <p>Source ID · {insight.source_id}</p>
             <a
               className="v2-btn v2-btn--quiet"
               style={{ minBlockSize: 44, minInlineSize: 44 }}
