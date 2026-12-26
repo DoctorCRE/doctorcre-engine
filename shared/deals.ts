@@ -1,4 +1,5 @@
 import type { KnowledgeRevision, KnowledgeSource } from "./knowledge.ts";
+import type { RecordInsight } from "./record-insight.ts";
 import type { RadarStage } from "./territory-radar-wire.ts";
 
 export const DEAL_BOARD_VERSION = "local-deals-board.v2";
@@ -566,6 +567,7 @@ export type NextDealTimeline = DealTimeline &
 	NextDealSummary & {
 		before_deal?: DealLeadHistory;
 		radar_matches?: DealRadarMatch[];
+		insight?: RecordInsight;
 		checklist?: {
 			schema_version: string;
 			reference_guidance?: DealWorkflowGuidance[];
