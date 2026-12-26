@@ -56,6 +56,7 @@ export type OpportunityPractice = {
 	} | null;
 	suggestion: { deliverable: DeliverableName; reason: string } | null;
 	research: string[];
+	insight?: RecordInsight;
 };
 
 export type OpportunityReminder = {
@@ -93,7 +94,6 @@ export type OpportunityWeek = {
 };
 
 export type OpportunityProfile = OpportunityPractice & {
-	insight?: RecordInsight;
 	warm_paths: {
 		id: string;
 		name: string;
