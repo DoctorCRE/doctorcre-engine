@@ -864,38 +864,6 @@ function proposalTitles(
 const confirmedDeadline = (date: NextDate | null) =>
 	date?.status === "open" ? date : null;
 
-function homeTitleActivityIds(
-	followUps: readonly {
-		proposal_id: string | null;
-		what: string | null;
-		email: { activity_id: string };
-	}[],
-	holders: readonly ProposalBallHolder[],
-	viewer: string | undefined,
-	withHolders: boolean,
-) {
-	if (!withHolders)
-		return [...new Set(followUps.map(({ email }) => email.activity_id))];
-	const viewedIds = new Set(
-		holders
-			.filter(({ user_id }) => user_id === viewer)
-			.map(({ proposal_id }) => proposal_id),
-	);
-	const authorizedIds = new Set(holders.map(({ proposal_id }) => proposal_id));
-	return [
-		...new Set(
-			followUps
-				.filter(
-					({ proposal_id, what }) =>
-						!proposal_id ||
-						viewedIds.has(proposal_id) ||
-						(!what && authorizedIds.has(proposal_id)),
-				)
-				.map(({ email }) => email.activity_id),
-		),
-	];
-}
-
 async function readDealTimeline(
 	db: Transaction<DB>,
 	deal: string,
@@ -1069,12 +1037,9 @@ async function readDealTimeline(
 					})),
 				}
 			: checklist;
-	const emailActivityIds = homeTitleActivityIds(
-		email_follow_ups,
-		proposal_ball_holders,
-		userId,
-		withHolders,
-	);
+	const emailActivityIds = [
+		...new Set(email_follow_ups.map(({ email }) => email.activity_id)),
+	];
 	const cards =
 		userId && emailActivityIds.length
 			? await readHomeReviewCards(db, userId, null, true, {
