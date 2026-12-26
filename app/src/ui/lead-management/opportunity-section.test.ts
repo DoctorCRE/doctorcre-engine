@@ -123,6 +123,7 @@ const citations = [
   ["registry", registry, registry.source_id, registry.evidence.source_url],
   ["practice_change", match, "a".repeat(64), match.evidence.source_url],
   ["response", reply, reply.source_id, practice.href],
+  ["response", reply, "another-enrollment", practice.href],
 ] as const;
 function checkCitation([kind, insight, id, href]: (typeof citations)[number]) {
   test(`S09 Weekly Review folds the ${kind} citation into the practice once`, async (t) => {
@@ -147,3 +148,20 @@ function checkCitation([kind, insight, id, href]: (typeof citations)[number]) {
 }
 
 for (const citation of citations) checkCitation(citation);
+
+const distinctChanges = [
+  ["registry", registry, registry.evidence.source_url],
+  ["practice_change", match, "https://news.example.test/stories/2"],
+  ["conversation", reply, practice.href],
+] as const;
+for (const [kind, insight, href] of distinctChanges) {
+  test(`Weekly Review keeps a different ${kind} change above the practice evidence`, async (t) => {
+    const text = "Example separate change";
+    const change = { kind, id: "separate", href, on: "2026-12-27", text, label: "Example source" };
+    const document = await renderWeek(t, [], [{ ...practice, insight, changes: [change] }]);
+    const row = document.querySelector(".home-weekly-list > li");
+    assert.ok(row);
+    assert.ok(row.textContent.indexOf(text) > 0);
+    assert.ok(row.textContent.indexOf(text) < row.textContent.indexOf(insight.headline));
+  });
+}
