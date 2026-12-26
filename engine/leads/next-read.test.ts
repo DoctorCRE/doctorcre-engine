@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, type TestContext, test } from "node:test";
-import { isRecordInsight } from "../../shared/record-insight.ts";
+import {
+	isRecordInsight,
+	recordInsightOpeners,
+} from "../../shared/record-insight.ts";
 import { recordInquiry } from "../marketing/inquiries/record.ts";
 import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
@@ -909,6 +912,13 @@ function assertFiling(
 	});
 	if (kind === "public_research")
 		assert.equal(value.headline, "Possible practice match");
+	else {
+		assert.equal(
+			value.headline,
+			"Local context · Medical · Radar stage: Filed",
+		);
+		assert.equal(value.link_reason, "Market and medical use match");
+	}
 }
 
 test("S05 only the dental filing supports the story and a current practice copy outranks it", async (t) => {
@@ -926,6 +936,7 @@ test("S05 only the dental filing supports the story and a current practice copy 
 		undefined,
 	);
 	const local = await detail();
+	assert.equal(record(local).opener_prompt, recordInsightOpeners.local_context);
 	await db.query(`insert into candidate_signal(candidate_id,source_id,signal_kind,signal_date,summary,source_url,payload)
 		select c.id,'territory-radar','practice_location_added','2026-12-27',i.title,i.source_url,
 			jsonb_build_object('radar_item_id',i.id,'fingerprint',i.fingerprint,'corridor',i.corridor,'stage',i.stage)

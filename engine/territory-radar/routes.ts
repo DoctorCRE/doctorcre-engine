@@ -16,7 +16,7 @@ import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { stampNextSave } from "../next-save.ts";
 import { SaveRefusal, type WriterEnv } from "../save.ts";
-import { radarSearchTerms } from "./doc-tool.ts";
+import { radarSearchFilters } from "./doc-tool.ts";
 import {
 	type MatchInputs,
 	radarMatchInputs,
@@ -76,14 +76,6 @@ territoryRadar.onError((error, c) => {
 	return c.json({ error: "database_unavailable" }, 503);
 });
 
-function searchFilters(query: string) {
-	return radarSearchTerms({ query }).map((forms) => {
-		const patterns = forms.map((form) => `%${form}%`);
-		return sql`concat_ws(' ', i.title, i.summary, i.location_text, i.jurisdiction, i.source_name)
-			ilike any(${patterns}::text[])`;
-	});
-}
-
 async function feed(
 	tx: Transaction<DB>,
 	userId: string,
@@ -101,7 +93,7 @@ async function feed(
 		...(corridor ? [sql`i.corridor = ${corridor}`] : []),
 		...(category ? [sql`i.category = ${category}`] : []),
 		...(confidence ? [sql`i.confidence = ${confidence}`] : []),
-		...searchFilters(q ?? ""),
+		...radarSearchFilters(q ?? ""),
 	];
 	const {
 		rows: [result],

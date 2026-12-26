@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { OpportunityPractice } from "../../../../shared/opportunities.ts";
 import { publicInsightUrl } from "../../../../shared/record-insight.ts";
 import { contactLabel, createOpportunityClient, timingLabel, useLeadRead } from "../lead-management/client.ts";
@@ -19,6 +19,8 @@ function insightCitesLatestChange({ insight, changes: [change] }: OpportunityPra
   );
 }
 
+const listScroller = (list: Element | null) => list?.closest("dialog .v2-pane-body, .home-focus");
+
 export function WeeklyReview({
   client = defaultClient,
   selectFollowUp,
@@ -32,6 +34,20 @@ export function WeeklyReview({
   const { state, refresh } = useLeadRead(read);
   const [pending, setPending] = useState<string>();
   const [error, setError] = useState("");
+  const root = useRef<HTMLDivElement>(null);
+  const ready = state.kind === "ready";
+  useLayoutEffect(() => {
+    const scroller = listScroller(root.current);
+    if (!ready || !scroller) return;
+    const { weeklyScroll, ...entry } = history.state ?? {};
+    if (weeklyScroll === undefined) return;
+    scroller.scrollTop = weeklyScroll;
+    history.replaceState(entry, "");
+  }, [ready]);
+  function rememberPlace() {
+    rememberSelection?.();
+    history.replaceState({ ...history.state, weeklyScroll: listScroller(root.current)?.scrollTop }, "");
+  }
   async function mark(row: OpportunityPractice, week: string) {
     setPending(row.id);
     setError("");
@@ -56,7 +72,7 @@ export function WeeklyReview({
     );
   const { practices, check_ins = [], follow_ups, replies, prepared, unavailable, week_of } = state.data;
   return (
-    <div className="home-weekly-review">
+    <div ref={root} className="home-weekly-review">
       <h3>Practices to review</h3>
       {error && <p role="alert">{error}</p>}
       {unavailable.includes("practices") ? (
@@ -68,7 +84,7 @@ export function WeeklyReview({
               <a
                 href={practice.href}
                 onClick={(event) => {
-                  if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) rememberSelection?.();
+                  if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) rememberPlace();
                 }}
               >
                 {practice.name}

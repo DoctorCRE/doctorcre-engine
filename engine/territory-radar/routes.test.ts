@@ -453,8 +453,8 @@ test("partner feed, state and snapshot share the week and keep partner choices p
 			'filed', 1, entry.confidence, entry.relevance, entry.title, 'Office site plan',
 			'https://records.example.test/example', 'Example County', case when entry.letter = 'e' then '2027-01-04T02:05Z'::timestamptz else '2027-01-04T02:10:00.123456Z' end, now()
 		from posted cross join (values
-			('${item}'::uuid, 'a', 'pensacola', 'medical', 'official', 80, 'Clinic on First Road'),
-			('${second}'::uuid, 'b', 'mobile', 'office', 'reported', 30, 'Example Tower'),
+			('${item}'::uuid, 'a', 'pensacola', 'medical', 'official', 80, 'Baker''s Clinic on First Road'),
+			('${second}'::uuid, 'b', 'mobile', 'office', 'reported', 30, 'Harper’s Example Tower'),
 			(gen_random_uuid(), 'c', 'mobile', 'office', 'reported', 100, 'Hospital football standouts'),
 			(gen_random_uuid(), 'd', 'mobile', 'office', 'reported', 0, 'Clinic expansion'),
 			(gen_random_uuid(), 'e', 'pensacola', 'office', 'reported', 100, 'Hospital basketball standouts')
@@ -507,6 +507,20 @@ test("partner feed, state and snapshot share the week and keep partner choices p
 			filter,
 		);
 	}
+	for (const [name, match] of [
+		["Baker", item],
+		["Harper", second],
+	] as const)
+		for (const query of [`${name}'s`, `${name}’s`, `${name}s`]) {
+			const { items } = await (
+				await get(`${feed}?q=${encodeURIComponent(query)}`)
+			).json<RadarFeed>();
+			assert.deepEqual(
+				items.map(({ id }) => id),
+				[match],
+				query,
+			);
+		}
 	for (const [path, error] of [
 		[`${feed}?limit=101`, "invalid_query"],
 		[`${feed}?before=invalid`, "invalid_query"],
@@ -615,7 +629,7 @@ test("partner feed, state and snapshot share the week and keep partner choices p
 	const other = await (
 		await get(`${feed}/snapshot?week_of=2027-01-04`, "example_b")
 	).json<RadarSnapshot>();
-	assert.equal(other.top[0]?.title, "Clinic on First Road");
+	assert.equal(other.top[0]?.title, "Baker's Clinic on First Road");
 	assert.equal(other.top[0]?.my_state, null);
 	await db.query(
 		"update territory_radar_item set relevance = 0 where id = $1",

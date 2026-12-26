@@ -121,7 +121,8 @@ function monitor(page: Page) {
   });
   page.on("request", (request) => {
     const path = new URL(request.url()).pathname;
-    requests.push(path);
+    // The App shell loads its own scripts in the background at any moment.
+    if (request.resourceType() !== "script") requests.push(path);
     if (request.method() === "GET" || request.method() === "HEAD") return;
     if (path === "/mcp") {
       const name = request.postDataJSON()?.params?.name;
@@ -158,6 +159,16 @@ async function noInsight(host: Locator) {
   await expect(host).not.toContainText(inquiry.opener_prompt);
 }
 
+// A disclosure triangle takes up space before the label; without one the label starts at the edge.
+async function showsTriangle(summary: Locator) {
+  const inset = await summary.evaluate((node) => {
+    const label = document.createRange();
+    label.selectNodeContents(node);
+    return label.getBoundingClientRect().left - node.getBoundingClientRect().left;
+  });
+  assert.ok(inset >= 8, `Evidence label starts ${inset}px in`);
+}
+
 async function inspect(page: Page, host: Locator, requests: string[], winner: typeof inquiry | typeof longSource) {
   await expect(host.getByText(winner.headline, { exact: false })).toBeVisible();
   const summary = evidence(host);
@@ -170,6 +181,7 @@ async function inspect(page: Page, host: Locator, requests: string[], winner: ty
   const box = await summary.boundingBox();
   const phone = (page.viewportSize()?.width ?? 0) <= 728;
   if (phone) assert.ok(box && box.width >= 44 && box.height >= 44, JSON.stringify(box));
+  await showsTriangle(summary);
   const start = requests.length;
   await summary.focus();
   await page.keyboard.press("Enter");
@@ -683,6 +695,14 @@ async function checkMonday(t: TestContext, width: number, theme: "light" | "dark
   await noInsight(review.filter({ hasText: "Example Malformed" }));
   await noInsight(review.filter({ hasText: "Example Older" }));
   await check();
+  if (width <= 728) {
+    const links = page.locator("#mondayReview").getByRole("link", { name: /^(?:← Back to deals|Example .*)$/ });
+    await expect(links).toHaveCount(items.length + 1);
+    for (const link of await links.all()) {
+      const box = await link.boundingBox();
+      assert.ok(box && box.width >= 44 && box.height >= 44, `${await link.textContent()}: ${JSON.stringify(box)}`);
+    }
+  }
   assert.equal(await evidence(row).count(), 1);
   assert.equal((await page.locator("#mondayReview").textContent())?.split(clientRequest.source_id).length, 2);
   assert.equal((await row.textContent())?.split(inquiry.headline).length, 2);

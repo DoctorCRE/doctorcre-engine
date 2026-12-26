@@ -1304,7 +1304,7 @@ function Inbox({
     if (weeklyReview?.id !== weeklyMoveId || weeklyReview.actor !== actor) return;
     history.replaceState(entry, "");
     setMoveId(weeklyMoveId);
-    setSheetOpen(false);
+    setSheetOpen(matchMedia(TOUCH_LAYOUT).matches);
     root.current
       ?.querySelector<HTMLElement>(`[data-inbox-row="${CSS.escape(weeklyMoveId)}"] .home-move-row`)
       ?.focus({ preventScroll: true });

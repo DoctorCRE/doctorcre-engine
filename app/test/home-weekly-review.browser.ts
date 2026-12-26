@@ -575,9 +575,10 @@ describe("test/home-weekly-review.browser.ts", () => {
         const returnToWeekly = async () => {
           await page.goBack();
           await expect(weeklyRow).toHaveAttribute("aria-pressed", "true");
-          await expect(weeklyRow).toBeFocused();
-          await page.keyboard.press("Enter");
           await expect(weekly.getByRole("heading", { name: "Practices to review" })).toBeVisible();
+          await close(weekly);
+          await expect(weeklyRow).toBeFocused();
+          if (phone) await openWeekly();
         };
         await expect(opportunity).toContainText("Willingness unconfirmed");
         await profileTargets([/Filed call/, /Lead lease estimate/, /Pine Lantern Dental Supply/]);
@@ -709,6 +710,65 @@ describe("test/home-weekly-review.browser.ts", () => {
         await expect(weeklyRow).toHaveCount(0);
       });
     }
+  for (const width of [1440, 820, 390])
+    test(`Back from a practice restores the Weekly opportunities place at ${width}px`, async (t) => {
+      const phone = width === 390;
+      const { page, open, state } = await dashboard(t, width, "light", "America/Chicago");
+      await page.setViewportSize({ width, height: phone ? 844 : 900 });
+      state.items = [];
+      await useOpportunityPages(page);
+      const practices = Array.from({ length: 40 }, (_, n) =>
+        practice(200 + n, `Example Practice ${n + 1}`, "possible", "reachable"),
+      );
+      const answer: OpportunityWeek = {
+        contract: "opportunity-week.v1",
+        week_of: week,
+        practices,
+        check_ins: [],
+        follow_ups: [],
+        prepared: [],
+        replies: [],
+        unavailable: [],
+      };
+      let leaving = false;
+      await page.route("**/api/engine/opportunities/**", (route) =>
+        leaving ? undefined : route.fulfill({ json: answer }),
+      );
+      const weeklyRow = page.locator(".home-move-row").filter({ hasText: "Weekly opportunities" });
+      const sheet = page.getByRole("dialog", { name: "Weekly opportunities", exact: true });
+      const link = page.getByRole("link", { name: "Example Practice 30", exact: true });
+      const top = () => link.evaluate((node) => Math.round(node.getBoundingClientRect().top));
+
+      await open("/?mode=live");
+      await weeklyRow.press("Enter");
+      await link.scrollIntoViewIfNeeded();
+      await animationsSettled(page);
+      const place = await top();
+      // A tablet can report a layout change while the page it is leaving is still open.
+      leaving = true;
+      await page.evaluate(() => addEventListener("click", (event) => event.preventDefault(), { once: true }));
+      await link.click();
+      for (const next of [phone ? 1440 : 390, width]) {
+        await page.setViewportSize({ width: next, height: phone ? 844 : 900 });
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      }
+      await page.evaluate((href) => location.assign(href), `/leads/${id(229)}`);
+      await expect(page).toHaveURL(new RegExp(`/leads/${id(229)}`));
+      leaving = false;
+      await page.goBack();
+      await expect(weeklyRow).toHaveAttribute("aria-pressed", "true");
+      await expect(sheet).toHaveCount(phone ? 1 : 0);
+      await expect(link).toBeInViewport();
+      await expect.poll(top).toBe(place);
+
+      if (!phone) return;
+      await sheet.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(weeklyRow).toBeFocused();
+      await weeklyRow.press("Enter");
+      await expect(link).toBeVisible();
+      await animationsSettled(page);
+      await expect(link).not.toBeInViewport();
+    });
   for (const refusal of ["version_conflict", "open_step_exists"]) {
     test(`Home reviews and replaces a different lead action after ${refusal}`, async (t) => {
       const { page, open, state } = await dashboard(t, 1440, "light", "America/Chicago");

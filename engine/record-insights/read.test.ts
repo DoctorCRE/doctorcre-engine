@@ -7,10 +7,15 @@ import {
 	insightSubjectKey,
 	isRecordInsight,
 } from "../../shared/record-insight.ts";
+import type {
+	RadarCategory,
+	RadarStage,
+} from "../../shared/territory-radar.ts";
 import { recordInquiry } from "../marketing/inquiries/record.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
+import { buildLocalContextInsights } from "./radar.ts";
 import { readRecordInsights } from "./read.ts";
 
 const asOf = "2026-12-28T18:00:00Z";
@@ -598,4 +603,93 @@ test("one and 400 eligible leads with evidence use the same statement count", as
 		const one = await count([lead]);
 		assert.equal(await count([...rows.map((row) => row.party_id), lead]), one);
 	});
+});
+
+function dentistryContext(
+	category: RadarCategory,
+	{
+		summary = "Permitted use: Dental.",
+		market = true,
+		due = false,
+		stage = "under_construction",
+	}: {
+		summary?: string;
+		market?: boolean;
+		due?: boolean;
+		stage?: RadarStage;
+	} = {},
+) {
+	const [candidate] = buildLocalContextInsights(
+		{
+			needs: [
+				{
+					id: lead,
+					name: contact.name,
+					kind: "lead",
+					market_id: market ? neighbor : null,
+					market_name: market ? "Example Inlet" : null,
+					places: ["Pensacola"],
+					use: "Dentistry",
+					due: due ? "2027-12-31" : null,
+					segment: null,
+				},
+			],
+			signals: [
+				{
+					id: post,
+					story_key: "a".repeat(64),
+					corridor: "pensacola",
+					market_id: market ? neighbor : null,
+					category,
+					stage,
+					confidence: "reported",
+					title: "Example weekly development digest",
+					summary: due ? `${summary} Delivery 2027-06-01.` : summary,
+					source_name: "Example News",
+					source_url: "https://news.example.test/digest",
+					published_at: "2026-12-20T15:00:00Z",
+					detected_at: "2026-12-20T16:00:00Z",
+				},
+			],
+		},
+		asOf,
+		"2026-11-29",
+		"2026-12-28",
+	);
+	return (
+		candidate && [candidate.insight.headline, candidate.insight.link_reason]
+	);
+}
+
+test("a digest of unrelated headlines shows Radar's category and stage apart, never as one project", () => {
+	const summary = "Hospital appoints director. Footbridge under construction.";
+	const headline = "Local context · Medical · Radar stage: Under construction";
+	for (const [place, reason] of [
+		[{ market: true }, "Market and medical use match"],
+		[{ market: false }, "Corridor and medical use match"],
+		[{ market: true, due: true }, "Market, medical use, and timing match"],
+	] as const)
+		assert.deepEqual(dentistryContext("medical", { summary, ...place }), [
+			headline,
+			reason,
+		]);
+});
+
+test("local context names the story's own category and never one it lacks", () => {
+	for (const [category, label, use] of [
+		["retail", "Retail", "retail use"],
+		["office", "Office", "office use"],
+		["industrial", "Industrial", "industrial use"],
+		["mixed_use", "Mixed use", "mixed use"],
+		["infrastructure", "Roads and utilities", "compatible use"],
+		["other", "Other", "compatible use"],
+	] as const)
+		assert.deepEqual(dentistryContext(category), [
+			`Local context · ${label} · Radar stage: Under construction`,
+			`Market and ${use} match`,
+		]);
+});
+
+test("a recorded land sale is not local context", () => {
+	assert.equal(dentistryContext("medical", { stage: "land_sold" }), undefined);
 });

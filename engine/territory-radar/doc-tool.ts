@@ -35,6 +35,16 @@ export function radarSearchTerms({ query }: { query: string }): string[][] {
 		.map((word) => streetForms.find((forms) => forms.includes(word)) ?? [word]);
 }
 
+/** One predicate per term, against item alias `i`, with apostrophes dropped on both sides. */
+export function radarSearchFilters(query: string) {
+	return radarSearchTerms({ query }).map((forms) => {
+		const patterns = forms.map((form) => `%${form}%`);
+		return sql`translate(
+			concat_ws(' ', i.title, i.summary, i.location_text, i.jurisdiction, i.source_name), '''’', ''
+		) ilike any(${patterns}::text[])`;
+	});
+}
+
 export const radarSearchInput = z.strictObject({
 	query: z.string(),
 	corridor: z.enum(RADAR_CORRIDORS.map(({ corridor }) => corridor)).optional(),
@@ -48,10 +58,7 @@ export async function searchTerritoryRadar(
 	partnerId: string,
 	input: z.infer<typeof radarSearchInput>,
 ): Promise<RadarItem[]> {
-	const { corridor, category, since_days, limit } = input;
-	const terms = radarSearchTerms(input).map((forms) =>
-		forms.map((form) => `%${form}%`),
-	);
+	const { query, corridor, category, since_days, limit } = input;
 	const { rows } = await sql<RadarItem>`
 		select i.id, i.story_key, i.source_id, i.source_name, i.source_url, i.corridor,
 			i.market_id, i.jurisdiction, i.category, i.stage, i.previous_stage,
@@ -64,11 +71,7 @@ export async function searchTerritoryRadar(
 			${corridor ? sql`and i.corridor = ${corridor}` : sql``}
 			${category ? sql`and i.category = ${category}` : sql``}
 			${sql.join(
-				terms.map(
-					(patterns) => sql`and
-				concat_ws(' ', i.title, i.summary, i.location_text, i.jurisdiction, i.source_name)
-					ilike any(${patterns}::text[])`,
-				),
+				radarSearchFilters(query).map((filter) => sql`and ${filter}`),
 				sql` `,
 			)}
 		order by i.detected_at desc, i.id desc

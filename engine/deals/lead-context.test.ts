@@ -586,6 +586,8 @@ function expectFiling(host: NextDealTimeline) {
 	assert.partialDeepStrictEqual(host.insight, {
 		kind: "local_context",
 		source_id: filing,
+		headline: "Local context · Medical · Radar stage: Filed",
+		link_reason: "Market and medical use match",
 		date_basis: "published",
 		evidence: {
 			radar_item_id: filing,
