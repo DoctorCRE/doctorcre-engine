@@ -152,6 +152,34 @@ test("Deals has no Today drawer and never scrolls the page sideways", async (t) 
   assert.equal((await sidewaysFit(page)).page, true, "the page itself never scrolls sideways");
 });
 
+for (const theme of ["light", "dark"] as const)
+  test(`on a touch tablet Deals has one selected pill border and flat rows in ${theme}`, async (t) => {
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({
+      viewport: { width: 820, height: 1180 },
+      hasTouch: true,
+      isMobile: true,
+      colorScheme: theme,
+      reducedMotion: "reduce",
+    });
+    await page.addInitScript((theme) => localStorage.setItem("dealroom-theme", theme), theme);
+    const server = await openBoard(page);
+    t.after(() => server.close());
+    assert.equal(await page.evaluate(() => matchMedia("(pointer: coarse)").matches), true);
+    const local = page
+      .getByRole("navigation", { name: "Deals pages" })
+      .getByRole("link", { name: "Local", exact: true });
+    const all = page.locator("#dealsBoardControls").getByRole("button", { name: "All", exact: true });
+    for (const pill of [local, all]) {
+      await expect(pill).toHaveCSS("box-shadow", "none");
+      assert.match(await pill.evaluate((el) => getComputedStyle(el, "::before").boxShadow), /inset/);
+    }
+    const row = page.locator(".kanban-column[data-column] .kanban-card:not(.is-selected)").first();
+    await expect(row).toHaveCSS("box-shadow", "none");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+  });
+
 test("on a computer the board fills one screen and each lane scrolls its own cards", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());

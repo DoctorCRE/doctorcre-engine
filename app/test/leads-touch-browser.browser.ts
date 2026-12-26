@@ -1,10 +1,50 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { expect } from "@playwright/test";
+import { recordInsightExamples } from "../../shared/record-insight.ts";
 import { chromium, pausedClock } from "./browser-harness.ts";
 import { routeLeads } from "./leads-browser-fixture.ts";
-import { workspace } from "./leads-workspace-fixture.ts";
+import { detail, workspace } from "./leads-workspace-fixture.ts";
 import { required } from "./test-values.ts";
+
+test("the phone Leads sheet gives Evidence a marker and styles the Add step button and Repeat menu", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  await routeLeads(page, {
+    engineSignIn: true,
+    getDetail: (row) => ({ ...detail(row), insight: recordInsightExamples.inquiry }),
+  });
+  await page.route("**/api/engine/home/inbox*", (route) =>
+    route.fulfill({ json: { schema_version: "home-inbox.v5", truncated: false, items: [] } }),
+  );
+  await page.goto("http://localhost/leads?mode=live");
+  await page.locator("#leadBoard .lead-open").first().click();
+  const sheet = page.locator("#leadDetail[open]");
+  const evidence = sheet.locator("summary").filter({ hasText: /^Evidence$/ });
+  await expect(evidence).toHaveCSS("display", "list-item");
+  await expect(evidence).toHaveCSS("list-style-type", "disclosure-closed");
+  const box = await evidence.boundingBox();
+  assert.ok(box && box.height >= 44);
+  await evidence.press("Enter");
+  await expect(evidence).toHaveCSS("list-style-type", "disclosure-open");
+
+  const addStep = sheet.locator("summary").filter({ hasText: /^Add step$/ });
+  await t.test("Add step is a centered button without a triangle", async () => {
+    await expect(addStep).toHaveCSS("display", "inline-flex");
+    await expect(addStep).toHaveCSS("list-style-type", "none");
+  });
+  await t.test("Repeat has an App field border and a full touch target", async () => {
+    await addStep.click();
+    const repeat = sheet.getByLabel("Repeat", { exact: true });
+    const style = await repeat.evaluate((el) => {
+      const field = getComputedStyle(el);
+      return { radius: parseFloat(field.borderTopLeftRadius), height: el.getBoundingClientRect().height };
+    });
+    assert.ok(style.radius > 0 && style.height >= 44, JSON.stringify(style));
+  });
+});
 
 for (const width of [320, 390])
   test(`Slice A market filters and lead rows have separate 44px phone targets at ${width}`, async (t) => {

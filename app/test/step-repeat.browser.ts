@@ -36,13 +36,20 @@ const session = { actor: { slug: "joe" }, csrf_token: "synthetic-csrf" };
 
 for (const [width, height] of [
   [1440, 900],
+  [820, 1180],
   [390, 844],
 ] as const)
   for (const theme of ["light", "dark"] as const)
     test(`Repeat step editors and direct Undo at ${width}x${height} in ${theme}`, async (t) => {
       const browser = await chromium.launch();
       t.after(() => browser.close());
-      const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce" });
+      const touch = width < 1024;
+      const page = await browser.newPage({
+        viewport: { width, height },
+        hasTouch: touch,
+        isMobile: touch,
+        reducedMotion: "reduce",
+      });
       page.setDefaultTimeout(5000);
       await page.clock.setFixedTime(new Date("2026-11-25T17:00:00Z"));
       await page.addInitScript(
@@ -232,9 +239,50 @@ for (const [width, height] of [
                 .getByRole("heading", { name: screen === "clients" ? "Demo Practice 01" : "Demo Partner 01" })
                 .waitFor();
             await openEditor();
-            await panel.getByText("Add step", { exact: true }).click();
+            const addStep = panel.getByText("Add step", { exact: true });
+            if (screen === "clients" || screen === "vendors") {
+              await expect(addStep).toHaveCSS("display", "list-item");
+              await expect(addStep).toHaveCSS("list-style-type", "disclosure-closed");
+              if (touch) {
+                await addStep.scrollIntoViewIfNeeded();
+                assert.ok(((await addStep.boundingBox())?.height ?? 0) >= 44);
+              }
+            }
+            await addStep.click();
             const repeat = panel.getByLabel("Repeat", { exact: true });
+            if (screen === "deals")
+              assert.ok(
+                await repeat.evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius) > 0),
+                "the Deal Repeat menu uses a styled field",
+              );
             if (screen !== "deals") {
+              assert.match(await repeat.locator("..").evaluate((el) => getComputedStyle(el).display), /^(grid|flex)$/);
+              for (const label of ["Your next step", "Next date", "Repeat"]) {
+                const field = panel.getByLabel(label, { exact: true });
+                const layout = await field.evaluate((el) => {
+                  if (
+                    !(
+                      el instanceof HTMLInputElement ||
+                      el instanceof HTMLSelectElement ||
+                      el instanceof HTMLTextAreaElement
+                    )
+                  )
+                    throw Error("Expected a step field");
+                  const text = el.labels?.[0]?.firstChild;
+                  if (!text) throw Error("Missing field label text");
+                  const range = document.createRange();
+                  range.selectNodeContents(text);
+                  const box = el.getBoundingClientRect();
+                  return {
+                    gap: box.top - range.getBoundingClientRect().bottom,
+                    height: box.height,
+                    radius: parseFloat(getComputedStyle(el).borderTopLeftRadius),
+                  };
+                });
+                assert.ok(layout.gap >= 2, `${label} sits above its field`);
+                assert.ok(layout.radius > 0, `${label} has a styled field`);
+                if (touch) assert.ok(layout.height >= 44, `${label} has a full touch target`);
+              }
               assert.equal(await repeat.getAttribute("id"), `party-repeat-${party}`);
               assert.equal(
                 await panel.getByLabel("Your next step", { exact: true }).getAttribute("maxlength"),

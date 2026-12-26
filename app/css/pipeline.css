@@ -89,7 +89,7 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
 .kanban-card.v2-card { display: block; flex: none; padding: var(--space-2) var(--space-2) var(--space-2); border: 0; border-radius: var(--radius-2); background-color: var(--bg-raised); cursor: pointer; }
 .kanban-card.v2-card:not(:hover, :active, .is-selected) { box-shadow: inset 0 0 0 1px var(--card-edge); }
 .kanban-card.v2-card:is(:active, [data-preview-state="active"]) { box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--card-pressed); }
-@media (min-width: 761px) {
+@media (min-width: 761px) and (not ((hover: none) and (pointer: coarse) and (max-width: 1023px))) {
   body.dealroom-page:not(.workspace-open) #appSheet:has(#kanban:not([hidden])) > .app-layout-topbar { padding-block-start: 2px; }
   :is(.deals-header > .deals-tabs, #dealsBoardControls > .v2-segmented) { padding: 2px; background-color: color-mix(in srgb, var(--fg-1) 7%, transparent); }
   #dealsBoardControls > .v2-segmented .v2-segment { min-block-size: var(--touch); border-radius: var(--radius-1); }
