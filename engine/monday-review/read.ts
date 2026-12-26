@@ -1,5 +1,9 @@
 import { Hono } from "hono";
 import { type Expression, sql, type Transaction } from "kysely";
+import {
+	type InsightSubject,
+	insightSubjectKey,
+} from "../../shared/record-insight.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
 import { attempt } from "../calendar/snapshot.ts";
 import { isCalendarDate } from "../calendar-date.ts";
@@ -18,9 +22,11 @@ import {
 	reviewWeekEnd,
 	selectReviewDeals,
 } from "../ontology/open-deals.ts";
+import { centralWeek } from "../opportunities/timing.ts";
 import { isOpenOrdinaryUnlinkedCallStep } from "../ordinary-step.ts";
 import { type FollowUp, prospectQuery, titled } from "../prospects/read.ts";
 import type { DatabaseEnv } from "../reader.ts";
+import { readRecordInsights } from "../record-insights/read.ts";
 import { readRelationshipOutcomes } from "../relationships/next-network-outcomes.ts";
 
 export const isMonday = (day: unknown): day is string =>
@@ -323,8 +329,28 @@ export const mondayReviewReads = new Hono<DatabaseEnv>().get(
 				c,
 				new Refusal(400, "invalid_field_value", { fields: ["week_of"] }),
 			);
-		return answerNextRead(c, "read-weekly-reviews", async (db) => {
+		const asOf = new Date().toISOString();
+		return answerNextRead(c, "read-weekly-reviews", async (db, viewer) => {
 			const review = await readReview(db, week);
+			if (week === centralWeek(asOf)) {
+				const rows = review.items.map((item) => {
+					const subject: InsightSubject =
+						"deal_id" in item
+							? { kind: "deal", id: item.deal_id }
+							: { kind: "lead", id: item.party_id };
+					return { item, subject };
+				});
+				const insights = await readRecordInsights(
+					db,
+					viewer,
+					rows.map(({ subject }) => subject),
+					asOf,
+				);
+				review.items = rows.map(({ item, subject }) => {
+					const insight = insights.get(insightSubjectKey(subject));
+					return insight ? { ...item, insight } : item;
+				});
+			}
 			const day = await readOpenDealsDay(db);
 			if (week !== day.monday) return review;
 
