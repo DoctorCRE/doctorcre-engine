@@ -260,7 +260,7 @@ function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () =
           {organic.inquiries && <InquiryTotals results={organic.inquiries} />}
         </div>
       </div>
-      <p className="marketing-muted">{stageEstimateNote}</p>
+      {ads.length > 0 && <p className="marketing-muted">{stageEstimateNote}</p>}
       {ads.length > 0 && (
         <ul className="marketing-rows" aria-label="Ad results">
           {ads.map((ad) => (

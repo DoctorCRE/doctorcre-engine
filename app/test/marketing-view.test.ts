@@ -591,6 +591,7 @@ test("the Scorecard counts one-week numbers in plain words and drops the writing
   assert.ok(view.texts("dd").includes("Not enough numbers yet"), view.text);
   assert.doesNotMatch(view.text, /day-7|AI writing check/i);
   assert.match(view.text, /No budget set/);
+  assert.doesNotMatch(view.text, /Stage estimates include/, "no ads, so no footnote");
 });
 
 test("the Scorecard lists no cold audiences", async () => {
