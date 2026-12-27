@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { expect, type Page, type Route, type WebSocketRoute } from "@playwright/test";
+import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import { chromium } from "./browser-harness.ts";
 import { ownedFixtureServer } from "./fixture-probe.ts";
-import { homeReminderDashboard } from "./fixtures/home-reminder.ts";
+import { homeReminder, homeReminderDashboard } from "./fixtures/home-reminder.ts";
 import { dashboard, dashboardOf, id, useHomeSectionsArtifact as prepareHome, step } from "./home-sections-fixture.ts";
 
 prepareHome();
@@ -484,22 +485,41 @@ test("the standalone Inbox refuses a non-Engine snapshot and reports no badge co
 
 const homeBootPath = "/api/engine/home/boot";
 const homeInboxPath = "/api/engine/home/inbox";
+const homeOrigin = "https://app.doctorcre.com";
+const homeUrl = `${homeOrigin}/`;
+const isBoot = (message: { url(): string }) => new URL(message.url()).pathname === homeBootPath;
+let bootAssets: ReturnType<typeof appAssetSnapshot> | undefined;
 
-// Opens Home on the reviewed host, so it boots live with Engine boot reads, and counts the boot and dashboard reads.
+async function openBeforeInbox(page: Page, bootEvent: "request" | "response") {
+  const releaseInbox = await hold(page, "**/js/ui-inbox.generated.js{,?v=*}");
+  try {
+    await Promise.all([
+      bootEvent === "request" ? page.waitForRequest(isBoot) : page.waitForResponse(isBoot),
+      page.goto(homeUrl, { waitUntil: "commit" }),
+    ]);
+  } finally {
+    releaseInbox();
+  }
+}
+
 async function openBootedHome(
   t: test.TestContext,
   boot: (route: Route) => Promise<unknown>,
-  inboxHeld: Promise<void>,
   viewport = { width: 1440, height: 900 },
 ) {
+  bootAssets ??= appAssetSnapshot();
+  const assets = await bootAssets;
+  const workspace = assets.get("/workspace.html");
+  assert.ok(workspace);
+  const home = workspace.body
+    .toString()
+    .replace("<html ", '<html data-home-boot data-home-today-from-engine data-partner-sign-in="engine" ');
   const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const server = await ownedFixtureServer();
-  t.after(() => server.close());
   const routed = await browser.newRoutedPage({
     viewport,
     isMobile: viewport.width < 600,
     hasTouch: viewport.width < 600,
+    serviceWorkers: "block",
   });
   const { page } = routed;
   t.after(async () => {
@@ -508,6 +528,11 @@ async function openBootedHome(
   });
   const hits = { boot: 0, dashboard: 0 };
   const errors: string[] = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname === homeBootPath) hits.boot++;
+    if (pathname === homeInboxPath) hits.dashboard++;
+  });
   page.on("pageerror", (error) => errors.push(error.message));
   await page.addInitScript(() =>
     addEventListener("unhandledrejection", (event) => console.error(`unhandled rejection ${String(event.reason)}`)),
@@ -515,36 +540,19 @@ async function openBootedHome(
   page.on("console", (message) => {
     if (message.text().startsWith("unhandled rejection")) errors.push(message.text());
   });
-  await page.route("https://app.doctorcre.com/**", async (route) => {
-    const request = route.request();
-    const url = new URL(request.url());
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== homeOrigin) return route.abort();
+    if (url.pathname === "/") return route.fulfill({ contentType: workspace.contentType, body: home });
     if (url.pathname === "/auth/session")
       return route.fulfill({
         headers: { "x-doctorcre-partner-sign-in": "engine" },
         json: { actor: { slug: "joe" }, csrf_token: "synthetic" },
       });
-    if (url.pathname === homeBootPath) {
-      hits.boot++;
-      return boot(route);
-    }
-    if (url.pathname === homeInboxPath) {
-      hits.dashboard++;
-      return route.fulfill({ json: homeReminderDashboard });
-    }
-    if (url.pathname === "/js/ui-inbox.generated.js") await inboxHeld;
-    const response = await fetch(`${server.origin}${url.pathname}${url.search}`, {
-      method: request.method(),
-      body: request.postData(),
-      headers: { "content-type": request.headers()["content-type"] ?? "application/json" },
-    });
-    const headers = Object.fromEntries(response.headers);
-    if (url.pathname !== "/")
-      return route.fulfill({ status: response.status, headers, body: Buffer.from(await response.arrayBuffer()) });
-    const body = (await response.text()).replace(
-      "<html ",
-      '<html data-home-boot data-home-today-from-engine data-partner-sign-in="engine" ',
-    );
-    return route.fulfill({ status: response.status, headers, body });
+    if (url.pathname === homeBootPath) return boot(route);
+    if (url.pathname === homeInboxPath) return route.fulfill({ json: homeReminderDashboard });
+    const asset = assets.get(url.pathname);
+    return asset ? route.fulfill(asset) : route.fulfill({ status: 404, body: "" });
   });
   return { page, hits, errors };
 }
@@ -554,22 +562,12 @@ const bootedDashboard = () => ({
 });
 
 test("Home starts its one boot read while its page scripts download, and a reload reads it fresh", async (t) => {
-  let bootStarted = () => {};
-  const started = new Promise<void>((resolve) => {
-    bootStarted = resolve;
-  });
-  const { page, hits, errors } = await openBootedHome(
-    t,
-    (route) => {
-      bootStarted();
-      return route.fulfill({ json: bootedDashboard() });
-    },
-    started,
-  );
-  await page.goto("https://app.doctorcre.com/");
+  const { page, hits, errors } = await openBootedHome(t, (route) => route.fulfill({ json: bootedDashboard() }));
+  await openBeforeInbox(page, "request");
   await page.locator("#homeRoot[data-home-ready]").waitFor();
+  await expect(moveTitles(page).first()).toHaveText(homeReminder.title);
   assert.deepEqual(hits, { boot: 1, dashboard: 0 }, "the boot read answers Home's dashboard once");
-  await page.reload();
+  await page.reload({ waitUntil: "commit" });
   await page.locator("#homeRoot[data-home-ready]").waitFor();
   assert.deepEqual(hits, { boot: 2, dashboard: 0 }, "a reload starts a fresh boot read");
   assert.deepEqual(errors, []);
@@ -586,70 +584,46 @@ test("Phone Home consumes one streamed boot request without retrying or aborting
             .map(([path, body]) => JSON.stringify({ path, body }))
             .join("\n") + "\n",
       }),
-    Promise.resolve(),
     { width: 390, height: 844 },
   );
-  const isBoot = (request: { url(): string }) => new URL(request.url()).pathname === homeBootPath;
   const failures: (string | undefined)[] = [];
   page.on("requestfailed", (request) => {
     if (isBoot(request)) failures.push(request.failure()?.errorText);
   });
-  const finished = page.waitForEvent("requestfinished", isBoot);
-  await page.goto("https://app.doctorcre.com/");
+  await Promise.all([page.waitForEvent("requestfinished", isBoot), page.goto(homeUrl, { waitUntil: "commit" })]);
   await page.locator("#homeRoot[data-home-ready]").waitFor();
-  await finished;
   assert.deepEqual(hits, { boot: 1, dashboard: 0 });
   assert.deepEqual(failures, []);
 });
 
 test("a boot read that fails before Home's scripts arrive leaves Home reading its dashboard directly", async (t) => {
-  let bootAnswered = () => {};
-  const answered = new Promise<void>((resolve) => {
-    bootAnswered = resolve;
-  });
-  const { page, hits, errors } = await openBootedHome(
-    t,
-    async (route) => {
-      await route.fulfill({ status: 500, json: { error: "database_unavailable" } });
-      bootAnswered();
-    },
-    answered,
+  const { page, hits, errors } = await openBootedHome(t, (route) =>
+    route.fulfill({ status: 500, json: { error: "database_unavailable" } }),
   );
-  await page.goto("https://app.doctorcre.com/");
+  await openBeforeInbox(page, "response");
   await page.locator("#homeRoot[data-home-ready]").waitFor();
   assert.deepEqual(hits, { boot: 1, dashboard: 1 });
   assert.deepEqual(errors, []);
 });
 
 test("a boot read refused for an ended session before Home's scripts arrive ends the session cleanly", async (t) => {
-  let bootAnswered = () => {};
-  const answered = new Promise<void>((resolve) => {
-    bootAnswered = resolve;
-  });
-  const { page, hits, errors } = await openBootedHome(
-    t,
-    async (route) => {
-      await route.fulfill({ status: 401, json: { error: "unauthenticated" } });
-      bootAnswered();
-    },
-    answered,
+  const { page, hits, errors } = await openBootedHome(t, (route) =>
+    route.fulfill({ status: 401, json: { error: "unauthenticated" } }),
   );
-  await page.goto("https://app.doctorcre.com/");
+  await openBeforeInbox(page, "response");
+  await page.waitForURL("**/public-shell/session-ended.html**", { waitUntil: "commit" });
   await page.getByRole("heading", { name: "Session ended" }).waitFor();
-  await page.waitForLoadState("networkidle");
   assert.deepEqual(hits, { boot: 1, dashboard: 0 });
   assert.deepEqual(errors, []);
 });
 
 test("Home opening on Deals starts no boot read", async (t) => {
-  const { page, hits } = await openBootedHome(
-    t,
-    (route) => route.fulfill({ json: bootedDashboard() }),
-    Promise.resolve(),
-  );
+  const { page, hits } = await openBootedHome(t, (route) => route.fulfill({ json: bootedDashboard() }));
   await page.addInitScript(() => localStorage.setItem("dealroom-open-on", "/deals"));
-  await page.goto("https://app.doctorcre.com/");
-  await page.waitForURL("**/deals");
-  await page.waitForLoadState("networkidle");
+  await page.route(new URL("deals", homeUrl).href, (route) =>
+    route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Deals</title>" }),
+  );
+  await page.goto(homeUrl, { waitUntil: "commit" });
+  await page.waitForURL("**/deals", { waitUntil: "commit" });
   assert.equal(hits.boot, 0);
 });
