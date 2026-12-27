@@ -96,6 +96,7 @@ test("SH-1 to SH-5 the sharing list starts private and names each action", (t) =
   });
   const payload = "<script data-fixture>synthetic</script><b>example</b>";
   const content = sharingContent(deal, { ...state, contacts: [contact, { ...waiting, name: payload }] });
+  assert.match(content.textContent ?? "", /Nothing is shared until you share it\./);
   const add = content.querySelector("[data-enroll] button");
   assert.equal(add?.textContent, `Add ${payload} to the portal`);
   assert.equal(add?.childElementCount, 0);
@@ -147,11 +148,14 @@ test("MS-1 the client composer names who sees it and cannot send to no one", () 
     awaitingReply: [],
     messages: [
       { author: "Example Contact", broker: false, body: "Line one\n<i>two</i>", sentAt: "2026-12-01T14:00:00Z" },
+      { author: "Example Partner", broker: true, body: "Reply", sentAt: "2026-12-01T14:00:00Z" },
     ],
   });
   assert.match(html, /Send client message/);
   assert.match(html, /Visible to: Example Contact, Second Contact/);
   assert.match(html, /Line one\n&lt;i&gt;two&lt;\/i&gt;/);
+  assert.match(html, /<strong>Example Partner<\/strong> · Dec/);
+  assert.match(html, /<strong>Example Contact<\/strong> · Client · Dec/);
   assert.doesNotMatch(html, /internal note/i);
   assert.doesNotMatch(html, /Needs a reply/);
   const nobody = threadHtml({ visibleTo: [], awaitingReply: [], messages: [] });

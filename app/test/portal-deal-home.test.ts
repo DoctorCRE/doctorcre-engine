@@ -99,6 +99,8 @@ test("MS-2 and MS-7 the thread keeps line breaks, escapes markup and marks new r
     composer: { csrf: "a".repeat(64), idempotency_key: other },
   });
   assert.match(html, /First line<br>&lt;b&gt;second&lt;\/b&gt;/);
+  assert.doesNotMatch(html, / · (Broker|Client)/);
+  assert.match(html, /<strong>Example Broker<\/strong> · <strong>New<\/strong>/);
   assert.equal(html.match(/<strong>New<\/strong>/g)?.length, 1, "only the broker's unseen reply is new");
   assert.match(html, /<form action="\/deals\/[^"]+\/messages" method="post" data-portal-message>/);
   assert.match(html, /name="idempotency_key" value="[^"]+"/);
