@@ -36,6 +36,7 @@ import {
 	queueDocWorkForEvent,
 	renewDocWork,
 } from "./doc-work.ts";
+import { listReadyDocWork } from "./doc-work-decisions.ts";
 import { nextTransaction } from "./next-connection.ts";
 import { stampNextSave } from "./next-save.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
@@ -582,6 +583,58 @@ test("a weekly practice claim delivers the queued Field Notes", async (t) => {
 	assert.equal(claim.event.kind, "weekly_practice_list");
 	assert.equal(claim.title, title);
 	assert.equal(claim.why_now, notes);
+});
+
+test("saved Field Notes name the city once in the stop's address", async (t) => {
+	const f = await fixture(t);
+	const once = "100 Oak Ave, Example City, IL 60000";
+	const hook = "Moved from Example City, Example City";
+	const cases = [
+		["100 Oak Ave, Example City, Example City", "100 Oak Ave, Example City"],
+		["100 Oak Ave, EXAMPLE CITY, Example City, IL 60000", once],
+		[
+			"100 Oak Ave #200, Example City, Example City",
+			"100 Oak Ave #200, Example City",
+		],
+		[
+			"100 Oak Ave, Suite 5, Example City, Example City, IL 60000",
+			"100 Oak Ave, Suite 5, Example City, IL 60000",
+		],
+		[
+			"100 Oak Ave, Example City, Suite 5, Example City, IL 60000",
+			"100 Oak Ave, Suite 5, Example City, IL 60000",
+		],
+		[
+			"100 Example City Rd, Example City, IL 60000",
+			"100 Example City Rd, Example City, IL 60000",
+		],
+		[once, once],
+	] as const;
+	const notes = (address: string) =>
+		`• Example Practice · Dental\n• ${address}\n• ${hook}`;
+	const save = (title: string, why_now: string) =>
+		f.db.query(
+			`with event as (
+				insert into doc_event (occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+				values (gen_random_uuid(), 'weekly_practice_list', $1, 'candidate', gen_random_uuid(), '1') returning id
+			) insert into doc_work (event_id, owner_user_id, state, run_ceiling_seconds, spend_ceiling_cents, title, why_now, finished_at)
+			select id, $1, 'ready', 60, 0, $2, $3, now() from event`,
+			[f.owner, title, why_now],
+		);
+	for (const [saved] of cases)
+		await save("Field Notes · Example Practice", notes(saved));
+	const other = "Call back\nExample One, Example Two, Example One";
+	await save("Review example work", other);
+	const short = "• Example note";
+	await save("Field Notes · Example Practice", short);
+	const ready = await nextTransaction(f.connectionString, "job", async (tx) => {
+		await stampNextSave(tx, { user: "joe" });
+		return listReadyDocWork(tx);
+	});
+	assert.deepEqual(
+		ready.items.map(({ why_now }) => why_now),
+		[...cases.map(([, shown]) => notes(shown)), other, short],
+	);
 });
 
 test("queue once, expire old work and serialize concurrent Mac claims only for the same partner", async (t) => {

@@ -75,7 +75,7 @@ export async function openPortalPreview(
   const tab = window.open("", "_blank");
   if (!tab) return "Allow pop-ups for DoctorCRE and try again.";
   tab.opener = null;
-  tab.document.body.textContent = "Opening broker preview…";
+  tab.document.body.textContent = "Opening client preview…";
   const failure = "Could not open the preview. Refresh the deal and try again.";
   try {
     // Reserve the tab during the click, before the deal header reads enrollment.

@@ -16,6 +16,7 @@ import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
 import {
 	approveWeeklyTouch,
+	fieldNotesTitle,
 	markSentVerb,
 	unsentLetter,
 	weeklyLead,
@@ -165,6 +166,18 @@ async function pendingLetters(tx: Tx, id?: string) {
 	return rows;
 }
 
+// Saved Field Notes can name the city twice in the address, their second line.
+function withoutRepeatedCity(notes: string) {
+	const lines = notes.split("\n");
+	const parts = lines[1]?.split(", ");
+	if (!parts) return notes;
+	const places = parts.map((part) => part.toLowerCase());
+	lines[1] = parts
+		.filter((_, at) => !places.includes(places[at] ?? "", at + 1))
+		.join(", ");
+	return lines.join("\n");
+}
+
 export async function listReadyDocWork(
 	tx: Tx,
 	options: { includeWeekly?: boolean } = {},
@@ -192,7 +205,12 @@ export async function listReadyDocWork(
 	// The version hashes the stored text, so a decision still matches what the partner reviewed.
 	const plain = ready.map((item) => ({
 		...item,
-		why_now: plainDocText(item.why_now, names),
+		why_now: plainDocText(
+			item.title.startsWith(fieldNotesTitle)
+				? withoutRepeatedCity(item.why_now)
+				: item.why_now,
+			names,
+		),
 		proposals: item.proposals.map((proposal) => ({
 			...proposal,
 			evidence: plainDocText(proposal.evidence, names),
