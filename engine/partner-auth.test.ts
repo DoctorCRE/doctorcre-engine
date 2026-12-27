@@ -1857,31 +1857,42 @@ test("partner sessions in PostgreSQL", async (t) => {
 					);
 
 					const owner = await browserSession();
-					const listed = await read(sessionsPath, owner.headers);
-					const { sessions } = z
-						.object({
-							sessions: z.array(
-								z.object({ id: z.string(), label: z.string() }),
-							),
-						})
-						.parse(await listed.json());
-					const automated = sessions.filter(
-						({ label }) => label === "Automated verification (read-only)",
+					const sessionList = z.object({
+						sessions: z.array(z.object({ id: z.string(), label: z.string() })),
+					});
+					const beforeExtra = sessionList.parse(
+						await (await read(sessionsPath, owner.headers)).json(),
+					).sessions;
+					assert.equal(
+						beforeExtra.some(
+							({ label }) => label === "Automated verification (read-only)",
+						),
+						false,
 					);
-					assert.ok(automated.length >= 2);
-					for (const { id } of automated)
-						check(
-							await binding.fetch(
-								new Request(
-									`${appOrigin}${sessionsPath}/${encodeURIComponent(id)}/revoke`,
-									{
-										method: "POST",
-										headers: proofs(owner.headers, owner.csrfToken),
-									},
-								),
-							),
-							204,
-						);
+					await openView();
+					const afterExtra = sessionList.parse(
+						await (await read(sessionsPath, owner.headers)).json(),
+					).sessions;
+					assert.equal(afterExtra.length, beforeExtra.length);
+					const fromReadOnly = sessionList.parse(
+						await (await read(sessionsPath, headers)).json(),
+					).sessions;
+					assert.equal(fromReadOnly.length, beforeExtra.length);
+					assert.equal(
+						fromReadOnly.some(
+							({ label }) => label === "Automated verification (read-only)",
+						),
+						false,
+					);
+					check(
+						await binding.fetch(
+							new Request(`${appOrigin}${sessionsPath}/revoke-others`, {
+								method: "POST",
+								headers: proofs(owner.headers, owner.csrfToken),
+							}),
+						),
+						204,
+					);
 					check(await read(statusPath, headers), 401);
 					check(await read(statusPath, owner.headers), 200);
 

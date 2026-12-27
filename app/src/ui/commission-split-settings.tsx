@@ -1,6 +1,5 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import {
-  brokerageChoices,
   commissionSplitDraft,
   complement,
   nextSplit,
@@ -32,8 +31,6 @@ function SplitCard({
   const changed = JSON.stringify(draft) !== JSON.stringify(commissionSplitDraft(plan));
   const locked = feedback.kind === "saving" || feedback.kind === "reload";
   const label = plan.user === "joe" ? "Joe" : "Dell";
-  const selectedBrokerage = draft.brokerage === "new" ? null : draft.brokerage;
-  const choices = brokerageChoices(partners, selectedBrokerage);
 
   function edit<K extends keyof SplitDraft>(field: K, value: SplitDraft[K]) {
     setDraft((draft) => ({ ...draft, [field]: value }));
@@ -61,7 +58,14 @@ function SplitCard({
     event.preventDefault();
     if (!changed || locked) return;
     const other = partners.find((partner) => partner.user !== plan.user);
-    const body = splitSaveBody(plan, other?.user, draft);
+    const resolvedBrokerage = draft.brokerage ?? partners.find((partner) => partner.brokerage)?.brokerage ?? "new";
+    const body = splitSaveBody(
+      plan,
+      other?.user,
+      resolvedBrokerage === "new"
+        ? { ...draft, brokerage: "new", brokerageName: "CARR" }
+        : { ...draft, brokerage: resolvedBrokerage },
+    );
     if (typeof body === "string") {
       setFeedback({ kind: "error", message: body });
       return;
@@ -104,37 +108,10 @@ function SplitCard({
           Closed volume to date {volume.format(Number(plan.closed_volume))} · next deal at{" "}
           <span className="commission-split-rate">{nextSplit(plan.next_agent_share)}</span>
         </p>
-        <label className="commission-split-brokerage">
-          Brokerage
-          <select
-            className="v2-field"
-            value={draft.brokerage === "new" ? "new" : (selectedBrokerage?.party_id ?? "")}
-            onChange={(event) => {
-              const { value } = event.target;
-              edit("brokerage", value === "new" ? "new" : (choices.find(({ party_id }) => party_id === value) ?? null));
-            }}
-          >
-            <option value="" disabled>
-              Choose a brokerage
-            </option>
-            {choices.map(({ party_id, name }) => (
-              <option key={party_id} value={party_id}>
-                {name}
-              </option>
-            ))}
-            <option value="new">Add a brokerage…</option>
-          </select>
-        </label>
-        {draft.brokerage === "new" && (
-          <label className="commission-split-brokerage">
-            Brokerage name
-            <input
-              className="v2-field"
-              value={draft.brokerageName}
-              onChange={(event) => edit("brokerageName", event.target.value)}
-            />
-          </label>
-        )}
+        <p className="commission-split-brokerage">
+          <span className="setting-name">Brokerage</span>
+          <span>CARR</span>
+        </p>
         {decimalField("partner", "Partner gets")}
         <div className="commission-split-line">
           {decimalField("agent", "You")}
@@ -144,7 +121,7 @@ function SplitCard({
           {decimalField("graduate", "Graduates to")}
           {decimalField("threshold", "at $", "closed volume")}
         </div>
-        {!draft.threshold.trim() && <p className="setting-hint">Threshold not set yet</p>}
+        {!draft.threshold.trim() && <p className="setting-hint">Add the closed volume that raises your split</p>}
         <div className="pref-act">
           <button className={`v2-btn v2-btn--${changed ? "primary" : "secondary"}`} disabled={!changed} type="submit">
             {feedback.kind === "saving" ? "Saving…" : "Save"}

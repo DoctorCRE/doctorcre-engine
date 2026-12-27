@@ -37,26 +37,11 @@ export const SEVERITY_LABELS: Readonly<Record<string, string>> = Object.freeze({
 });
 export const SEVERITIES: readonly string[] = Object.freeze(Object.keys(SEVERITY_LABELS));
 
-/** The delivery states migration 0521 declares, in this page's plain English. */
+/** In-app delivery states in plain English. */
 export const DELIVERY_PHRASES: Readonly<Record<string, string>> = Object.freeze({
   pending: "in-app, waiting",
   delivered: "delivered",
-  suppressed_quiet_hours: "device push held by your quiet hours",
-  failed: "device push failed",
 });
-
-/**
- * What a card with no `device` delivery row means. No opt-in, no row — so this
- * is a reading of the absence, not an inference about a person's phone.
- */
-export const DEVICE_OFF = "device push is off for you";
-
-/** The banner shown when the record layer says quiet hours cover this moment. */
-export const QUIET_NOW_BANNER =
-  "Quiet hours cover this moment. Device push is being held; the items below still arrived in-app.";
-
-/** The marker a suppressed row carries. It is marked, never hidden. */
-export const QUIET_SUPPRESSED_MARK = "held by your quiet hours";
 
 // Browser and Worker routing come from the same assembled slice fragments.
 export const APP_ROUTE_PATHS: readonly string[] = Object.freeze(Object.keys(routeContract.routes));
@@ -145,11 +130,8 @@ export function unreadLine(payload: unknown): string {
 export function deliveryPhrases(delivery: unknown): DeliveryPhrase[] {
   const rows = Array.isArray(delivery) ? delivery : [];
   const validRow = (row: unknown): row is { channel: string; state: string } =>
-    isRecord(row) &&
-    (row.channel === "in_app" || row.channel === "device") &&
-    isText(row.state) &&
-    Object.hasOwn(DELIVERY_PHRASES, row.state);
-  const phrases: DeliveryPhrase[] = rows
+    isRecord(row) && row.channel === "in_app" && isText(row.state) && Object.hasOwn(DELIVERY_PHRASES, row.state);
+  return rows
     .filter((row): row is Record<string, unknown> & { channel: string } => isRecord(row) && isText(row.channel))
     .map((row) => ({
       channel: row.channel,
@@ -158,15 +140,6 @@ export function deliveryPhrases(delivery: unknown): DeliveryPhrase[] {
         ? (DELIVERY_PHRASES[row.state] ?? "Delivery status unavailable")
         : "Delivery status unavailable",
     }));
-  if (!rows.some((row) => isRecord(row) && row.channel === "device")) {
-    const absent = Array.isArray(delivery) && rows.every(validRow);
-    phrases.push({
-      channel: "device",
-      state: absent ? "absent" : "unavailable",
-      phrase: absent ? DEVICE_OFF : "Delivery status unavailable",
-    });
-  }
-  return phrases;
 }
 
 // Keep routing separate from display labels. A signal id is not an
@@ -859,7 +832,15 @@ const isSweepTimes = (times: unknown): times is string[] =>
       (index === 0 || (typeof times[index - 1] === "string" && times[index - 1] < time)),
   );
 
-const SWEEP_TIMES_REFUSAL = "Enter one to four sweep times in order, using HH:MM and commas.";
+const SWEEP_TIMES_REFUSAL =
+  "Enter one to four times in order, separated by commas, such as 8:00 AM, 12:30 PM, 4:30 PM.";
+
+function parseSweepTimes(raw: string): string[] | null {
+  const parts = raw.split(",").map((time) => toInputTime(time));
+  if (parts.some((time): time is null => time === null)) return null;
+  const times = parts.filter((time): time is string => time !== null);
+  return isSweepTimes(times) ? times : null;
+}
 
 export function parseEnginePreference(payload: unknown): PreferenceView {
   if (
@@ -904,18 +885,6 @@ export function preferenceView(payload: unknown): PreferenceView | null {
     quietNow: payload.quiet_now === true,
     quietHoursSet: start !== null && end !== null,
   };
-}
-
-/**
- * A human-readable summary. The compare-and-swap version belongs in Details.
- */
-export function preferenceSummary(view: PreferenceView | null | undefined): string {
-  if (!view) return "";
-  const window = view.quietHoursSet
-    ? `Quiet hours ${preferenceTimeLabel(view.start)} to ${preferenceTimeLabel(view.end)}`
-    : "No quiet hours set";
-  const schedule = view.sweepTimes ? ` · Sweeps ${view.sweepTimes.join(", ")} Central` : "";
-  return `${window}${schedule}`;
 }
 
 /** The five states the panel can be in, each with the sentence it renders. */
@@ -1016,29 +985,7 @@ export function setPreferenceArgs(
   return { ok: true, args };
 }
 
-export const QUIET_PAIR_REFUSAL = "Quiet hours need a start and an end that differ, or neither. Nothing was sent.";
-
-function parseQuietRange(
-  from: string,
-  until: string,
-):
-  | { ok: false; message: string; field: string; fields: string[] }
-  | { ok: true; quiet_from: string | null; quiet_until: string | null } {
-  const quiet_from = from ? toInputTime(from) : null;
-  const quiet_until = until ? toInputTime(until) : null;
-  const badTimes = [...(from && !quiet_from ? ["quiet_from"] : []), ...(until && !quiet_until ? ["quiet_until"] : [])];
-  if (badTimes[0]) return { ok: false, message: TIME_REFUSAL, field: badTimes[0], fields: badTimes };
-  if ((quiet_from === null) !== (quiet_until === null)) {
-    const missing = quiet_from === null ? "quiet_from" : "quiet_until";
-    return { ok: false, message: QUIET_PAIR_REFUSAL, field: missing, fields: [missing] };
-  }
-  if (quiet_from && quiet_from === quiet_until) {
-    return { ok: false, message: QUIET_PAIR_REFUSAL, field: "quiet_from", fields: ["quiet_from", "quiet_until"] };
-  }
-  return { ok: true, quiet_from, quiet_until };
-}
-
-/** The engine save sends all four fields, so blanks mean no quiet hours. */
+/** The engine save preserves existing wire fields while updating check times. */
 export function enginePreferenceArgs(
   form: PreferenceFormInput = {},
   view: PreferenceView | null = null,
@@ -1056,13 +1003,9 @@ export function enginePreferenceArgs(
       };
     } {
   if (!view || !Number.isInteger(view.version)) return { ok: false, message: BASE_VERSION_REFUSAL };
-  const typed = (value: unknown) => (form.clear_quiet_hours !== true && typeof value === "string" ? value.trim() : "");
-  const range = parseQuietRange(typed(form.quiet_hours_start), typed(form.quiet_hours_end));
-  if (!range.ok) return range;
   const sweep_times =
-    view.sweepTimes &&
-    (typeof form.sweep_times === "string" ? form.sweep_times.split(",").map((time) => time.trim()) : view.sweepTimes);
-  if (sweep_times && !isSweepTimes(sweep_times)) {
+    view.sweepTimes && (typeof form.sweep_times === "string" ? parseSweepTimes(form.sweep_times) : view.sweepTimes);
+  if (view.sweepTimes && (!sweep_times || !isSweepTimes(sweep_times))) {
     return { ok: false, message: SWEEP_TIMES_REFUSAL, field: "sweep_times" };
   }
   return {
@@ -1071,32 +1014,15 @@ export function enginePreferenceArgs(
       ...(sweep_times ? { sweep_times } : {}),
       base_version: view.version,
       time_zone: view.timezone,
-      quiet_from: range.quiet_from,
-      quiet_until: range.quiet_until,
+      quiet_from: view.start,
+      quiet_until: view.end,
       push_to_device: typeof form.device_opt_in === "boolean" ? form.device_opt_in : view.deviceOptIn,
     },
   };
 }
 
-/**
- * Every refusal `ops.set_notification_preference` can return, in this page's
- * plain English. A reason id this page has not been taught is named as itself:
- * a refusal the record layer issued is still a refusal, and swallowing it would
- * leave a person looking at a form that did nothing and said nothing.
- */
 export const PREFERENCE_REFUSALS: Readonly<Record<string, string>> = Object.freeze({
-  // F2: the discard is STATED. A conflict repaints the four controls from the
-  // record layer's answer, so anything typed and not saved is gone, and a page
-  // that dropped it silently would look like it had simply ignored the person.
-  // The values are not preserved across the re-read on purpose: the whole point
-  // of the re-read is that the person is deciding again against what the record
-  // layer actually holds, and a form that kept the old typing over fresh values
-  // would invite saving a change that was composed against a picture that is no
-  // longer true.
   version_conflict: "Preferences changed elsewhere. Your changes were not saved.",
-  notification_preference_quiet_hours_incomplete:
-    "Quiet hours are two times. Set a start and an end together, or clear them together. Nothing was saved.",
-  notification_preference_quiet_hours_conflicting_request: "Quiet hours could not be saved.",
   notification_preference_timezone_unknown: "Timezone unavailable. Preferences were not saved.",
   notification_preference_idempotency_key_required: "Preferences were not saved.",
   notification_preference_idempotency_key_reused: "Preferences were not saved.",
@@ -1134,19 +1060,6 @@ export function classifyPreferenceFailure(source: unknown): {
     currentVersion,
     message: code ? PREFERENCE_REFUSALS[code] || "Preferences were not saved." : REFUSAL_SENTENCE,
   };
-}
-
-/* --------------------------------------------------------- quiet, right now */
-
-/**
- * Whether quiet hours cover this instant. BOTH doors answer it and they are
- * read on one snapshot each, so either saying yes is yes; the page never
- * computes it from a clock of its own.
- */
-export function quietNowBanner(feedPayload: unknown, preferencePayload: unknown): string | null {
-  const fromFeed = isRecord(feedPayload) && feedPayload.quiet_now === true;
-  const fromPreference = isRecord(preferencePayload) && preferencePayload.quiet_now === true;
-  return fromFeed || fromPreference ? QUIET_NOW_BANNER : null;
 }
 
 /**

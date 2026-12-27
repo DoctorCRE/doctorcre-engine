@@ -79,43 +79,16 @@ test("V5 App status keeps the build and update time behind Release details", opt
     provider_version_tag: "v2031",
     route_contract: { schema: "app-routes", version: 1 },
   };
-  const facts = browser.locator("#app-status .app-release > p");
   const checked = browser.locator("#appStatusDetail");
   const mark = browser.locator("#appStatusHeadline .v2-status-glyph");
   const answered = browser.locator('#appStatusHeadline[data-status="ok"] .v2-status-glyph');
   await stubJson(app, browser, "/app-release", { ...release, provider_version_created_at: "2026-12-03T11:45:00Z" });
   await app.open("/settings");
   await expect(checked).toContainText("Checked ");
-  await expect(facts.nth(0)).toBeHidden();
-  await browser.locator("#app-status .app-release > summary").click();
-  await expect(facts.nth(0)).toHaveText("App build v2031 · production");
-  await expect(facts.nth(1)).toHaveText("Updated Thu, Dec 3, 2026, 5:45 AM");
+  await expect(browser.locator("#appReleaseDetails")).toHaveCount(0);
+  await expect(browser.locator("#app-status")).not.toContainText(/App build/i);
   await expect(answered).toBeVisible();
   await expect(mark).toHaveAttribute("aria-hidden", "true");
-
-  await browser.setViewport({ width: 390, height: 844 });
-  const longTag = "v2031".repeat(18);
-  await stubJson(app, browser, "/app-release", {
-    ...release,
-    provider_version_tag: longTag,
-    provider_version_created_at: null,
-  });
-  await browser.locator("#appStatusRefresh").click();
-  await expect(facts.nth(0)).toHaveText(`App build ${longTag} · production`);
-  await expect(facts.nth(1)).toHaveText("Release time unavailable");
-  await expect(checked).toContainText("Checked ");
-  await expect(answered).toBeVisible();
-  const fit = await browser.evaluate(() => {
-    const detail = document.querySelector("#app-status .app-release");
-    if (!detail) throw Error("Settings status details are missing");
-    const bounds = detail.getBoundingClientRect();
-    return {
-      overflow: detail.scrollWidth - detail.clientWidth,
-      groups: [...detail.querySelectorAll("p")].map((node) => node.getBoundingClientRect().right <= bounds.right + 0.5),
-    };
-  });
-  expect(fit.overflow).toBe(0);
-  expect(fit.groups).toEqual([true, true]);
 
   const url = new URL("/app-release", app.baseUrl);
   const failure = Promise.withResolvers<void>();
@@ -132,5 +105,5 @@ test("V5 App status keeps the build and update time behind Release details", opt
   }
   await expect(browser.locator('#appStatusHeadline[data-status="warn"] .v2-status-glyph')).toBeVisible();
   await expect(browser.locator("#appStatusHeadline")).toHaveText("The DoctorCRE app itself did not answer.");
-  await expect(browser.locator("#appStatusDetail")).toHaveText("App build unknown");
+  await expect(browser.locator("#appStatusDetail")).toHaveText("Check time unavailable");
 });

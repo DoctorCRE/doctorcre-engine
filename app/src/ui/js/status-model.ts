@@ -19,14 +19,7 @@ const SNAPSHOT_SCHEMA = "doctorcre-status-snapshot.v1";
 /** The only keys a stored read may carry. Anything else is a payload leak. */
 export const SNAPSHOT_READ_KEYS = Object.freeze(["id", "state", "observed_at", "reason", "coverage_word"] as const);
 
-/** Anchors only. The page never fetches these: CSP connect-src is 'self'. */
-export const PROVIDER_LINKS = Object.freeze([
-  Object.freeze({ id: "cloudflare", label: "Cloudflare status", href: "https://www.cloudflarestatus.com/" }),
-  Object.freeze({ id: "neon", label: "Neon status", href: "https://neonstatus.com/" }),
-  Object.freeze({ id: "github", label: "GitHub status", href: "https://www.githubstatus.com/" }),
-]);
-
-const ACTION_PROVIDERS = "Check the provider status pages below.";
+const ACTION_RETRY = "Refresh in a moment to try again.";
 
 type StatusRead = { state?: unknown; observed_at?: unknown } | null | undefined;
 type StatusSnapshot = { saved_at?: string | null } | null | undefined;
@@ -75,7 +68,7 @@ export function statusHeadline({
     scenario: savedAt ? 3 : 4,
     orb: "urgent",
     headline: "The DoctorCRE app itself did not answer.",
-    action: ACTION_PROVIDERS,
+    action: ACTION_RETRY,
     lastKnown: Boolean(savedAt),
     lastKnownAsOf: savedAt ? `as of ${statusClock(savedAt)}` : null,
   };
@@ -175,9 +168,38 @@ function isSystemJob(value: unknown): value is SystemJob {
 const centralDateTime = (value: string | null) =>
   value && Number.isFinite(parseTimestamp(value)) ? meetingTime(value, BUSINESS_TIME_ZONE, { date: true }) : null;
 
+const FAILURE_KIND_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  sunbiz_sftp_refused: "Florida Sunbiz refused the connection",
+  sunbiz_login_failed: "Florida Sunbiz sign-in failed",
+  sunbiz_host_key_mismatch: "Florida Sunbiz server key changed",
+  sunbiz_credentials_missing: "Florida Sunbiz sign-in isn't set up",
+  chrome_timeout: "LinkedIn timed out",
+  chrome_unavailable: "LinkedIn browser wasn't available",
+  chrome_js_disabled: "LinkedIn browser needs JavaScript enabled",
+  needs_sign_in: "Sign in to LinkedIn on the office Mac",
+  page_changed: "LinkedIn page layout changed",
+  disk_unavailable: "Office Mac disk wasn't available",
+  incomplete: "Run did not finish",
+  timeout: "Timed out",
+  ECONNRESET: "Connection reset",
+  ECONNREFUSED: "Connection refused",
+  ETIMEDOUT: "Timed out",
+  TimeoutError: "Timed out",
+  "57P01": "Database connection interrupted",
+  unknown: "Unexpected error",
+});
+
+function failureReason(kind: string): string {
+  if (Object.hasOwn(FAILURE_KIND_LABELS, kind)) return FAILURE_KIND_LABELS[kind] ?? "Unexpected error";
+  if (/^exit_\d+$/.test(kind)) return "Job stopped with an error";
+  if (/^HTTP_\d+$/i.test(kind)) return "Service returned an error";
+  if (/^[0-9A-Z]{5}$/.test(kind)) return "Database error";
+  return "Unexpected error";
+}
+
 function systemJobDetail(job: SystemJob): string {
   if (job.status === "failing") {
-    const reason = job.last_failure_kind ? ` · ${job.last_failure_kind}` : "";
+    const reason = job.last_failure_kind ? ` · ${failureReason(job.last_failure_kind)}` : "";
     const runs = job.consecutive_failures === 1 ? "last run failed" : `${job.consecutive_failures} runs in a row`;
     return `Failing · ${runs}${reason}`;
   }
@@ -211,7 +233,6 @@ export function systemJobRows(payload: unknown) {
           : lastRun
             ? `Last run ${lastRun}`
             : "Last run time unavailable",
-      commit: job.commit_sha ? `Commit ${job.commit_sha.slice(0, 7)}` : null,
     };
   });
 }
@@ -258,19 +279,9 @@ function scoreboardEntries(
     `${sum((p) => p.suggestions.accepted)} of ${sum((p) => p.suggestions.decided)} accepted`,
     ...byKind.map(({ kind, accepted, decided }) => `${SUGGESTION_LABELS[kind]} ${accepted} of ${decided}`),
   ];
-  const runs = [
-    `${sum((p) => p.background_runs.approved)} of ${sum((p) => p.background_runs.total)} approved`,
-    `${sum((p) => p.background_runs.produced_item)} produced an item`,
-    `${sum((p) => p.background_runs.failed)} failed`,
-  ];
   return [
     { label: "Drafts", text: drafts.join(" · ") },
     { label: "Suggestions", text: suggestions.join(" · ") },
-    {
-      label: "Decision time",
-      text: `${sum((p) => p.timeliness.decided_within_two_workdays)} of ${sum((p) => p.timeliness.total_shown)} decided within two workdays`,
-    },
-    { label: "Background runs", text: runs.join(" · ") },
     {
       label: "Handled automatically",
       text: `${sum((p) => p.handled_automatically.undone)} of ${sum((p) => p.handled_automatically.total)} undone`,

@@ -48,8 +48,6 @@
 .system-jobs p { margin: 0; overflow-wrap: anywhere; }
 .system-job-source { margin-inline-start: auto; color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-regular); }
 
-.link-list { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
-
 .status-section .state-block {
   padding: var(--space-2) 0;
   border: 0;

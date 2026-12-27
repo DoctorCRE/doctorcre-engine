@@ -304,21 +304,17 @@ test("the Settings contract-date warnings section shows Reload and reports when 
     delivery_time: "08:00",
     push_enabled: true,
     push_to_device: false,
-    effective_from: null,
+    effective_from: "2026-12-01T14:00:00.000Z",
     base_version: 1,
   };
-  const hostileName = {
-    toString(): string {
-      throw new RangeError("Synthetic Client 555-0100");
-    },
-  };
+  t.mock.method(Date, "parse", () => {
+    throw new RangeError("Synthetic Client 555-0100");
+  });
 
   let mounted: { dispose(): void } | undefined;
   await act(async () => {
     mounted = mountDateReminderSettings(host, {
       request: () => Promise.resolve(Response.json(saved)),
-      // A name that fails to print forces a crash inside the section's render.
-      partnerName: hostileName as unknown as string,
     });
   });
   await act(async () => {});

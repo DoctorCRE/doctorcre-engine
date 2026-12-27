@@ -203,24 +203,21 @@ const briefPresets = [
     label: "Weekday decisions",
     weekdays: [1, 2, 3, 4, 5],
     time: "08:00",
-    instruction:
-      "Use attention_summary to show my first five decisions in priority order. Give the reason, who has the ball and the next move for each. Include the total and cite exact source keys.",
+    instruction: "Every weekday, show my five most important decisions, why each matters and who has the next move.",
   },
   {
     key: "mail",
     label: "Afternoon mail review",
     weekdays: [1, 2, 3, 4, 5],
     time: "15:30",
-    instruction:
-      "Use mail_priorities for my pending reviews. Read the exact message before summarizing each of the first five. Separate replies owed from filing decisions. Cite exact source keys.",
+    instruction: "Go through my five most important emails: who needs a reply, what to file.",
   },
   {
     key: "handoffs",
     label: "Weekly handoffs",
     weekdays: [1],
     time: "08:30",
-    instruction:
-      "Use attention_summary to identify my first five blocked or overdue items in priority order. Read the exact records. List the owner, confirmed deadlines and decisions needed. Cite exact source keys.",
+    instruction: "List my five most overdue items with owner and deadline.",
   },
 ];
 
@@ -315,11 +312,7 @@ function JobEditor({
             rows={preset ? 6 : 3}
             maxLength={4000}
             required
-            defaultValue={
-              original?.instruction ??
-              (preset &&
-                `${preset.instruction} Identify changes only when a prior result is available. Flag missing inputs. Keep the brief private and read-only. Do not propose changes or send messages.`)
-            }
+            defaultValue={original?.instruction ?? preset?.instruction}
           />
         </label>
         <label className="setting-row">

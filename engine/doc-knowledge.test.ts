@@ -859,8 +859,12 @@ test("seed-doc-house-writing-rules.sql idempotently seeds all 20 owner-approved 
 			readDocStandingGuidance,
 		);
 		assert.equal(loaded.length, 20);
-		assert.equal(loaded[0]?.title, "House writing rule 01: Greeting");
-		assert.equal(loaded[19]?.title, "House writing rule 20: Use ETL");
+		assert.equal(loaded[0]?.title, "Greeting");
+		assert.equal(loaded[19]?.title, "Use ETL");
+		assert.equal(
+			loaded.some((row) => row.title.startsWith("House writing rule ")),
+			false,
+		);
 		assert.equal(
 			loaded[3]?.notes,
 			'Never type a signature block or "Best regards" with a full name, because Outlook adds it. Just end with "Thanks,".',
@@ -890,7 +894,7 @@ test("seed-doc-house-writing-rules.sql idempotently seeds all 20 owner-approved 
 	);
 	assert.equal(withHeadroom.length, 25);
 	assert.equal(
-		withHeadroom.filter((row) => row.title.startsWith("House writing rule "))
+		withHeadroom.filter((row) => !row.title.startsWith("Extra standing rule "))
 			.length,
 		20,
 	);

@@ -58,11 +58,7 @@ body:has(#commissionSplits:empty) .settings-nav a[href="#commissionSplits"],
 body:has(#signIns:empty) .settings-nav a[href="#signIns"],
 body:has(#claudeConnections:empty) .settings-nav a[href="#claudeConnections"],
 body:has(#phonePush:empty) .settings-nav a[href="#phonePush"],
-body:not(:has(#docLink)) .settings-nav a[href="#docLink"],
-body:not(:has(#standingJobs)) .settings-nav a[href="#standingJobs"],
-body:not(:has(#docAssistant)) .settings-nav a[href="#docAssistant"],
-body:not(:has(#docPreferences)) .settings-nav a[href="#docPreferences"],
-body:not(:has(#docApprovals)) .settings-nav a[href="#docApprovals"] { display: none; }
+body:has(#docLinkSettings:empty) .settings-nav a[href="#docLinkSettings"] { display: none; }
 
 .settings :is(.settings-group, .card) {
   box-sizing: border-box;
@@ -76,27 +72,12 @@ body:not(:has(#docApprovals)) .settings-nav a[href="#docApprovals"] { display: n
   scroll-margin-block-start: var(--space-4);
 }
 .settings #app-status { padding-block-start: 0; border-block-start: 0; }
-.app-status-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-3); min-inline-size: 0; }
-.app-release { flex: 0 1 auto; min-inline-size: 0; max-inline-size: 100%; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
-.app-release[open] { flex-basis: 100%; }
-.app-release > summary { display: inline-flex; align-items: center; gap: var(--space-1); min-block-size: var(--touch); cursor: pointer; }
-@media (pointer: fine) {
-  .app-release:not([open]) > summary { margin-block: -3px; }
-  .app-release[open] > summary { margin-block: -3px 0; }
-}
-@media (pointer: coarse) {
-  .app-release:not([open]) > summary { margin-block: -10px; }
-  .app-release[open] > summary { margin-block: -10px 0; }
-}
-.app-release > summary::before { content: "›" / ""; inline-size: 1ch; color: var(--fg-3); font-size: var(--font-size-body); line-height: 1; transition: rotate var(--duration-hover) var(--ease-out); }
-.app-release[open] > summary::before { rotate: 90deg; }
-.app-release > summary:hover { color: var(--fg-1); }
-.app-release > p { margin: 0; overflow-wrap: anywhere; }
 #app-status .setting-row { flex-wrap: nowrap; }
 #outlookReplyStatus { margin-block-start: 2px; }
 #outlookReplyStatus:empty { display: none; }
 #appStatusHeadline { display: flex; align-items: center; gap: var(--space-2); }
 #appStatusDetail { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); overflow-wrap: anywhere; }
+#appStatusDetail:empty { display: none; }
 .settings h2 { margin: 0 0 var(--space-2); color: var(--fg-1); font-size: var(--font-size-body); line-height: var(--line-height-body); font-weight: var(--font-weight-strong); }
 .settings h3 { margin: 0; font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
 .settings .card { display: grid; gap: var(--space-3); }
@@ -109,8 +90,8 @@ body:not(:has(#docApprovals)) .settings-nav a[href="#docApprovals"] { display: n
 /* Sign-ins still draws legacy buttons; give their edge the same 3:1 ring as a field. */
 .settings .btn:not(.btn-primary, .btn-danger) { border-color: var(--ring); }
 .settings .state-block { margin-block-start: var(--space-3); }
-#prefState[data-state="loading"] { box-sizing: border-box; min-block-size: 142px; }
-html:is([data-updates-from-engine], [data-deals-saves-from-engine]) #prefState[data-state="loading"] { min-block-size: 154px; }
+#prefState[data-state="loading"] { box-sizing: border-box; min-block-size: 95px; }
+html:is([data-updates-from-engine], [data-deals-saves-from-engine]) #prefState[data-state="loading"] { min-block-size: 95px; }
 
 .setting-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-5); min-block-size: 44px; padding: var(--space-2) 0; }
 .setting-row:not([hidden]) + .setting-row { border-block-start: 1px solid var(--line-1); }
@@ -241,9 +222,6 @@ label.setting-row { cursor: pointer; }
 .setting-switch:disabled::before { background-color: var(--line-2); }
 .setting-switch:disabled::after { background-color: var(--fg-4); }
 
-.quiet-range { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--fg-2); font-size: var(--font-size-small); }
-.settings .quiet-range input { inline-size: 9.5rem; font-size: var(--font-size-body); }
-
 /* One column the pane's width: a sized field such as the sweep times never widens the form. */
 .pref-form { display: grid; grid-template-columns: minmax(0, 1fr); }
 .pref-form[data-disabled="true"] { cursor: progress; }
@@ -254,7 +232,6 @@ label.setting-row { cursor: pointer; }
 .doc-link-health ul { padding-inline-start: var(--space-4); }
 .doc-link-health h3 { margin: var(--space-2) 0 0; color: var(--fg-1); }
 #prefForm .pref-act { border-block-start: 1px solid var(--line-1); margin-block-start: var(--space-1); }
-#prefForm .pref-summary { flex: 1 1 15rem; min-inline-size: 0; overflow-wrap: anywhere; }
 #prefForm .pref-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin-inline-start: auto; }
 .pref-message { margin-block-start: var(--space-2); color: var(--warn-ink); overflow-wrap: anywhere; }
 .pref-message:empty { display: none; }
@@ -343,7 +320,7 @@ label.setting-row { cursor: pointer; }
   .settings h2 { margin-block-end: var(--space-1); }
   .setting-row { min-block-size: 36px; padding-block: var(--space-1); }
   #prefForm .pref-act { padding-block-start: var(--space-2); }
-  html:is([data-updates-from-engine], [data-deals-saves-from-engine]) #prefState[data-state="loading"] { min-block-size: 132px; }
+  html:is([data-updates-from-engine], [data-deals-saves-from-engine]) #prefState[data-state="loading"] { min-block-size: 79px; }
 }
 /* On a phone the title keeps its 52px line beside the pinned search and account buttons, and the links take a full line
    under it at the touch size of the other screens' tabs; they slide a whole link at a time. */
@@ -352,16 +329,11 @@ label.setting-row { cursor: pointer; }
   #appTopbar:has(.settings-nav) { flex-wrap: wrap; row-gap: 0; padding-block-end: var(--space-1); }
   #appTopbar:has(.settings-nav) > .app-layout-title { line-height: var(--mobile-topbar-height); }
   .app-layout-main:has(> #main.settings) { padding-inline: var(--space-4); }
-  .setting-row[for="deviceOptIn"] { column-gap: var(--space-2); }
   .settings :is(.settings-group, .card) { padding-block: var(--space-3); }
-  #prefForm .pref-summary { flex-basis: 100%; }
   #prefForm .pref-buttons { flex: 1 1 100%; margin-inline-start: 0; }
   #prefForm .pref-buttons .v2-btn { flex: 1 1 auto; justify-content: center; }
-  #prefState[data-state="loading"] { min-block-size: 256px; }
-  html:is([data-updates-from-engine], [data-deals-saves-from-engine]) #prefState[data-state="loading"] { min-block-size: 326px; }
-  /* Quiet hours take the full line on a phone: Start and End share it evenly around "to". */
-  .quiet-range { display: flex; flex: 1 1 100%; min-inline-size: 0; }
-  .settings .quiet-range input { flex: 1 1 0; inline-size: 0; min-inline-size: 0; }
+  #prefState[data-state="loading"] { min-block-size: 169px; }
+  html:is([data-updates-from-engine], [data-deals-saves-from-engine]) #prefState[data-state="loading"] { min-block-size: 169px; }
   /* The links' line runs under the pinned buttons too, so it takes the reserved room back as width. */
   #appActionsSlot:has(> .settings-nav) {
     flex-basis: calc(100% + var(--topbar-reserve) - var(--space-4));

@@ -366,7 +366,6 @@ function deviceLabel(userAgent: string | null) {
 
 type SessionListRow = {
 	id: string;
-	read_only: boolean;
 	user_agent: string | null;
 	last_seen_at: Date | null;
 	signed_in_at: Date;
@@ -380,7 +379,7 @@ async function listSessions(
 ) {
 	const now = new Date();
 	const { rows } = await pool.query<SessionListRow>(
-		`select listed.id, listed.read_only, listed."userAgent" as user_agent, listed.last_seen_at,
+		`select listed.id, listed."userAgent" as user_agent, listed.last_seen_at,
 		        listed."createdAt" as signed_in_at, listed.id = caller.id as current
 		 from doctorcre_auth.session caller
 		 join doctorcre_auth.session listed
@@ -389,15 +388,14 @@ async function listSessions(
 		   and caller."expiresAt" > $3 and listed."expiresAt" > $3
 		   and coalesce(caller.last_seen_at, caller."createdAt") > $4
 		   and coalesce(listed.last_seen_at, listed."createdAt") > $4
+		   and not listed.read_only
 		 order by listed.last_seen_at desc nulls last, listed."createdAt" desc, listed.id`,
 		[currentId, origin, now, idleCutoff(now)],
 	);
 	return rows.map(
-		({ id, read_only, user_agent, last_seen_at, signed_in_at, current }) => ({
+		({ id, user_agent, last_seen_at, signed_in_at, current }) => ({
 			id,
-			label: read_only
-				? "Automated verification (read-only)"
-				: deviceLabel(user_agent),
+			label: deviceLabel(user_agent),
 			last_seen_at: last_seen_at?.toISOString() ?? null,
 			signed_in_at: signed_in_at.toISOString(),
 			current,

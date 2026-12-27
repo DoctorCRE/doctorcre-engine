@@ -13,7 +13,6 @@ import {
   type PreferenceView,
   preferenceSaveView,
   preferenceState,
-  preferenceSummary,
   preferenceTimeLabel,
   preferenceView,
   setPreferenceArgs,
@@ -66,18 +65,8 @@ const isPreferenceView = (value: unknown): value is PreferenceView =>
   typeof value.deviceOptIn === "boolean";
 
 const preferenceInputs: Readonly<Record<string, string>> = {
-  quiet_from: "quietStart",
-  quiet_until: "quietEnd",
-  push_to_device: "deviceOptIn",
   sweep_times: "sweepTimes",
 };
-
-/** The saved values, each part of the summary starting with a capital as its own fact. */
-const savedSummary = (model: PreferenceView): string =>
-  `Saved: ${preferenceSummary(model)
-    .split(" · ")
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" · ")}`;
 
 export function createNotificationsController({
   document,
@@ -164,16 +153,12 @@ export function createNotificationsController({
     requireElement(document, "prefStateTitle").textContent = state.sentence || "";
     block.hidden = state.state === "ready";
     requireElement(document, "retryPreference").hidden = state.state === "ready" || state.state === "loading";
-    const summary = requireElement(document, "prefSummary");
-    summary.textContent = model ? savedSummary(model) : "";
-    summary.hidden = !model;
-    requireElement(document, "prefClear").hidden = !model?.quietHoursSet;
     const form = requireElement(document, "prefForm");
     form.hidden = !model && !dirty;
     form.setAttribute("data-disabled", String(saving));
     const retained = commandState[PREFERENCE_OPERATION_KEY];
     requireElement(document, "sweepSchedule").hidden = !model?.sweepTimes;
-    for (const id of ["deviceOptIn", "quietStart", "quietEnd", "sweepTimes", "prefSave", "prefClear"]) {
+    for (const id of ["sweepTimes", "prefSave"]) {
       const field = document.getElementById(id);
       if (field instanceof HTMLInputElement || field instanceof HTMLButtonElement) {
         field.disabled = saving || !model || (Boolean(retained) && id !== "prefSave");
@@ -181,10 +166,7 @@ export function createNotificationsController({
     }
     requireElement(document, "prefSave").textContent = retained ? "Check outcome" : "Save preferences";
     if (!model || dirty) return;
-    requireInput("deviceOptIn").checked = model.deviceOptIn;
-    requireInput("quietStart").value = preferenceTimeLabel(model.start);
-    requireInput("quietEnd").value = preferenceTimeLabel(model.end);
-    requireInput("sweepTimes").value = model.sweepTimes?.join(", ") ?? "";
+    requireInput("sweepTimes").value = model.sweepTimes?.map(preferenceTimeLabel).join(", ") ?? "";
   }
 
   /**
@@ -235,7 +217,7 @@ export function createNotificationsController({
     } finally {
       // The save disables the form and Clear hides when it lands, and either drops focus to the page.
       if (heldFocus && document.activeElement === document.body) {
-        const candidates = [heldFocus, requireInput("quietStart"), requireElement(document, "prefSave")];
+        const candidates = [heldFocus, requireInput("sweepTimes"), requireElement(document, "prefSave")];
         candidates
           .find((node) => {
             const disabled = (node instanceof HTMLInputElement || node instanceof HTMLButtonElement) && node.disabled;
@@ -250,7 +232,7 @@ export function createNotificationsController({
     for (const id of Object.values(preferenceInputs)) {
       const input = requireElement(document, id);
       input.removeAttribute("aria-invalid");
-      if (id === "quietStart" || id === "quietEnd") input.setAttribute("aria-describedby", "quietHoursHint");
+      if (id === "sweepTimes") input.setAttribute("aria-describedby", "sweepTimesHint");
     }
   }
 
@@ -260,8 +242,7 @@ export function createNotificationsController({
       if (!id) continue;
       const input = requireElement(document, id);
       input.setAttribute("aria-invalid", "true");
-      if (id === "quietStart" || id === "quietEnd")
-        input.setAttribute("aria-describedby", "quietHoursHint prefMessage");
+      if (id === "sweepTimes") input.setAttribute("aria-describedby", "sweepTimesHint prefMessage");
     }
   }
 
@@ -272,14 +253,14 @@ export function createNotificationsController({
       if (!current) throw new Error("Preferences unavailable");
       view.preference = { state: "read", payload, observed_at: new Date().toISOString() };
       if (current.version !== baseVersion) {
-        // Current saved values appear in the summary beside the held draft.
-        // The next deliberate save reviews this version and reads again.
+        // Keep the unsaved draft and advance the base version so the next
+        // deliberate save can confirm it or the partner can reload first.
         dirty = true;
         draftBaseVersion = current.version;
         saving = false;
         renderPreference();
         showPreferenceMessage(
-          "Preferences changed. Review the current saved preferences above and your kept draft before saving again.",
+          "Preferences changed elsewhere. Your draft is kept. Reload to view the latest times, or save again to use your draft.",
         );
         return false;
       }
@@ -308,12 +289,12 @@ export function createNotificationsController({
       }
       sentence = "Check the highlighted fields and save again.";
     }
-    // A conflict is not retried. Show the current saved values beside the
-    // unsaved fields so the person can review both before another save.
+    // A conflict is not retried. Keep the unsaved draft and refresh the saved
+    // version so the partner can reload or save again deliberately.
     if (failure?.kind === "conflict" || (source === sources.fixture && refusal.conflict)) {
       dirty = true;
       draftBaseVersion = null;
-      sentence = `${sentence} Your draft is kept. Review the current saved preferences above before saving again.`;
+      sentence = `${sentence} Your draft is kept. Reload to view the latest times, or save again to use your draft.`;
       showPreferenceMessage(sentence);
       await takePreference();
     }
@@ -350,7 +331,7 @@ export function createNotificationsController({
     showPreferenceMessage("");
     renderPreference();
     if (source === sources.fixture && !retained && !(await verifyFixtureVersion(built.args.base_version))) return;
-    const summary = form.clear_quiet_hours === true ? "Clear quiet hours" : "Save notification preferences";
+    const summary = "Save notification preferences";
     dock?.record(PREFERENCE_OPERATION_KEY, { summary, status: "sending", undo: false });
     let failure: ReturnType<typeof updateFailure> | undefined;
     const result = await performCommand({
@@ -395,11 +376,7 @@ export function createNotificationsController({
     return result;
   }
 
-  /** What the four controls currently say, read once, at submit time. */
   const formValues = (): PreferenceFormInput => ({
-    device_opt_in: requireInput("deviceOptIn").checked,
-    quiet_hours_start: requireInput("quietStart").value,
-    quiet_hours_end: requireInput("quietEnd").value,
     sweep_times: requireInput("sweepTimes").value,
   });
 
@@ -430,21 +407,12 @@ export function createNotificationsController({
       const target = event.target;
       if (target instanceof Element) {
         target.removeAttribute("aria-invalid");
-        if (target.id === "quietStart" || target.id === "quietEnd") {
-          for (const id of ["quietStart", "quietEnd"]) {
-            const input = document.getElementById(id);
-            input?.removeAttribute("aria-invalid");
-            input?.setAttribute("aria-describedby", "quietHoursHint");
-          }
-        }
+        if (target.id === "sweepTimes") target.setAttribute("aria-describedby", "sweepTimesHint");
       }
       if (!dirty) {
         draftBaseVersion = view.preference.state === "read" ? (preferenceModel()?.version ?? null) : null;
       }
       dirty = true;
-    });
-    document.getElementById("prefClear")?.addEventListener("click", () => {
-      void savePreference({ clear_quiet_hours: true });
     });
   }
 
@@ -563,27 +531,6 @@ function mountEngineSettingsPanels(session: PrivateSessionHandle | null): void {
         if (!session.revoked && session.engineSignIn) {
           dateReminders.textContent = "Couldn't load date reminder settings.";
         }
-      });
-  }
-  const sourceHealth = document.getElementById("sourceHealth");
-  if (sourceHealth && isEngineSignIn) {
-    void session
-      .verify()
-      .then(async () => {
-        if (!session.engineSignIn) return;
-        const { mountSourceHealth } = await import("../app-status.ts");
-        if (!session.engineSignIn) return;
-        // mountSourceHealth expects a fetch-shaped function and only passes string URLs.
-        const sourceFetch = ((input: RequestInfo | URL, init?: RequestInit) =>
-          sessionFetch(
-            typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url,
-            init,
-          )) as typeof fetch;
-        const dispose = mountSourceHealth(sourceHealth, sourceFetch);
-        window.addEventListener("doctorcre-session-invalidated", dispose, { once: true });
-      })
-      .catch(() => {
-        if (session.engineSignIn) sourceHealth.textContent = "Couldn’t check source activity.";
       });
   }
   const signIns = document.getElementById("signIns");

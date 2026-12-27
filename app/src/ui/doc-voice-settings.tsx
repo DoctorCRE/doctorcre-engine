@@ -424,6 +424,7 @@ const guidanceRows = z.object({
 type Guidance = z.infer<typeof guidanceRows>["revisions"][number];
 type RevisionKey = z.infer<typeof revisionKey>;
 const reviewLink = ({ item_id, version }: RevisionKey) => `/knowledge?item=${item_id}&version=${version}`;
+const displayGuidanceTitle = (title: string) => title.replace(/^House writing rule \d+:\s*/i, "");
 
 function GuidanceSettings({ access }: { access: Access }) {
   const [rows, setRows] = useState<Guidance[] | "unavailable" | null>(null);
@@ -495,10 +496,7 @@ function GuidanceSettings({ access }: { access: Access }) {
   return (
     <section aria-labelledby="doc-conversational-voice">
       <h3 id="doc-conversational-voice">Conversational voice</h3>
-      <p className="setting-hint">
-        Write shared guidance for how Doc answers. Use a shared source and de-identified prose. Publish or retire the
-        exact revision in Knowledge.
-      </p>
+      <p className="setting-hint">Tell Doc how to write for both of you.</p>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -550,10 +548,10 @@ function GuidanceSettings({ access }: { access: Access }) {
           const canPrepare = latest?.version === row.version && draft?.key.item_id !== row.item_id;
           return (
             <div className="setting-row" key={row.item_id}>
-              <a href={reviewLink(row)}>{row.title}</a>
+              <a href={reviewLink(row)}>{displayGuidanceTitle(row.title)}</a>
               {canPrepare ? (
                 <button type="button" className={secondary} disabled={saving} onClick={() => void prepare(row)}>
-                  Prepare withdrawal
+                  Remove rule
                 </button>
               ) : (
                 latest && latest !== row && <a href={reviewLink(latest)}>Review latest revision</a>
@@ -569,7 +567,7 @@ function GuidanceSettings({ access }: { access: Access }) {
         )
         .map((row) => (
           <p key={row.item_id}>
-            <a href={reviewLink(row)}>{row.title}</a>
+            <a href={reviewLink(row)}>{displayGuidanceTitle(row.title)}</a>
           </p>
         ))}
     </section>

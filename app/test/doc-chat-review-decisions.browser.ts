@@ -1646,7 +1646,7 @@ test("Settings shows the linked Mac's reported folder and refreshes after it is 
   await expect(card.getByText("Ready", { exact: true })).toBeVisible();
   localFolder = undefined;
   await card.getByRole("button", { name: "Refresh Doc status" }).click();
-  await expect(card.getByText(/No synced folder reported/)).toBeVisible();
+  await expect(card.getByText(/No folder connected\./)).toBeVisible();
   await expect(card.getByText(canonical_root)).toHaveCount(0);
 });
 

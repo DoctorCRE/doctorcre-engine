@@ -193,13 +193,16 @@ test("signed-out Status never asks for System jobs and shows none", async (t) =>
   assert.deepEqual(errors, []);
 });
 
-test("System omits the retired governance form and keeps provider links", async (t) => {
+test("System omits the retired governance form and external provider links", async (t) => {
   const { page, calls } = await openStatus(t, { signedOut: true });
-  await page.waitForFunction(() => document.querySelectorAll("#providerLinks a").length === 3);
+  await page.waitForFunction(
+    () => document.querySelector("#statusHeadline")?.textContent === "DoctorCRE is available.",
+  );
+  assert.equal(await page.locator("#providerLinks").count(), 0);
   assert.equal(await page.locator("main input").count(), 0);
   assert.doesNotMatch(
     required(await page.locator("main").textContent()),
-    /Workflow health|Backup status unavailable|Job status unavailable/,
+    /Workflow health|Backup status unavailable|Job status unavailable|Provider status pages/,
   );
   assert.equal(
     calls.some(({ name }) => name === "read-assurance-health"),
@@ -254,11 +257,12 @@ test("signed-in Status lists Engine and Mac jobs in plain words and turns red on
   assert.match(required(mac), /Mail capture for Dell\s*Mac/);
   assert.match(required(mac), /Overdue · last good run .*12:00 AM/);
   assert.match((await rows.nth(0).locator("p").first().textContent()) ?? "", /12:00 AM$/);
-  assert.match(required(mac), /Commit abc1234(?!d)/);
+  assert.doesNotMatch(required(mac), /Commit|abc1234/);
   assert.match(required(healthy), /Morning summary\s*Engine/);
   assert.match(required(healthy), /Healthy · Last run .*9:45 AM/);
   assert.match(required(last), /Territory Radar/);
-  assert.match(required(failing), /Failing · 3 runs in a row · 57P01/);
+  assert.match(required(failing), /Failing · 3 runs in a row · Database connection interrupted/);
+  assert.doesNotMatch(required(failing), /57P01/);
   await page.waitForFunction(() => document.querySelector("#statusHeadline")?.textContent !== "Updating…");
   assert.equal(await page.locator("#statusHeadline").textContent(), "2 system jobs need attention.");
   assert.equal(await page.locator("#statusOrb").getAttribute("data-state"), "attention");
@@ -312,13 +316,19 @@ test("signed-in Status shows the Doc weekly scoreboard at mobile and desktop wid
       const [first, second] = await panel.getByRole("listitem").allTextContents();
       assert.match(required(first), /2 sent unchanged.*1 sent with edits.*1 dropped.*3 waiting/);
       assert.match(required(first), /2 of 4 accepted.*Next step.*2 of 4/);
-      assert.match(required(first), /3 of 5.*within two workdays/);
-      assert.match(required(first), /2 of 5 approved.*3 produced an item.*1 failed/);
+      assert.doesNotMatch(required(first), /Decision time|within two workdays|Background runs/);
       assert.match(required(first), /1 of 8 undone/);
       assert.match(required(first), /Not needed.*2/);
       assert.match(required(second), /Dell.*0 sent unchanged.*0 of 0 undone.*None recorded/);
       await panel.getByText("Both partners", { exact: true }).click();
-      await panel.getByText("3 of 7 approved · 4 produced an item · 1 failed").waitFor();
+      await panel
+        .locator("#docScoreboardTotals")
+        .getByText("2 sent unchanged · 1 sent with edits · 1 dropped · 3 waiting now")
+        .waitFor();
+      assert.doesNotMatch(
+        required(await panel.locator("#docScoreboardTotals").textContent()),
+        /Decision time|Background runs/,
+      );
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       assert.deepEqual(errors, []);
       assert.deepEqual(consoleErrors, []);

@@ -102,18 +102,12 @@ type NotificationModel = {
     "loading" | "empty" | "no_match" | "stale" | "unavailable" | "refused" | "unknown" | "partial",
     string
   >;
-  PREFERENCE_REFUSALS: Record<
-    "version_conflict" | "notification_preference_quiet_hours_incomplete" | "notification_preference_timezone_unknown",
-    string
-  >;
+  PREFERENCE_REFUSALS: Record<"version_conflict" | "notification_preference_timezone_unknown", string>;
   SEVERITIES: readonly string[];
   SEVERITY_LABELS: Record<string, string>;
   BASE_VERSION_REFUSAL: string;
-  DEVICE_OFF: string;
   NO_PAGE_SENTENCE: string;
   PREFERENCE_OPERATION_KEY: string;
-  QUIET_NOW_BANNER: string;
-  QUIET_SUPPRESSED_MARK: string;
   TIME_REFUSAL: string;
   acknowledgeArgs(id: string): Built<{ notification_id: string }>;
   acknowledgeOperationKey(id: string): string;
@@ -132,13 +126,23 @@ type NotificationModel = {
   parseUpdates(payload: unknown, options?: { tier: number }): { updates: { link: Link; reading: { kind: string } }[] };
   deepLinkView(path: string | null, routes?: readonly string[]): Link;
   deliveryPhrases(delivery: unknown): Delivery[];
+  enginePreferenceArgs(
+    form: PreferenceForm & { sweep_times?: string },
+    view: PreferenceView | null,
+  ): Built<{
+    sweep_times?: string[];
+    base_version: number;
+    time_zone: string;
+    quiet_from: string | null;
+    quiet_until: string | null;
+    push_to_device: boolean;
+  }>;
   feedState(read: ReadState, options?: { limit?: number; after?: string; unreadOnly?: boolean }): ViewState;
   notificationCards(payload: unknown): Card[];
+  parseEnginePreference(payload: unknown): PreferenceView;
   unreadCards(cards: Card[], unreadOnly: boolean): Card[];
   preferenceState(read: ReadState): ViewState;
-  preferenceSummary(view: PreferenceView | null): string;
   preferenceView(payload: unknown): PreferenceView | null;
-  quietNowBanner(feed: unknown, prefs: unknown): string | null;
   setPreferenceArgs(form: PreferenceForm, view: { version: number } | null): Built<PreferenceRequest>;
   toInputTime(value: string | null): string | null;
   unreadLine(payload: unknown): string;
@@ -188,13 +192,13 @@ const modelFunctions: readonly (keyof NotificationModel)[] = [
   "parseUpdates",
   "deepLinkView",
   "deliveryPhrases",
+  "enginePreferenceArgs",
   "feedState",
   "notificationCards",
+  "parseEnginePreference",
   "unreadCards",
   "preferenceState",
-  "preferenceSummary",
   "preferenceView",
-  "quietNowBanner",
   "setPreferenceArgs",
   "toInputTime",
   "unreadLine",
@@ -203,11 +207,8 @@ const modelFunctions: readonly (keyof NotificationModel)[] = [
 ];
 const modelStrings: readonly (keyof NotificationModel)[] = [
   "BASE_VERSION_REFUSAL",
-  "DEVICE_OFF",
   "NO_PAGE_SENTENCE",
   "PREFERENCE_OPERATION_KEY",
-  "QUIET_NOW_BANNER",
-  "QUIET_SUPPRESSED_MARK",
   "TIME_REFUSAL",
 ];
 function isNotificationModel(value: unknown): value is NotificationModel {
@@ -236,13 +237,10 @@ if (!isNotificationModel(notificationModel)) throw new Error("Missing notificati
 const {
   APP_ROUTE_PATHS,
   BASE_VERSION_REFUSAL,
-  DEVICE_OFF,
   FEED_STATES,
   NO_PAGE_SENTENCE,
   PREFERENCE_OPERATION_KEY,
   PREFERENCE_REFUSALS,
-  QUIET_NOW_BANNER,
-  QUIET_SUPPRESSED_MARK,
   SEVERITIES,
   SEVERITY_LABELS,
   TIME_REFUSAL,
@@ -263,13 +261,13 @@ const {
   parseUpdates,
   deepLinkView,
   deliveryPhrases,
+  enginePreferenceArgs,
   feedState,
   notificationCards,
+  parseEnginePreference,
   unreadCards,
   preferenceState,
-  preferenceSummary,
   preferenceView,
-  quietNowBanner,
   setPreferenceArgs,
   toInputTime,
   unreadLine,
@@ -348,31 +346,28 @@ test("clause 2: two severity chips exist, and the page's vocabulary has no third
 
 /* ------------------------------------------------------------------ clause 3 */
 
-test("clause 3: quiet-hours suppression, device opt-out and an ordinary delivery each read differently", async () => {
+test("clause 3: delivery phrases omit ruled-out phone-push and quiet-hours wording", async () => {
+  assert.equal("DEVICE_OFF" in notificationModel, false);
+  assert.equal("QUIET_NOW_BANNER" in notificationModel, false);
+  assert.equal("QUIET_SUPPRESSED_MARK" in notificationModel, false);
+  assert.equal("quietNowBanner" in notificationModel, false);
+  assert.equal("preferenceSummary" in notificationModel, false);
+
   const client = await fixture();
   const feed = await client.notificationFeed({ limit: 25 });
-
-  const held = cardFor(feed, QUIET).delivery.map((row) => row.phrase);
-  assert.ok(held.includes("device push held by your quiet hours"), "the suppression is not stated");
-  assert.equal(held.includes(DEVICE_OFF), false, "a suppressed push is not an absent one");
-
-  const optedOut = cardFor(feed, DEVICE_OPT_OUT).delivery.map((row) => row.phrase);
-  assert.ok(optedOut.includes(DEVICE_OFF), "no device row did not read as device push off");
-  assert.equal(optedOut.includes("device push held by your quiet hours"), false);
-
-  const ordinary = cardFor(feed, ALREADY_READ).delivery.map((row) => row.phrase);
-  assert.deepEqual(ordinary, ["delivered", "delivered"], "an ordinary delivery says something else");
-  assert.equal(ordinary.includes("device push held by your quiet hours"), false);
-  assert.equal(ordinary.includes(DEVICE_OFF), false);
+  for (const card of notificationCards(feed)) {
+    for (const row of card.delivery) {
+      assert.doesNotMatch(row.phrase, /device push|quiet hours/i);
+    }
+  }
 
   assert.deepEqual(
     deliveryPhrases([
       { channel: "in_app", state: "pending" },
-      { channel: "device", state: "failed" },
+      { channel: "in_app", state: "delivered" },
     ]).map((row) => row.phrase),
-    ["in-app, waiting", "device push failed"],
+    ["in-app, waiting", "delivered"],
   );
-  // A state this page has not been taught is still a state the ledger recorded.
   assert.equal(
     required(deliveryPhrases([{ channel: "device", state: "queued" }])[0]).phrase,
     "Delivery status unavailable",
@@ -658,8 +653,6 @@ test("B12-1 defaults panel: with no row the page prints the record layer's docum
   const model = required(preferenceView(prefs));
   assert.equal(model.quietHoursSet, false);
   assert.equal(model.version, 1);
-  assert.equal(preferenceSummary(model), "No quiet hours set");
-  assert.equal(preferenceSummary(null), "");
   assert.equal(preferenceState({ state: "read", payload: prefs }).state, "ready");
   assert.equal(preferenceState({ state: "pending" }).state, "loading");
 });
@@ -755,14 +748,10 @@ test("B12-4 the half pair is refused BY NAME by the record layer, and the page r
     () => client.setNotificationPreference({ idempotency_key: "b12-half", ...built.args }),
     (error) => {
       assert.equal(failurePayload(error).error, "notification_preference_quiet_hours_incomplete");
-      assert.equal(
-        classifyPreferenceFailure(error).message,
-        PREFERENCE_REFUSALS.notification_preference_quiet_hours_incomplete,
-      );
+      assert.equal(classifyPreferenceFailure(error).message, "Preferences were not saved.");
       return true;
     },
   );
-  assert.match(PREFERENCE_REFUSALS.notification_preference_quiet_hours_incomplete, /Set a start and an end together/);
 
   // The other two named refusals the store can issue reach a sentence too.
   await assert.rejects(
@@ -872,37 +861,38 @@ test("B12-6 quiet_suppressed is a MARKER on the row, printed from the producer's
     true,
   );
 
-  // The page prints the producer's field and holds no rule of its own.
-  // The marker is drawn WHEN the producer's field is true and not otherwise:
-  // the exact ternary, so a negated condition is a failure and not a pass.
-
-  assert.match(QUIET_SUPPRESSED_MARK, /held by your quiet hours/);
+  // No quiet-hours or device-push banner copy remains in the model.
+  assert.equal("QUIET_SUPPRESSED_MARK" in notificationModel, false);
+  assert.equal("QUIET_NOW_BANNER" in notificationModel, false);
 });
 
-/* ------------------------------------------------------------- behaviour 7 */
-
-test("B12-7 the quiet_now banner is shown when EITHER door says so, and is hidden otherwise", async () => {
-  assert.equal(quietNowBanner({ quiet_now: false }, { quiet_now: false }), null);
-  assert.equal(quietNowBanner({ quiet_now: true }, { quiet_now: false }), QUIET_NOW_BANNER);
-  assert.equal(quietNowBanner({ quiet_now: false }, { quiet_now: true }), QUIET_NOW_BANNER);
-  assert.equal(quietNowBanner(null, null), null);
-  assert.equal(quietNowBanner({}, {}), null, "an absent field is not a quiet hour");
-  assert.match(QUIET_NOW_BANNER, /the items below still arrived in-app/);
-
-  const client = await fixture();
-  const prefs = await client.notificationPreferences();
-  const { start, end } = windowCoveringNow();
-  await client.setNotificationPreference({
-    idempotency_key: "b12-banner",
-    base_version: prefs.version,
-    quiet_hours_start: start,
-    quiet_hours_end: end,
-    timezone: "UTC",
+test("B12-7 enginePreferenceArgs parses 12-hour and 24-hour check times and preserves wire fields", () => {
+  const parsed = parseEnginePreference({
+    time_zone: "America/Chicago",
+    push_to_device: true,
+    quiet_from: "22:00",
+    quiet_until: "07:00",
+    sweep_times: ["08:00", "12:30", "16:30"],
+    base_version: 5,
   });
-  const feed = await client.notificationFeed({ limit: 25 });
-  const now = await client.notificationPreferences();
-  assert.equal(now.quiet_now, true, "the preference read must answer quiet_now too");
-  assert.equal(quietNowBanner(feed, now), QUIET_NOW_BANNER);
+  const twelveHour = enginePreferenceArgs({ sweep_times: "8:00 AM, 12:30 PM, 4:30 PM" }, parsed);
+  assert.equal(twelveHour.ok, true);
+  assert.deepEqual(twelveHour.args, {
+    sweep_times: ["08:00", "12:30", "16:30"],
+    base_version: 5,
+    time_zone: "America/Chicago",
+    quiet_from: "22:00",
+    quiet_until: "07:00",
+    push_to_device: true,
+  });
+  const twentyFourHour = enginePreferenceArgs({ sweep_times: "08:00, 13:15" }, parsed);
+  assert.equal(twentyFourHour.ok, true);
+  assert.deepEqual(twentyFourHour.args?.sweep_times, ["08:00", "13:15"]);
+  const outOfOrder = enginePreferenceArgs({ sweep_times: "1:00 PM, 8:00 AM" }, parsed);
+  assert.equal(outOfOrder.ok, false);
+  assert.doesNotMatch(outOfOrder.message, /sweep|24-hour/i);
+  const badTime = enginePreferenceArgs({ sweep_times: "25:00" }, parsed);
+  assert.equal(badTime.ok, false);
 });
 
 /* ------------------------------------------------------------- behaviour 8 */
@@ -919,14 +909,12 @@ test("B12-8 both validators accept the synthetic contract examples, field for fi
   assert.equal(model.deviceOptIn, false);
   assert.equal(model.quietHoursSet, false);
   assert.equal(model.quietNow, false);
-  assert.equal(preferenceSummary(model), "No quiet hours set");
 
   const feed = examplePayload("notification-feed");
   assert.equal(validFeedPayload(feed), true);
   assert.equal(feed.quiet_now, false, "quiet_now is a TOP-LEVEL field of the feed");
   assert.ok(Number.isInteger(feed.unread_count));
   assert.deepEqual(notificationCards(feed), []);
-  assert.equal(quietNowBanner(feed, prefs), null);
   assert.equal(feedState({ state: "read", payload: feed }, {}).state, "empty");
 
   // Every nullable field the producer can emit, enumerated from the emit code
@@ -1033,7 +1021,7 @@ test("B12-11 a version conflict reports unsaved changes while retaining version 
   assert.match(PREFERENCE_REFUSALS.version_conflict, /Your changes were not saved/);
 });
 
-test("Updates house grammar: preference summaries use AM/PM", () => {
+test("Updates house grammar: clock labels use AM/PM", () => {
   const model = preferenceView({
     ok: true,
     exists: true,
@@ -1043,11 +1031,6 @@ test("Updates house grammar: preference summaries use AM/PM", () => {
     quiet_hours_end: "07:30:00",
     timezone: "UTC",
   });
-  assert.equal(preferenceSummary(model), "Quiet hours 10:00 PM to 7:30 AM");
-  assert.equal(
-    preferenceSummary({ ...required(model), sweepTimes: ["08:00", "12:30"] }),
-    "Quiet hours 10:00 PM to 7:30 AM · Sweeps 08:00, 12:30 Central",
-  );
   {
     const args = setPreferenceArgs({ quiet_hours_start: "10:00 PM", quiet_hours_end: "7:30 AM" }, model);
     assert.equal(required(args.args).quiet_hours_start, "22:00");
@@ -1099,7 +1082,7 @@ test("Updates activity labels come from the app's single actor and change-action
   assert.equal(required(rows[0]).details.verb, "set-next-step");
 });
 
-test("device delivery evidence distinguishes absence from unavailable without losing readable rows", async () => {
+test("delivery evidence distinguishes readable in-app rows from unavailable rows without phone-push copy", async () => {
   const feed = await (await fixture()).notificationFeed({ limit: 25 });
   const source = required(feed.notifications.find((row) => row.id === ALREADY_READ));
   for (const delivery of [
@@ -1121,17 +1104,13 @@ test("device delivery evidence distinguishes absence from unavailable without lo
       notificationCards({ ...feed, notifications: [{ ...source, delivery, quiet_suppressed: true }] })[0],
     );
     assert.ok(
-      card.delivery.some((row) => row.phrase === "Delivery status unavailable"),
+      card.delivery.every((row) => !/device push|quiet hours/i.test(row.phrase)),
       JSON.stringify(delivery),
     );
-    assert.ok(!card.delivery.some((row) => row.phrase === DEVICE_OFF), JSON.stringify(delivery));
     assert.equal(card.id, source.id);
     assert.equal(card.read, true);
     assert.equal(card.quietSuppressed, true);
     assert.deepEqual(acknowledgeArgs(card.id).args, { notification_id: source.id });
-  }
-  for (const delivery of [[], [{ channel: "in_app", state: "delivered" }]]) {
-    assert.ok(deliveryPhrases(delivery).some((row) => row.phrase === DEVICE_OFF));
   }
   const readable = { channel: "in_app", state: "delivered", phrase: "delivered" };
   assert.deepEqual(
@@ -1141,7 +1120,6 @@ test("device delivery evidence distinguishes absence from unavailable without lo
     ])[0],
     readable,
   );
-  assert.ok(!deliveryPhrases([{ channel: "in_app", state: "future" }]).some((row) => row.phrase === DEVICE_OFF));
   assert.equal(
     required(deliveryPhrases([{ channel: "device", state: "constructor" }])[0]).phrase,
     "Delivery status unavailable",
