@@ -1085,9 +1085,7 @@ async function readDealTimeline(
 			estimated_fee,
 		},
 		market:
-			detail.market === "Market unspecified in source"
-				? "No market"
-				: detail.market,
+			detail.market === "Market unspecified in source" ? null : detail.market,
 		attention,
 		client_copy: {
 			latest_released: latest_released && {
