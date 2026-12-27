@@ -29,7 +29,7 @@ const { IntakePrepSection } = moduleBag.exports as PrepModule;
 
 const prep: PlanIntakePrep = {
   representation: { state: "awaiting_signature", detail: "Sent and awaiting signature: Example agreement." },
-  holds: ["The ETL is not signed yet. Hold welcome and listing-side outreach until it is."],
+  holds: ["ETL not signed. Wait to send the welcome or call listing agents."],
   welcome: {
     to: "Example Dental PLLC",
     emails: ["office@example.test"],
@@ -98,7 +98,7 @@ test("intake prep starts folded with outreach holds in its heading and alert", (
   assert.ok(details);
   assert.equal(details.hasAttribute("open"), false);
   assert.equal(document.querySelector("summary")?.textContent, "Intake & team prep · Hold outreach");
-  assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /not signed yet/);
+  assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /ETL not signed/);
   assert.equal(document.querySelector("p[data-state]")?.getAttribute("data-state"), "awaiting_signature");
   assert.equal(render({ ...prep, holds: [] }).querySelector('[role="alert"]'), null);
   assert.equal(render({ ...prep, holds: [] }).querySelector("summary")?.textContent, "Intake & team prep");
@@ -117,11 +117,11 @@ test("verified facts carry their source apart from the assumptions to confirm", 
   const guidance = document.querySelector('[aria-label="Playbook guidance"]')?.textContent ?? "";
   assert.match(guidance, /Requirements · Confirm operatory count/);
   assert.match(guidance, /Ask early\./);
-  assert.match(guidance, /Example playbook p\.2/);
+  assert.doesNotMatch(guidance, /Sources|Example playbook/);
   assert.doesNotMatch(guidance, /Stale/);
 });
 
-test("guidance cites a locator-free filed source and flags an overdue review", () => {
+test("guidance cites only sources a partner can open and flags an overdue review", () => {
   const [rule] = prep.guidance;
   assert.ok(rule);
   const document = render({
@@ -146,6 +146,30 @@ test("guidance cites a locator-free filed source and flags an overdue review", (
             activity_id: "activity-1",
             deal_id: null,
           },
+          {
+            id: "s4",
+            locator: "example-calls:sample-training,sample-questions",
+            observed_on: "2026-01-06",
+            document_id: null,
+            activity_id: null,
+            deal_id: null,
+          },
+          {
+            id: "s5",
+            locator: "example-imports/sample-rules.json#4",
+            observed_on: null,
+            document_id: null,
+            activity_id: null,
+            deal_id: "deal-1",
+          },
+          {
+            id: "s6",
+            locator: "https://guide.example.test/leases",
+            observed_on: null,
+            document_id: null,
+            activity_id: null,
+            deal_id: null,
+          },
         ],
         freshness: { due_on: "2026-02-01", stale: true },
       },
@@ -153,9 +177,17 @@ test("guidance cites a locator-free filed source and flags an overdue review", (
   });
   const guidance = document.querySelector('[aria-label="Playbook guidance"]');
   assert.match(guidance?.textContent ?? "", /Stale · Review due Feb 1, 2026/);
-  assert.equal(guidance?.querySelector("a")?.getAttribute("href"), "/api/engine/documents/doc-1");
-  assert.match(guidance?.textContent ?? "", /Filed document · Jan 5, 2026/);
-  assert.match(guidance?.textContent ?? "", /Recorded activity/);
+  assert.deepEqual(
+    [...(guidance?.querySelectorAll("section li") ?? [])].map((source) => [
+      source.textContent?.trim(),
+      source.querySelector("a")?.getAttribute("href"),
+    ]),
+    [
+      ["Filed document · Jan 5, 2026", "/api/engine/documents/doc-1"],
+      ["Open source deal", "/deals?deal=deal-1"],
+      ["https://guide.example.test/leases", "https://guide.example.test/leases"],
+    ],
+  );
 });
 
 test("each draft is separate with Copy, and Mail appears only for a reviewed recipient", () => {
@@ -179,7 +211,7 @@ test("each draft is separate with Copy, and Mail appears only for a reviewed rec
     ],
   );
   const contractor = document.querySelector('section[aria-label="Contractor introduction"]')?.textContent ?? "";
-  assert.match(contractor, /No reviewed email on file\. Copy only\./);
+  assert.doesNotMatch(contractor, /No reviewed email|Open in Mail/);
   assert.match(
     document.querySelector('[data-role="attorney"]')?.textContent ?? "",
     /On the deal: Example Counsel \(counsel@example\.test\)/,
@@ -189,8 +221,5 @@ test("each draft is separate with Copy, and Mail appears only for a reviewed rec
     [...document.querySelectorAll("li[data-state]")].map((item) => item.getAttribute("data-state")),
     ["missing", "ready"],
   );
-  assert.match(
-    document.body.textContent ?? "",
-    /Nothing is sent, saved or added to the deal from here\. A partner makes each decision by hand\./,
-  );
+  assert.doesNotMatch(document.body.textContent ?? "", /Nothing is sent/);
 });

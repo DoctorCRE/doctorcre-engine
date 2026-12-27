@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { IntakeDraft, PlanIntakePrep } from "../../../shared/deals.ts";
 import { mailHref } from "./closing-room.tsx";
-import { KnowledgeSources, knowledgeDate } from "./knowledge-values.tsx";
+import { KnowledgeSources, knowledgeDate, openableSources } from "./knowledge-values.tsx";
 
 const checkLabels = { ready: "Ready", missing: "Missing", verify: "Verify" } as const;
 const representationLabels = {
@@ -34,12 +34,7 @@ function Draft({ title, draft }: { title: string; draft: IntakeDraft }) {
         <button type="button" onClick={copy}>
           Copy
         </button>{" "}
-        {draft.emails.length ? (
-          <a href={mailHref(draft)}>Open in Mail</a>
-        ) : (
-          <span>No reviewed email on file. Copy only.</span>
-        )}{" "}
-        <span role="status">{notice}</span>
+        {draft.emails.length > 0 && <a href={mailHref(draft)}>Open in Mail</a>} <span role="status">{notice}</span>
       </p>
     </section>
   );
@@ -87,7 +82,7 @@ function Guidance({ guidance }: { guidance: PlanIntakePrep["guidance"] }) {
             </strong>
             {rule.freshness.stale && <p>Stale · Review due {knowledgeDate(rule.freshness.due_on)}</p>}
             {rule.notes && <p>{rule.notes}</p>}
-            <KnowledgeSources sources={rule.sources} />
+            <KnowledgeSources sources={openableSources(rule.sources)} />
           </li>
         ))}
       </ul>
@@ -149,7 +144,6 @@ function IntakePrep({ prep }: { prep: PlanIntakePrep }) {
           </li>
         ))}
       </ul>
-      <p>Nothing is sent, saved or added to the deal from here. A partner makes each decision by hand.</p>
     </details>
   );
 }

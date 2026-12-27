@@ -261,7 +261,9 @@ function EngineDocumentTextViewer({
         {viewerState.kind === "expired" && (
           <p className="clause-status">Session expired. Sign in again to view document text.</p>
         )}
-        {viewerState.kind === "no_text" && <p className="clause-status">This document has no extracted text yet.</p>}
+        {viewerState.kind === "no_text" && (
+          <p className="clause-status">Can't read this file's text yet. Open the file instead.</p>
+        )}
         {viewerState.kind === "unavailable" && (
           <p className="clause-status clause-status-error">Document text could not be read.</p>
         )}
@@ -312,7 +314,7 @@ function EngineDocumentTextViewer({
                     Go to page
                   </button>
                 </form>
-                <p className="clause-page-hint">Highlight any clause below to comment, file a deal note, or ask Doc.</p>
+                <p className="clause-page-hint">Highlight text to comment, add a note or ask Doc.</p>
                 <pre
                   ref={pageSurfaceRef}
                   className="clause-page-surface"

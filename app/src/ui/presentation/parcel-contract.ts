@@ -2,11 +2,11 @@ import { z } from "zod";
 import type { Candidate, EvidenceRef, Fact, ListingFacts } from "../../../../shared/presentation-wire.ts";
 
 export const SUPPORTED_PARCEL_COUNTIES = [
-  { fips: "48453", label: "Travis County, TX (48453) · Appraisal, Tax & Austin Zoning" },
-  { fips: "48491", label: "Williamson County, TX (48491) · StratMap partial" },
-  { fips: "48029", label: "Bexar County, TX (48029) · StratMap partial" },
-  { fips: "48113", label: "Dallas County, TX (48113) · StratMap partial" },
-  { fips: "48201", label: "Harris County, TX (48201) · StratMap partial" },
+  { fips: "48453", label: "Travis County, TX" },
+  { fips: "48491", label: "Williamson County, TX" },
+  { fips: "48029", label: "Bexar County, TX" },
+  { fips: "48113", label: "Dallas County, TX" },
+  { fips: "48201", label: "Harris County, TX" },
 ] as const;
 
 const researchEvidenceSchema = z.strictObject({

@@ -176,7 +176,7 @@ export function createDealBoardView<Deal extends BoardViewDeal>(ports: DealBoard
         "data-collapsed": collapsed,
         "data-empty": cards.length ? null : "",
         "data-drop": state.lifted && state.target === slug ? "true" : null,
-        "aria-label": `${label}, ${cards.length} cards`,
+        "aria-label": `${label}, ${cards.length} ${cards.length === 1 ? "card" : "cards"}`,
         ...attributes,
       },
       el(

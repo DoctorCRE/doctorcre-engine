@@ -403,7 +403,12 @@ test("filed clause comments, astral UTF-16 ranges, extraction reopen, note, Ask 
   const page1Ext2 = "Section 1: Rent 😀 is $48/SF NNN.\nSection 2: TI allowance is $55/SF.";
   const page1Ext1 = "Section 1: Original extraction clause — TI allowance $50/SF.";
 
-  async function openClauseViewer(options?: { width?: number; height?: number; theme?: "light" | "dark" }) {
+  async function openClauseViewer(options?: {
+    width?: number;
+    height?: number;
+    theme?: "light" | "dark";
+    noText?: boolean;
+  }) {
     const page = await browser.newPage();
     if (options?.width && options?.height) {
       await page.setViewportSize({ width: options.width, height: options.height });
@@ -430,6 +435,7 @@ test("filed clause comments, astral UTF-16 ranges, extraction reopen, note, Ask 
         hash,
         page1Ext1,
         page1Ext2,
+        noText,
       }) => {
         const modulePath = "/clause-viewer.js";
         const mod = await import(modulePath);
@@ -473,8 +479,8 @@ test("filed clause comments, astral UTF-16 ranges, extraction reopen, note, Ask 
             return Response.json({
               document_id: docId,
               content_hash: hash,
-              extraction_id: ext2,
-              pages: [page1Ext2, "Page two exclusivity clause."],
+              extraction_id: noText ? null : ext2,
+              pages: noText ? [] : [page1Ext2, "Page two exclusivity clause."],
             });
           }
           if (path.includes(`/text?extraction_id=${ext1}`)) {
@@ -654,11 +660,35 @@ test("filed clause comments, astral UTF-16 ranges, extraction reopen, note, Ask 
           },
         });
       },
-      { dealId, docId, ext1, ext2, commentDellId, userJoe, userDell, partyAtty, hash, page1Ext1, page1Ext2 },
+      {
+        dealId,
+        docId,
+        ext1,
+        ext2,
+        commentDellId,
+        userJoe,
+        userDell,
+        partyAtty,
+        hash,
+        page1Ext1,
+        page1Ext2,
+        noText: options?.noText ?? false,
+      },
     );
-    await page.locator("[data-clause-page-text]").waitFor();
+    if (!options?.noText) await page.locator("[data-clause-page-text]").waitFor();
     return page;
   }
+
+  await t.test("a file without readable text points to the file itself", async () => {
+    const page = await openClauseViewer({ noText: true });
+    try {
+      await page
+        .getByText("Can't read this file's text yet. Open the file instead.", { exact: true })
+        .waitFor({ timeout: 4000 });
+    } finally {
+      await page.close();
+    }
+  });
 
   await t.test(
     "two distinct clauses, astral UTF-16 snapping, author-only edit/delete, extraction reopen, note, Ask Doc, and one pending email draft",
@@ -668,6 +698,10 @@ test("filed clause comments, astral UTF-16 ranges, extraction reopen, note, Ask 
         // Dell's comment is shared and read-only (no Edit or Delete buttons for Joe).
         const dellCard = page.locator(`[data-comment-id="${commentDellId}"]`);
         await dellCard.waitFor();
+        await page
+          .getByText("Highlight text to comment, add a note or ask Doc.", { exact: true })
+          .waitFor({ timeout: 4000 });
+        assert.equal(await page.getByText(/pending draft in your mailbox/).count(), 0);
         assert.equal(await dellCard.getByRole("button", { name: "Edit" }).count(), 0);
         assert.equal(await dellCard.getByRole("button", { name: "Delete" }).count(), 0);
 

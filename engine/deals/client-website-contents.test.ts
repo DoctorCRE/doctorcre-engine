@@ -319,3 +319,163 @@ test("the site and its Tours read the same public snapshot while drafts and othe
 		{ ...cancellation, replayed: true },
 	]);
 });
+
+test("a live portal release supplies the deal's published properties and photos ahead of a legacy site", async (t) => {
+	const fixture = doorTest();
+	await fixture.setup();
+	const { db, readerUrl, writerUrl } = fixture;
+	t.after(() => fixture.cleanup());
+
+	const joe = randomUUID();
+	const client = randomUUID();
+	const deal = randomUUID();
+	const otherDeal = randomUUID();
+	const legacyPlace = randomUUID();
+	const first = randomUUID();
+	const second = randomUUID();
+	const release = randomUUID();
+	const otherRelease = randomUUID();
+	const legacySlug = "example-legacy";
+	const portalSlug = "example-portal";
+	const otherSlug = "example-other-portal";
+	const photoUrl = `/website-assets/${portalSlug}/1/${first}/photo.webp`;
+	const published = "2026-12-01T16:00:00+00:00";
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into how_found (slug, label) values ('inbound', 'Inbound') on conflict do nothing;
+		insert into party (id, kind, name, how_found) values
+			('${joe}', 'person', 'Example One', null), ('${client}', 'company', 'Example Clinic', 'inbound');
+		insert into role (slug, label) values ('client', 'Client') on conflict do nothing;
+		insert into party_role (party_id, role) values ('${client}', 'client');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true);
+		insert into deal (id, name, owner_user_id) values
+			('${deal}', 'Example Deal', '${joe}'), ('${otherDeal}', 'Second Deal', '${joe}');
+		insert into deal_party (deal_id, party_id, role) values
+			('${deal}', '${client}', 'client'), ('${otherDeal}', '${client}', 'client');
+		insert into deal_client_website (slug, deal_id, client_party_id, password_hash, disabled_at) values
+			('${legacySlug}', '${deal}', '${client}', '$2b$12$' || repeat('x', 53), null),
+			('${portalSlug}', '${deal}', '${client}', '$2b$12$' || repeat('x', 53), now()),
+			('${otherSlug}', '${otherDeal}', '${client}', '$2b$12$' || repeat('x', 53), now());
+		insert into property (id, address) values
+			('${legacyPlace}', '1 Example Way'), ('${first}', '2 Example Way'), ('${second}', '3 Example Way');
+		insert into deal_property (deal_id, property_id) values
+			('${deal}', '${legacyPlace}'), ('${deal}', '${first}'), ('${deal}', '${second}');
+		commit;
+		insert into deal_client_website_revision (slug, revision) values
+			('${legacySlug}', 1), ('${portalSlug}', 1), ('${portalSlug}', 2), ('${otherSlug}', 1);
+		insert into deal_client_website_property (slug, revision, property_id, position, name, address, size_sf, rate) values
+			('${legacySlug}', 1, '${legacyPlace}', 1, 'Legacy Place', '1 Example Way', null, null),
+			('${portalSlug}', 1, '${second}', 2, null, '3 Example Way', null, null),
+			('${portalSlug}', 1, '${first}', 1, 'Released Place', '2 Example Way', 1200, '$24/SF'),
+			('${portalSlug}', 2, '${second}', 1, 'Unapproved Draft', '3 Example Way', null, null),
+			('${otherSlug}', 1, '${second}', 1, 'Other Deal Place', '3 Example Way', null, null);
+		insert into deal_client_website_photo_approval (slug, revision, property_id, photo_url, approval_ref)
+			values ('${portalSlug}', 1, '${first}', '${photoUrl}', 'example-approval');
+		update deal_client_website_revision set published_at = '${published}' where revision = 1;`);
+
+	const { dealClientWebsiteContents } = await import(
+		"./client-website-contents.ts"
+	);
+	const app = new Hono<TestSessionEnv>();
+	app.use("*", requireTestPartner);
+	app.route("/api/engine", dealClientWebsiteContents);
+	const read = (
+		id: string,
+		{ path = "", partner = "joe", writer = true } = {},
+	) =>
+		app.request(
+			`https://engine.example.test/api/engine/deals/${id}/client-website${path}`,
+			{ headers: { cookie: "__Host-example_session=example" } },
+			{
+				DATABASE: { connectionString: readerUrl },
+				...(writer && { DATABASE_WRITER: { connectionString: writerUrl } }),
+				DEAL_DOCUMENTS: {
+					get: async (key: string) =>
+						key === photoUrl.slice(1)
+							? {
+									body: "example photo bytes",
+									httpMetadata: { contentType: "image/webp" },
+								}
+							: null,
+				},
+				TEST_SESSION: {
+					fetch: async () =>
+						Response.json({
+							actor: { slug: partner, display: "Example Partner" },
+							csrf_token: "example",
+						}),
+				},
+			},
+		);
+	const contents = async (id: string) => (await read(id)).json();
+	const legacy = {
+		website: { slug: legacySlug, revision: 1, published_at: published },
+		properties: [
+			{
+				property_id: legacyPlace,
+				name: "Legacy Place",
+				address: "1 Example Way",
+				size_sf: null,
+				rate: null,
+				photo_url: null,
+				position: 1,
+			},
+		],
+	};
+	const photo = `/photos/${first}`;
+	assert.deepEqual(await contents(deal), legacy);
+	assert.equal((await read(deal, { path: photo })).status, 404);
+
+	await db.query(`insert into portal_release (id, deal_id, kind, website_slug, website_revision, released_by) values
+		('${release}', '${deal}', 'website_revision', '${portalSlug}', 1, '${joe}'),
+		('${otherRelease}', '${otherDeal}', 'website_revision', '${otherSlug}', 1, '${joe}')`);
+	assert.deepEqual(await contents(deal), {
+		website: { slug: portalSlug, revision: 1, published_at: published },
+		properties: [
+			{
+				property_id: first,
+				name: "Released Place",
+				address: "2 Example Way",
+				size_sf: 1200,
+				rate: "$24/SF",
+				photo_url: photoUrl,
+				position: 1,
+			},
+			{
+				property_id: second,
+				name: null,
+				address: "3 Example Way",
+				size_sf: null,
+				rate: null,
+				photo_url: null,
+				position: 2,
+			},
+		],
+	});
+	const other = await contents(otherDeal);
+	assert.deepEqual(other.website, {
+		slug: otherSlug,
+		revision: 1,
+		published_at: published,
+	});
+	assert.deepEqual(
+		other.properties.map(({ name }: { name: string }) => name),
+		["Other Deal Place"],
+	);
+	const shown = await read(deal, { path: photo });
+	assert.equal(shown.status, 200);
+	assert.equal(await shown.text(), "example photo bytes");
+	assert.equal(
+		(await read(deal, { path: `/photos/${legacyPlace}` })).status,
+		404,
+	);
+	assert.equal((await read(otherDeal, { path: photo })).status, 404);
+	assert.equal((await read(deal, { partner: "stranger" })).status, 422);
+	assert.equal((await read(deal, { writer: false })).status, 503);
+
+	await db.query("update portal_release set withdrawn_at = now()");
+	assert.deepEqual(await contents(deal), legacy);
+	assert.deepEqual(await contents(otherDeal), {
+		website: null,
+		properties: [],
+	});
+});

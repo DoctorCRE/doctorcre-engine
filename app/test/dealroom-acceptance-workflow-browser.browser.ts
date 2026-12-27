@@ -1516,7 +1516,7 @@ for (const width of [1440, 390])
     });
 
     const timeline = page.getByRole("dialog", { name: "Activity" });
-    const oldHistory = timeline.getByRole("region", { name: "History from the old system" });
+    const oldHistory = timeline.getByRole("region", { name: "Earlier history" });
     await page.goto(`${origin}/deals?deal=${deal}&mode=live`);
     await page.getByRole("button", { name: "All activity" }).click();
     await timeline.getByRole("heading", { name: "Activity", exact: true }).waitFor();

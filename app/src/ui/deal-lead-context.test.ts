@@ -133,6 +133,38 @@ test("highlights drop record tags, file paths, recording notes and markdown and 
   );
 });
 
+test("highlights keep the event and drop how an import matched it", () => {
+  const inferred =
+    "INFERRED TOUCH from the local Apple Calendar, not self-reported. Evidence: calendar event with attendee visitor@example.test. Confidence: high.";
+  const matched =
+    "Backfilled January 9, 2025 from the sample calendar. DETERMINISTIC MATCH ON ATTENDEE EMAIL, not a name guess.\n\nInformation still missing\nWhat was discussed.";
+  const activity = { kind: "meeting" as const, occurred_at: oldDate, body: null };
+  const { document } = new JSDOM(
+    markup({
+      activities: [
+        { ...activity, id: "1", summary: `Example site visit\n\n${inferred}` },
+        { ...activity, id: "2", summary: `Example tour\n\n${matched}` },
+        {
+          ...activity,
+          id: "3",
+          summary:
+            "Calendar meeting with Example Visitor — recovered from Joe's sample calendar history\n\nBackfilled January 10, 2025 from the sample calendar. Matched on attendee EMAIL.",
+        },
+      ],
+      documents: [],
+      research: [],
+    }),
+  ).window;
+  assert.deepEqual(
+    [...document.querySelectorAll("li")].map((item) => item.textContent),
+    [
+      "Example site visitMeeting · Jan 5, 2025",
+      "Example tourMeeting · Jan 5, 2025",
+      "Calendar meeting with Example VisitorMeeting · Jan 5, 2025",
+    ],
+  );
+});
+
 test("lead history with nothing left after cleanup adds no markup", () => {
   const tag = "Recording transcribed locally (example model); transcript held 0600 at ~/Recordings/2025.01.05-0900/";
   assert.equal(

@@ -256,7 +256,7 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
       ]);
       assert.equal(await panel.getByText("Dated events", { exact: true }).count(), 0);
       assert.equal(await panel.getByText("Phase timeline", { exact: true }).count(), 0);
-      assert.equal(await panel.getByRole("region", { name: "History from the old system" }).count(), 0);
+      assert.equal(await panel.getByRole("region", { name: "Earlier history" }).count(), 0);
       assert.equal(await panel.getByText("Check the floor plan", { exact: true }).count(), 0);
       assert.equal(await panel.getByText("Due diligence", { exact: false }).count(), 0);
       await expect

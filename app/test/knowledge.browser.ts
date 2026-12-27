@@ -708,7 +708,7 @@ test("client deals share approved additions and client values, with one deal exc
   const dealPath = page.getByRole("region", { name: "Deal path" });
   async function guidance() {
     await dealPath.getByRole("button", { name: "Example space estimate", exact: true }).click();
-    await page.getByText("Example space study", { exact: true }).waitFor();
+    await page.getByText("Last checked Nov 19, 2026", { exact: true }).waitFor();
   }
 
   await clientWorkflow(1, first);

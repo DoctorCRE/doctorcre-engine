@@ -675,10 +675,7 @@ test("A failed first board read leaves the board empty, not grey", async (t) => 
         () => {},
       ),
   );
-  await page
-    .getByRole("status")
-    .filter({ hasText: /The board could not be read/ })
-    .waitFor();
+  await page.getByRole("status").filter({ hasText: "Deals couldn't load. Refresh to try again." }).waitFor();
   assert.equal(await page.locator(".board-placeholder").count(), 0);
   assert.equal(await page.locator("#kanban").getAttribute("aria-busy"), "false");
   assert.equal(reads, 1);

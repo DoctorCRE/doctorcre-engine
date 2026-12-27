@@ -1237,6 +1237,8 @@ export function TimelineAttentionIcon() {
   );
 }
 
+const fullDate = (iso: string) => shortDate(dayOf(iso), 0);
+
 function nextMilestone(group: TimelineGroup, today: string) {
   const signing = group.signing;
   const dates = group.rows.filter((row) => row.kind === "date");
@@ -1556,7 +1558,7 @@ export function Timeline({
   return (
     <section className="timeline" ref={rootRef} data-day-width={px}>
       <p className="timeline-sr">
-        The chart runs from {from} to {to}. Today is {today}.
+        {fullDate(from)} to {fullDate(to)}. Today is {shortDate(now, yearOf(now))}.
       </p>
       <span ref={probe} className="timeline-bar timeline-probe" aria-hidden="true" />
       {toolsHost ? createPortal(tools, toolsHost) : tools}

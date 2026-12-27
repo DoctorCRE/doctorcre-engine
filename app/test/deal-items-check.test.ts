@@ -105,7 +105,7 @@ test("item detail uses dated fact bullets and offers instruction and completion 
   );
   assert.equal(required(doc.querySelector("section li")).textContent, "2026-09-11 · Introduce a lender.");
   assert.equal(doc.querySelectorAll("section p").length, 0);
-  assert.equal(required(doc.querySelector("textarea")).getAttribute("aria-label"), "Tell Dr. CRE");
+  assert.equal(doc.querySelector("form, textarea"), null);
   assert.equal(required(doc.querySelector("[data-complete-item]")).textContent, "Mark done");
   assert.equal(doc.querySelectorAll("time").length, 3);
 });
@@ -117,11 +117,6 @@ test("the item sheet keeps the overdue date visible as a due chip", () => {
     required(doc.querySelector('.deal-item-date[data-overdue="true"] time')).getAttribute("datetime"),
     "2026-10-01",
   );
-});
-
-test("the instruction input caps the text at 240 characters", () => {
-  const doc = itemDetail(deal.items[0]);
-  assert.equal(required(doc.querySelector("textarea")).maxLength, 240);
 });
 
 test("an empty structured item list states the gap without restoring legacy prose", () => {

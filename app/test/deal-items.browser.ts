@@ -14,7 +14,7 @@ const controlFloor = (width: number) => (width > 760 ? 28 : 44);
 const root = new URL("../", import.meta.url);
 
 for (const width of [390, 1280])
-  test(`a checklist item opens its own sheet and preserves an unsent instruction at ${width}px`, async (t) => {
+  test(`a checklist item opens its own sheet and completes at ${width}px`, async (t) => {
     const browser = await chromium.launch();
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width, height: 900 } });
@@ -111,12 +111,7 @@ for (const width of [390, 1280])
     assert.equal(await sheet.locator("section p").count(), 0);
     assert.equal(await sheet.evaluate((n) => n.scrollWidth <= n.clientWidth), true);
     await page.screenshot({ path: new URL(`out/test-artifacts/deal-items/${width}-detail.png`, root).pathname });
-    await sheet.getByLabel("Tell Dr. CRE").fill("Arrange the introduction tomorrow.");
-    assert.equal(await sheet.getByRole("button", { name: "Save instruction" }).isDisabled(), true);
-    const sheetText = await sheet.textContent();
-    if (sheetText === null) throw Error("Missing item sheet text");
-    assert.match(sheetText, /Not submitted\. This control cannot send a request to Dr\. CRE\./);
-    assert.equal(await sheet.getByLabel("Tell Dr. CRE").inputValue(), "Arrange the introduction tomorrow.");
+    assert.equal(await sheet.locator("form, textarea").count(), 0);
     await sheet.getByRole("button", { name: "Mark done", exact: true }).click();
     await page.waitForFunction(() => document.querySelector("[data-item-status]")?.textContent === "Item marked done");
     await page.waitForFunction(
@@ -127,8 +122,8 @@ for (const width of [390, 1280])
     assert.deepEqual(errors, []);
   });
 
-test("a signed-in deal item restores its instruction after browser Back and Forward until cancelled", async (t) => {
-  const outDir = temporaryDirectory("deal-item-draft-", t);
+test("closing a signed-in deal item before its read finishes returns focus to the item", async (t) => {
+  const outDir = temporaryDirectory("deal-item-focus-", t);
   await buildArtifact({ root: fileURLToPath(root), outDir });
   const server = await (await createQaServer({ buildRoot: join(outDir, "site") })).start();
   t.after(() => server.close());
@@ -138,7 +133,7 @@ test("a signed-in deal item restores its instruction after browser Back and Forw
   await page.addInitScript(() =>
     localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ walkthroughSeen: { joe: true } })),
   );
-  await page.request.post(`${server.origin}/api/test/seed`, { data: { namespace: "deal-item-draft", viewer: "joe" } });
+  await page.request.post(`${server.origin}/api/test/seed`, { data: { namespace: "deal-item-focus", viewer: "joe" } });
   const item = { id: "sample-item", title: "Review the sample floor plan", status: "open" };
   let heldRead: PromiseWithResolvers<void> | undefined;
   const isItemRead = (request: Request) =>
@@ -152,43 +147,14 @@ test("a signed-in deal item restores its instruction after browser Back and Forw
     content.text = JSON.stringify({ ...JSON.parse(content.text), items: [item] });
     await route.fulfill({ response, json: rpc });
   });
-  await page.route("**/draft-history-start", (route) =>
-    route.fulfill({ contentType: "text/html", body: "<title>Start</title>" }),
-  );
-  await page.goto(`${server.origin}/draft-history-start`);
-  const dealUrl = `${server.origin}/deals?mode=live&deal=qa-deal-1`;
-  const itemUrl = `${dealUrl}&item=${item.id}`;
-  await page.goto(itemUrl);
-  const sheet = page.getByRole("dialog", { name: item.title, exact: true });
-  const instruction = sheet.getByRole("textbox", { name: "Tell Dr. CRE" });
-  const text = "Bring the sample floor plan to the review.";
-  await instruction.fill(text);
-
-  await page.goBack();
-  assert.equal(await page.title(), "Start");
-  await page.goForward();
-  assert.equal(await instruction.inputValue(), text);
-
-  // The dialog hides before its close event clears the draft, so wait for the event itself.
-  await page.evaluate(() =>
-    document
-      .querySelector("dialog.deal-item-sheet")
-      ?.addEventListener("close", () => document.documentElement.setAttribute("data-item-closed", ""), { once: true }),
-  );
-  await page.keyboard.press("Escape");
-  await page.locator("html[data-item-closed]").waitFor({ state: "attached" });
-  await page.reload();
-  assert.equal(await instruction.inputValue(), "");
+  await page.goto(`${server.origin}/deals?mode=live&deal=qa-deal-1`);
+  const openItem = page
+    .getByRole("region", { name: "Deal snapshot" })
+    .getByRole("button", { name: item.title, exact: true });
+  await openItem.waitFor();
 
   for (const cancel of ["Close item", "Escape"])
-    await t.test(`${cancel} clears a retained draft before the item read finishes`, async () => {
-      await page.goto(itemUrl);
-      await instruction.fill(text);
-      await page.goto(dealUrl);
-      const openItem = page
-        .getByRole("region", { name: "Deal snapshot" })
-        .getByRole("button", { name: item.title, exact: true });
-      await openItem.waitFor();
+    await t.test(cancel, async () => {
       heldRead = Promise.withResolvers<void>();
       try {
         await Promise.all([page.waitForRequest(isItemRead), openItem.click()]);
@@ -198,10 +164,10 @@ test("a signed-in deal item restores its instruction after browser Back and Forw
         else await loading.getByRole("button", { name: cancel, exact: true }).click();
         await page.waitForFunction((id) => document.activeElement?.getAttribute("data-deal-item") === id, item.id);
       } finally {
+        const settled = page.waitForResponse((response) => isItemRead(response.request()));
         heldRead.resolve();
         heldRead = undefined;
+        await settled;
       }
-      await openItem.click();
-      assert.equal(await instruction.inputValue(), "");
     });
 });

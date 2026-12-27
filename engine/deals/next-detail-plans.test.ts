@@ -1480,7 +1480,7 @@ test("intake prep reads representation, recipients, feasibility, team and market
 	assert.partialDeepStrictEqual(prep.representation, {
 		state: "awaiting_signature",
 	});
-	assert.match(prep.holds.join(" "), /not signed yet/);
+	assert.match(prep.holds.join(" "), /^ETL not signed\./);
 	assert.deepEqual(prep.welcome.emails, ["intake-client@example.test"]);
 	assert.partialDeepStrictEqual(prep.feasibility.verified, [
 		{ label: "Deal type", value: "Lease · Relocation" },

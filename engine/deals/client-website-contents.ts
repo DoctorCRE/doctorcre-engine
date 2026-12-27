@@ -3,7 +3,7 @@ import { sql, type Transaction } from "kysely";
 import { checkFields, Refusal, refuse } from "../answer.ts";
 import { readWebsitePhoto } from "../client-portal/websites.ts";
 import { failureKind } from "../failure.ts";
-import { nextPartnerRead } from "../next-connection.ts";
+import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { isUuid } from "../request-shape.ts";
@@ -27,6 +27,48 @@ type WebsiteContents = {
 	properties: PublishedProperty[];
 };
 
+type ReleasedWebsite = { release: string };
+
+async function partnerWebsite(db: Transaction<DB>, deal: string) {
+	const release = await db
+		.selectFrom("portal_release")
+		.select("id as release")
+		.where("deal_id", "=", deal)
+		.where("kind", "=", "website_revision")
+		.where("withdrawn_at", "is", null)
+		.executeTakeFirst();
+	return release ?? readPublishedWebsiteContents(db, { deal });
+}
+
+// The partner reader can see that a release exists, but only the Engine role can read its revision.
+async function websiteContents(
+	writer: { connectionString: string } | undefined,
+	found: ReleasedWebsite | WebsiteContents | undefined,
+) {
+	if (!found || !("release" in found)) return found;
+	if (!writer) throw new Error("Database writer unavailable");
+	return nextTransaction(writer.connectionString, "job", async (db) => {
+		const {
+			rows: [row],
+		} = await sql<WebsiteContents>`
+			select jsonb_build_object('slug', v.slug, 'revision', v.revision, 'published_at', v.published_at) as website,
+				coalesce((
+					select jsonb_agg(jsonb_build_object(
+						'property_id', p.property_id, 'name', p.name, 'address', p.address,
+						'size_sf', p.size_sf, 'rate', p.rate, 'photo_url', photo.photo_url, 'position', p.position
+					) order by p.position)
+					from deal_client_website_property p
+					left join deal_client_website_photo_approval photo using (slug, revision, property_id)
+					where (p.slug, p.revision) = (v.slug, v.revision)
+				), '[]'::jsonb) as properties
+			from portal_release r
+			join deal_client_website_revision v on (v.slug, v.revision) = (r.website_slug, r.website_revision)
+			where r.id = ${found.release} and r.withdrawn_at is null and v.published_at is not null
+		`.execute(db);
+		return row;
+	});
+}
+
 export async function readPublishedWebsiteContents(
 	db: Transaction<DB>,
 	scope: { deal: string } | { slug: string },
@@ -48,7 +90,10 @@ export async function readPublishedWebsiteContents(
 }
 
 type WebsiteContentsEnv = DatabaseEnv & {
-	Bindings: { DEAL_DOCUMENTS?: R2Bucket };
+	Bindings: {
+		DATABASE_WRITER?: { connectionString: string };
+		DEAL_DOCUMENTS?: R2Bucket;
+	};
 };
 
 export const dealClientWebsiteContents = new Hono<WebsiteContentsEnv>()
@@ -61,24 +106,24 @@ export const dealClientWebsiteContents = new Hono<WebsiteContentsEnv>()
 		const database = c.env.DATABASE;
 		if (!database) return refuse(c, new Refusal(503, "database_unavailable"));
 		try {
-			const path = await nextPartnerRead(
+			const found = await nextPartnerRead(
 				database.connectionString,
 				c.get("partner").slug,
 				async (db, userId) => {
-					if (!userId) return null;
+					if (!userId) return;
 					const link = await db
 						.selectFrom("deal_property")
 						.select("property_id")
 						.where("deal_id", "=", deal)
 						.where("property_id", "=", property)
 						.executeTakeFirst();
-					if (!link) return null;
-					const contents = await readPublishedWebsiteContents(db, { deal });
-					return contents?.properties.find(
-						({ property_id }) => property_id === property,
-					)?.photo_url;
+					return link && partnerWebsite(db, deal);
 				},
 			);
+			const contents = await websiteContents(c.env.DATABASE_WRITER, found);
+			const path = contents?.properties.find(
+				({ property_id }) => property_id === property,
+			)?.photo_url;
 			return path
 				? readWebsitePhoto(c.env.DEAL_DOCUMENTS, path)
 				: refuse(c, notFound);
@@ -95,7 +140,7 @@ export const dealClientWebsiteContents = new Hono<WebsiteContentsEnv>()
 		const database = c.env.DATABASE;
 		if (!database) return refuse(c, new Refusal(503, "database_unavailable"));
 		try {
-			const result = await nextPartnerRead(
+			const found = await nextPartnerRead(
 				database.connectionString,
 				c.get("partner").slug,
 				async (db, userId) => {
@@ -106,15 +151,12 @@ export const dealClientWebsiteContents = new Hono<WebsiteContentsEnv>()
 						.where("id", "=", deal)
 						.executeTakeFirst();
 					if (!record) return new Refusal(404, "not_found");
-					return (
-						(await readPublishedWebsiteContents(db, { deal })) ?? {
-							website: null,
-							properties: [],
-						}
-					);
+					return partnerWebsite(db, deal);
 				},
 			);
-			return result instanceof Refusal ? refuse(c, result) : c.json(result);
+			if (found instanceof Refusal) return refuse(c, found);
+			const contents = await websiteContents(c.env.DATABASE_WRITER, found);
+			return c.json(contents ?? { website: null, properties: [] });
 		} catch (error) {
 			console.warn("client website contents read failed:", failureKind(error));
 			return refuse(c, new Refusal(503, "database_unavailable"));

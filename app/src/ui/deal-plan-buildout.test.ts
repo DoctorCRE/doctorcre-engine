@@ -134,6 +134,7 @@ test("buildout drafts show Save mailbox draft only with emails, reuse idempotenc
   const missingBid = document.querySelector('section[aria-label="Missing-bid request · Example Builder"]');
   const estoppel = document.querySelector('section[aria-label="Estoppel request · Example Landlord"]');
   assert.ok(missingBid && estoppel);
+  assert.doesNotMatch(document.body.textContent ?? "", /Drafts only|Nothing is sent/);
   assert.deepEqual(
     [...missingBid.querySelectorAll("button")].map((button) => button.textContent),
     ["Save mailbox draft", "Copy draft"],

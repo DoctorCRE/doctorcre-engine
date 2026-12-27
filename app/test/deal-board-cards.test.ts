@@ -109,7 +109,7 @@ test("isListColumn accepts only the four deal list column keys", () => {
 test("parkingNoteText shortens the unverified import sentinel and preserves other notes", () => {
   assert.equal(
     parkingNoteText({ parking_note: "unverified import — 2026-10-01 records audit; revive if active" }),
-    "Unconfirmed import · Oct 1",
+    "Oct 1, unconfirmed",
   );
   assert.equal(parkingNoteText({ parking_note: "Waiting on Q3 buildout budget" }), "Waiting on Q3 buildout budget");
   assert.equal(parkingNoteText({ parking_note: null }), null);
@@ -148,13 +148,8 @@ test("parkingDetailsHtml formats reason, note, valid date, and attribution", () 
     if (node) host.append(node);
   }
   const paragraphs = [...host.querySelectorAll("p")].map((p) => p.textContent);
-  assert.deepEqual(paragraphs, [
-    "Client paused",
-    "Unconfirmed import · Oct 1",
-    "Parked on Mon, May 4, 2026",
-    "Parked by Dell",
-  ]);
-  assert.equal(required(host.querySelector("p.note-original")).textContent, "Unconfirmed import · Oct 1");
+  assert.deepEqual(paragraphs, ["Client paused", "Oct 1, unconfirmed", "Parked on Mon, May 4, 2026", "Parked by Dell"]);
+  assert.equal(required(host.querySelector("p.note-original")).textContent, "Oct 1, unconfirmed");
   assert.equal(required(host.querySelector("time")).getAttribute("datetime"), "2026-05-04");
 
   const fallback = document.createElement("div");

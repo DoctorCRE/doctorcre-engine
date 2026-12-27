@@ -1112,10 +1112,12 @@ test("laneHtml reflects collapsed state, drop highlight, empty attribute, and co
   assert.equal(collapsed.getAttribute("data-drop"), "true");
   assert.equal(collapsed.hasAttribute("data-empty"), false);
   assert.equal(collapsed.querySelector("article"), null, "omits cards when collapsed");
+  assert.equal(collapsed.getAttribute("aria-label"), "Research, 1 card");
   assert.equal(required(collapsed.querySelector("button[data-collapse-stage]")).getAttribute("aria-expanded"), "false");
 
   const empty = f.view.laneHtml({ slug: "closed", label: "Closed", cards: [], collapsible: false });
   assert.equal(empty.getAttribute("data-collapsed"), "false");
   assert.equal(empty.hasAttribute("data-empty"), true);
+  assert.equal(empty.getAttribute("aria-label"), "Closed, 0 cards");
   assert.equal(empty.querySelector("button[data-collapse-stage]"), null);
 });

@@ -306,7 +306,7 @@ test("Lost deals says when its loss reason was not recorded", () => {
   const reason = [...view.querySelectorAll("#closedDealsList dt")].find(
     (term) => term.textContent === "Reason for loss",
   );
-  assert.equal(reason?.nextElementSibling?.textContent, "Not recorded before this system");
+  assert.equal(reason?.nextElementSibling?.textContent, "Not recorded");
 });
 
 function required<T>(value: T): NonNullable<T> {

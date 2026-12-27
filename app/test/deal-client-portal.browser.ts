@@ -36,7 +36,6 @@ type PortalOptions = {
   collecting?: boolean;
   touch?: boolean;
   shareableProperty?: string;
-  lazyReferences?: boolean;
 };
 
 const confirmedUpload = "00000000-0000-4000-8000-00000000f301";
@@ -116,12 +115,9 @@ async function openPortal(
     collecting = false,
     touch = false,
     shareableProperty,
-    lazyReferences = false,
   }: PortalOptions = {},
 ) {
   const filings: unknown[] = [];
-  let referenceFetches = 0;
-  let failReferenceFetch = false;
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
     env: {
@@ -167,7 +163,11 @@ async function openPortal(
     last_checked_on: "2026-08-25",
     freshness: { stale: true, due_on: "2026-11-23" },
     conditions: [],
-    sources: [{ id: "source", locator: "Example vacancy survey", observed_on: "2026-08-24" }],
+    notes: "## Before the call\nAsk about **sublease space** first.",
+    sources: [
+      { id: "source", locator: "https://survey.example.test/vacancy", observed_on: "2026-08-24" },
+      { id: "import", locator: "example-calls:sample-training,sample-questions", observed_on: null },
+    ],
   };
   const deal = {
     id: dealId,
@@ -196,10 +196,14 @@ async function openPortal(
       checklist: {
         schema_version: "deal-checklist.v1",
         template_state: "current",
-        workflow: { id: "00000000-0000-4000-8000-00000000d172", version: 1, state: "current" },
-        ...(lazyReferences
-          ? { has_reference_guidance: true }
-          : { reference_guidance: [{ ...guidance, title: "Example metro vacancy" }] }),
+        workflow: {
+          id: "00000000-0000-4000-8000-00000000d172",
+          version: 1,
+          state: "current",
+          notes: "Example workflow import notes",
+          sources: [{ id: "repo", locator: "example/sample-repo#12 — sample playbook revision 1", observed_on: null }],
+        },
+        has_reference_guidance: true,
         phases: [
           {
             id: "site_selection",
@@ -403,11 +407,6 @@ async function openPortal(
               },
             });
         }
-        if (path === `/api/engine/deals/${dealId}/workflow-references`) {
-          referenceFetches++;
-          if (failReferenceFetch) return Response.json({ error: "database_unavailable" }, { status: 503 });
-          return Response.json({ reference_guidance: [{ ...guidance, title: "Example metro vacancy" }] });
-        }
         if (path === `/api/engine/deals/${dealId}`)
           return Response.json({
             ...deal,
@@ -467,10 +466,6 @@ async function openPortal(
     channels,
     parityApprovals,
     filings,
-    referenceFetches: () => referenceFetches,
-    setFailReferenceFetch: (fail: boolean) => {
-      failReferenceFetch = fail;
-    },
     loseWorkflow: () => {
       workflowAvailable = false;
     },
@@ -1124,59 +1119,34 @@ test("a fresh portal downloads the saved copy even without a current workflow", 
   );
 });
 
-test("the deal dialog labels stale attached guidance and references beside the dated evidence", async (t) => {
-  const { page, referenceFetches } = await openPortal(t, { clientCopy: true });
+test("a to-do shows its own guidance, readable and with sources a partner can open", async (t) => {
+  const { page } = await openPortal(t, { clientCopy: true });
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(new URL(request.url()).pathname));
   await page.getByRole("tab", { name: "Overview" }).click();
   // The Command Center keeps the deal path in Edit details.
   await page.getByRole("button", { name: "Edit details" }).click();
   await page.getByRole("button", { name: "Review <space needs>" }).click();
   const dialog = page.getByRole("dialog", { name: "Review <space needs>" });
-  await dialog.getByText("Workflow references", { exact: true }).click();
-  for (const title of ["Example vacancy", "Example metro vacancy"]) {
-    const article = dialog
-      .getByRole("article")
-      .filter({ has: page.getByRole("heading", { name: title, exact: true }) });
-    await article.getByText("Stale · Review due Nov 23, 2026", { exact: true }).waitFor({ timeout: 4000 });
-    await article.getByText("20%", { exact: true }).waitFor();
-    await article.getByText("Effective Aug 25, 2026", { exact: true }).waitFor();
-    await article.getByText("Last checked Aug 25, 2026", { exact: true }).waitFor();
-    await article.getByText("Example vacancy survey", { exact: true }).waitFor();
-    await article.getByText("Aug 24, 2026", { exact: true }).waitFor();
-  }
-  assert.equal(referenceFetches(), 0, "pre-populated reference_guidance renders without fetching");
-});
-
-test("Workflow references lazy-load on expand, recover from failure, and do not re-fetch", async (t) => {
-  const { page, referenceFetches, setFailReferenceFetch } = await openPortal(t, {
-    clientCopy: true,
-    lazyReferences: true,
-  });
-  await page.getByRole("tab", { name: "Overview" }).click();
-  await page.getByRole("button", { name: "Edit details" }).click();
-  await page.getByRole("button", { name: "Review <space needs>" }).click();
-  const dialog = page.getByRole("dialog", { name: "Review <space needs>" });
-  const summary = dialog.getByText("Workflow references", { exact: true });
-  await summary.waitFor();
-  assert.equal(referenceFetches(), 0, "references are not fetched before expanding disclosure");
-
-  setFailReferenceFetch(true);
-  await summary.click();
-  await dialog.getByText("Workflow references are unavailable right now.", { exact: true }).waitFor();
-  assert.equal(referenceFetches(), 1);
-  assert.equal(await dialog.getByText(/database_unavailable|503/).count(), 0);
-
-  setFailReferenceFetch(false);
-  await dialog.getByRole("button", { name: "Try again", exact: true }).click();
-  const reference = dialog
+  const article = dialog
     .getByRole("article")
-    .filter({ has: page.getByRole("heading", { name: "Example metro vacancy", exact: true }) });
-  await reference.getByText("20%", { exact: true }).waitFor();
-  assert.equal(referenceFetches(), 2);
-
-  await summary.click();
-  await summary.click();
-  await reference.getByText("20%", { exact: true }).waitFor();
-  assert.equal(referenceFetches(), 2, "re-opening disclosure reuses loaded references");
+    .filter({ has: page.getByRole("heading", { name: "Example vacancy", exact: true }) });
+  await article.getByText("Stale · Review due Nov 23, 2026", { exact: true }).waitFor({ timeout: 4000 });
+  await article.getByText("20%", { exact: true }).waitFor();
+  await article.getByText("Effective Aug 25, 2026", { exact: true }).waitFor();
+  await article.getByText("Last checked Aug 25, 2026", { exact: true }).waitFor();
+  await article.getByText("Aug 24, 2026", { exact: true }).waitFor();
+  await article.getByRole("heading", { name: "Before the call", exact: true }).waitFor();
+  assert.equal(await article.locator("strong").textContent(), "sublease space");
+  assert.deepEqual(await article.getByRole("region", { name: "Sources" }).getByRole("listitem").allTextContents(), [
+    "https://survey.example.test/vacancy · Aug 24, 2026",
+  ]);
+  assert.equal(await dialog.getByRole("article").count(), 1);
+  assert.doesNotMatch(
+    (await dialog.textContent()) ?? "",
+    /Workflow references|sample-repo|import notes|sample-training|##|\*\*/,
+  );
+  assert.equal(requests.filter((path) => path.endsWith("/workflow-references")).length, 0);
 });
 
 for (const [name, closed, recordedMarket, expectedMarket] of [

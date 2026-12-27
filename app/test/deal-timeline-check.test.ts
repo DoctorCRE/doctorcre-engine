@@ -826,6 +826,22 @@ test("old deal history labels authors and facts in the words used on the deal pa
   }
 });
 
+test("old deal history leaves out Salesforce references", () => {
+  const event = { imported: true, actor: "joe", recorded_at: "2025-01-06T00:00:00Z" };
+  const reference = { ...event, verb: "update-deal", field: "salesforce_id", new_value: { salesforce_id: "EXAMPLE1" } };
+  assert.equal(view.renderImportedDealHistory([reference]), "");
+  const html = view.renderImportedDealHistory([
+    reference,
+    { ...event, verb: "new-deal", field: null, new_value: { name: "Example deal", salesforce_id: "EXAMPLE1" } },
+  ]);
+  const { document } = new JSDOM(html).window;
+  assert.equal(document.querySelector("h2")?.textContent, "Earlier history");
+  assert.deepEqual(
+    [...document.querySelectorAll("li p")].map((facts) => facts.textContent),
+    ["Deal name: Example deal"],
+  );
+});
+
 test("old deal history names partner owners and leaves out owners with no name", () => {
   const facts = (new_value: unknown) =>
     required(

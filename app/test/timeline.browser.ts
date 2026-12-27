@@ -823,7 +823,7 @@ test("the chart is a labelled region, its dates are hidden from screen readers b
   const region = page.getByRole("region", { name: "Timeline" });
   assert.equal(await region.count(), 1);
   assert.equal(await page.locator(".timeline-dates").getAttribute("aria-hidden"), "true");
-  assert.match((await page.locator(".timeline-sr").textContent()) ?? "", /2026-09-28 to 2027-04-05.*2026-11-25/);
+  assert.equal(await page.locator(".timeline-sr").textContent(), "Sep 28, 2026 to Apr 5, 2027. Today is Nov 25.");
   const controls = await page.locator('[data-group="neg"] button').getAttribute("aria-controls");
   assert.ok(controls);
   for (const id of controls.split(" ")) assert.equal(await page.locator(`[id="${id}"]`).count(), 1);

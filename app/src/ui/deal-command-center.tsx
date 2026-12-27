@@ -252,7 +252,6 @@ function DealInsight({
           <details>
             <summary style={{ minBlockSize: 44, alignContent: "center", cursor: "pointer" }}>Evidence</summary>
             <p>{insight.link_reason}</p>
-            <p>Source ID · {insight.source_id}</p>
             <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--space-2)" }}>
               <a
                 className="v2-btn v2-btn--quiet"
@@ -1185,7 +1184,7 @@ function Rail({
         )}
         {view.hiddenNotes > 0 && (
           <button className="dcc-more dcc-imported-notes" type="button" onClick={ports.showActivity}>
-            {plural(view.hiddenNotes, "imported note")}
+            {plural(view.hiddenNotes, "older note")}
             <Icon name="chevron" />
           </button>
         )}

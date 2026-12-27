@@ -248,18 +248,19 @@ test("the board has the eight deal phases, in the record layer's own order", () 
   );
   assert.deepEqual(
     COLUMNS.map((column) => column.label),
-    ["Prospective Client", "Research", "Site Selection", "Negotiating", "Legal", "Due Diligence", "Closing", "Closed"],
+    ["Prospects", "Research", "Site Selection", "Negotiating", "Legal", "Due Diligence", "Closing", "Closed"],
   );
   // The board's labels are a display map OVER the client's UI values; the two
   // long-standing Deal Room names are untouched, which is what keeps the pinned
   // markup at /deals green.
   assert.equal(required(columnBySlug("pending")).value, "On Deck");
   assert.equal(required(columnBySlug("due_diligence")).value, "Diligence");
-  assert.equal(columnLabel("On Deck"), "Prospective Client");
+  assert.equal(columnLabel("On Deck"), "Prospects");
   assert.equal(columnLabel("Diligence"), "Due Diligence");
   // /deals now prints the same display words as the board. One map per word,
   // asserted against the other, so the two surfaces cannot drift apart.
-  for (const column of COLUMNS) {
+  // The client's own word for On Deck changes with the Clients screens.
+  for (const column of COLUMNS.filter(({ slug }) => slug !== "pending")) {
     assert.equal(phaseLabel(column.value), column.label, `${column.value} reads differently on the two surfaces`);
   }
 });

@@ -340,6 +340,52 @@ test("parcel panel sends current candidate identity, cites every numeric field w
   workspace.close();
 });
 
+test("the parcel lookup shows only for Texas properties and names counties plainly", async () => {
+  const { window } = new JSDOM();
+  const address = { street: "200 Example Road", city: "Example City", region: "FL", postalCode: "32501" };
+  const texas = makeCandidate();
+  const florida = makeCandidate({ id: crypto.randomUUID(), identity: { address } });
+  const draftOf = (revision: number, candidates: Candidate[]): PresentationDraft => ({
+    revision,
+    presentation: {
+      candidates: Object.fromEntries(candidates.map((candidate) => [candidate.id, candidate])),
+      websiteOrder: candidates.map(({ id }) => id),
+      brand: { kind: "practice" },
+    },
+    properties: [],
+  });
+  let draft = draftOf(1, [florida]);
+  const workspace = createPresentationWorkspace(deal, async () => Response.json(draft));
+  const host = window.document.createElement("div");
+  const panel = mountPresentationParcelPanel(host, workspace);
+  assert.equal(host.hidden, true);
+  await workspace.load();
+  assert.equal(host.hidden, true);
+
+  draft = draftOf(2, [florida, texas]);
+  await workspace.load();
+  assert.equal(host.hidden, false);
+  const options = (name: string) =>
+    Array.from(host.querySelectorAll(`[name="${name}"] option`), (option) => option.textContent);
+  assert.deepEqual(options("candidateId"), ["100 Example Parkway, Suite 200"]);
+  assert.deepEqual(options("countyFips"), [
+    "Choose a county",
+    "Travis County, TX",
+    "Williamson County, TX",
+    "Bexar County, TX",
+    "Dallas County, TX",
+    "Harris County, TX",
+  ]);
+  assert.match(host.textContent ?? "", /Property.*County.*Show the owner/);
+  assert.doesNotMatch(host.textContent ?? "", /FIPS|[Ss]taged|candidate/);
+
+  draft = draftOf(3, [florida]);
+  await workspace.load();
+  assert.equal(host.hidden, true);
+  panel.destroy();
+  workspace.close();
+});
+
 test("ambiguous matches require explicit partner choice before Apply is enabled", async () => {
   const { window } = new JSDOM();
   const candidate = makeCandidate();

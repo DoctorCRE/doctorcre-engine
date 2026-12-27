@@ -103,7 +103,11 @@ for (const hasSite of [true, false]) {
         manifest.map(({ property_id }) => property_id),
       );
       assert.match(choices.textContent ?? "", /Zebra Center.*1,200 sq ft.*\$24\/SF/s);
-      assert.equal(choices.querySelector("img")?.getAttribute("src"), manifest[0]?.photo_url);
+      assert.deepEqual(
+        Array.from(choices.querySelectorAll("img"), (image) => image.getAttribute("src")),
+        [`${website}/photos/${first}`],
+      );
+      assert.equal(root.querySelector('a[href*="tab=client-portal"]'), null);
       assert.doesNotMatch(root.textContent ?? "", /Deal-only property/);
       const [card, next] = cards;
       assert.ok(card && next);

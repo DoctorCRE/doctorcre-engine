@@ -1419,7 +1419,7 @@ test("a deal with three touchpoints and imported notes scrolls inside its contex
   t.after(() => browser.close());
   const { page } = await openDeal(t, browser, separateClientDeal, { width: 1440, height: 900 });
   const context = page.getByRole("complementary", { name: "Deal context" });
-  const imported = context.getByRole("button", { name: "3 imported notes" });
+  const imported = context.getByRole("button", { name: "3 older notes" });
   await expect(imported).toBeVisible();
   await expect(imported.locator("svg")).toBeVisible();
   await expect(context.locator(".dcc-touch li")).toHaveCount(3);
@@ -3034,12 +3034,12 @@ async function inspectEvidence(
   for (const key of ["Enter", "Space"]) {
     await page.keyboard.press(key);
     await expect(citation).toBeVisible();
-    await expect(stand.getByText(proof.source_id, { exact: false }).first()).toBeVisible();
     if (proof.kind === "inquiry") {
       await expect(stand).toContainText(/Whole post\s*·\s*12 reactions/);
       await expect(stand).toContainText(proof.evidence.post.post_id);
       await expect(stand).toContainText(/Published Dec 15/);
     } else {
+      await expect(stand).not.toContainText("Source ID");
       const source = page.locator(`a[href="${proof.evidence.source_url}"]`);
       await expect(source).toHaveCount(1);
       await checkTarget(source, width);
@@ -3194,7 +3194,8 @@ for (const { width, theme, withRadarItemId } of [
     await checkTarget(summary, width);
     await summary.focus();
     await page.keyboard.press("Enter");
-    await expect(stand.getByText(practiceMatch.source_id, { exact: false }).first()).toBeVisible();
+    await expect(stand.getByText(practiceMatch.link_reason, { exact: false })).toBeVisible();
+    await expect(stand).not.toContainText("Source ID");
 
     const jump = stand.getByRole("link", { name: "View earlier research", exact: true });
     await expect(jump).toHaveCount(1);

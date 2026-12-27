@@ -384,6 +384,7 @@ function planForm(
   }
   searchProperties(form, read, addDraftStop, propertyChoice);
 
+  const websitePath = `/api/engine/deals/${encodeURIComponent(source.dealId)}/client-website`;
   const propertySource = control(form, "[data-linked-properties]");
   function showLinkedProperties() {
     if (saved || !source.linked.length) return;
@@ -435,7 +436,7 @@ function planForm(
       };
       if (property.photo_url) {
         const image = element("img");
-        image.src = property.photo_url;
+        image.src = `${websitePath}/photos/${encodeURIComponent(property.property_id)}`;
         image.alt = "";
         image.width = 64;
         image.loading = "lazy";
@@ -452,9 +453,8 @@ function planForm(
   }
 
   async function loadWebsiteProperties() {
-    const path = `/api/engine/deals/${encodeURIComponent(source.dealId)}/client-website`;
     try {
-      const { website, properties } = await read(websiteContents, path);
+      const { website, properties } = await read(websiteContents, websitePath);
       if (!form.isConnected) return;
       if (website) {
         showWebsiteProperties(properties);

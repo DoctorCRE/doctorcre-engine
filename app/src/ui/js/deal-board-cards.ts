@@ -104,7 +104,7 @@ const dateWords = (value: string | null | undefined) =>
 
 export function parkingNoteText(deal: Pick<BoardCardDeal, "parking_note">) {
   return deal.parking_note === "unverified import — 2026-10-01 records audit; revive if active"
-    ? "Unconfirmed import · Oct 1"
+    ? "Oct 1, unconfirmed"
     : deal.parking_note;
 }
 

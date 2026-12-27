@@ -198,7 +198,6 @@ export function BuildoutSection({
           {buildout.drafts.map((draft) => (
             <Draft key={`${draft.kind}:${draft.to}:${draft.body}`} draft={draft} deal={deal} request={request} />
           ))}
-          <p>Drafts only. Nothing is sent, paid, released or approved from here.</p>
         </>
       )}
     </OnDemandSection>

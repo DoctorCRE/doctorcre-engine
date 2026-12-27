@@ -311,14 +311,11 @@ for (const width of [1440, 390]) {
         await caption(fact(card(lostNoReason), "Deal reason"), "Not recorded").waitFor({ timeout: 5000 });
         assert.equal(
           await fact(card(lostNoReason), "Reason for loss").locator("dd").textContent({ timeout: 5000 }),
-          "Not recorded before this system",
+          "Not recorded",
         );
         await caption(fact(card(lostUnknown), "Deal kind"), "Not recorded").waitFor({ timeout: 5000 });
         await caption(card(lostUnknown), "Lease not recorded").waitFor();
-        assert.equal(
-          await renderedText(fact(card(lostUnknown), "Reason for loss").locator("dd")),
-          "Not recorded before this system",
-        );
+        assert.equal(await renderedText(fact(card(lostUnknown), "Reason for loss").locator("dd")), "Not recorded");
         await caption(card(row), "Reason for loss").waitFor();
         await caption(card(row), "Plans changed").waitFor();
         await caption(card(withLease), "Renewal").waitFor();
@@ -331,7 +328,7 @@ for (const width of [1440, 390]) {
         await openDetail(lostUnknown);
         await caption(fact(tabRowFacts, "Deal kind"), "Not recorded").waitFor();
         await detail.getByRole("button", { name: "Edit details" }).click();
-        await caption(fact(detailFacts, "Reason for loss"), "Not recorded before this system").waitFor({
+        await caption(fact(detailFacts, "Reason for loss"), "Not recorded").waitFor({
           timeout: 5000,
         });
         await caption(fact(detailFacts, "Close date"), "Close date not recorded").waitFor();

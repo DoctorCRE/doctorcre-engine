@@ -2401,7 +2401,7 @@ test("Park and Revive keep the reason, note, date and original phase on the new 
       await automatic.screenshot({ path: new URL(`${width}-import-card.png`, artifacts).pathname });
       await automatic.locator(".card-open").press("Enter");
       await parking.getByText("Parked automatically", { exact: true }).waitFor();
-      const importNote = "Unconfirmed import · Oct 1";
+      const importNote = "Oct 1, unconfirmed";
       assert.deepEqual(
         {
           cardNote: await automatic.getByText(importNote, { exact: true }).count(),
@@ -2445,7 +2445,7 @@ test("parked import note uses plain words on the deal page", async (t) => {
   await refresh(page);
   await showParked(page);
   await page.locator('[data-column="parked"] [data-id="d14"] .card-open').click();
-  await page.locator("#recordPanel").getByText("Unconfirmed import · Oct 1", { exact: true }).waitFor();
+  await page.locator("#recordPanel").getByText("Oct 1, unconfirmed", { exact: true }).waitFor();
 });
 
 test("deal email threads show latest message dates and escape subjects", async (t) => {

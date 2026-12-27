@@ -46,6 +46,14 @@ export function shownValue(value: KnowledgeValue) {
   return `${amount}${unit}${denominator}${ratio}`;
 }
 
+const isWebLink = (locator: string | null | undefined) => /^https?:/i.test(URL.parse(locator ?? "")?.protocol ?? "");
+
+/** Deal pages cite only sources a partner can open. Import keys and file paths stay in Knowledge. */
+export const openableSources = (sources: KnowledgeSource[]) =>
+  sources
+    .map((source) => (isWebLink(source.locator) ? source : { ...source, locator: null }))
+    .filter(({ locator, deal_id, document_id }) => locator || deal_id || document_id);
+
 export function KnowledgeSources({ sources }: { sources: KnowledgeSource[] }) {
   if (!sources.length) return null;
   return (
@@ -53,11 +61,10 @@ export function KnowledgeSources({ sources }: { sources: KnowledgeSource[] }) {
       <h3>Sources</h3>
       <ul>
         {sources.map((source) => {
-          const link = URL.parse(source.locator ?? "");
           return (
             <li key={source.id}>
-              {link && ["http:", "https:"].includes(link.protocol) ? (
-                <a href={link.href}>{source.locator}</a>
+              {source.locator && isWebLink(source.locator) ? (
+                <a href={source.locator}>{source.locator}</a>
               ) : (
                 source.locator && <span>{source.locator}</span>
               )}
