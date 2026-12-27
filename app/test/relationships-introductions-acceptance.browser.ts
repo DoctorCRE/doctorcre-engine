@@ -1007,8 +1007,6 @@ matrix("Targets list: exact counts, search, filters and one sentence each", asyn
   assert.deepEqual(state.writes, []);
 });
 
-const firmCount = (count: "1|one" | "2|two") => new RegExp(`\\b(${count})\\s+(\\w+\\s+){0,2}firms?\\b`, "i");
-
 matrix("Routes: three options, their firms and limits, then the rest on demand", async (app) => {
   const { page } = app;
   await openTarget(app);
@@ -1016,7 +1014,7 @@ matrix("Routes: three options, their firms and limits, then the rest on demand",
   for (const { name } of [avery, blake, casey, firstFirm, secondFirm])
     await expect(text(page, new RegExp(name))).toBeVisible();
   await expect(offered(page, avery)).toBeVisible();
-  await expect(text(page, firmCount("2|two"))).toBeVisible();
+  await expect(text(page, /^4 people can introduce you$/)).toBeVisible();
 
   await expect(text(page, /someone to ask/i)).toBeVisible();
   await expect(text(page, new RegExp(drew.name))).toBeVisible();
@@ -1038,8 +1036,8 @@ matrix("Who else? leaves out a person or a whole firm, and one tap restores", as
   await exclude(app, firstFirm, "exclude_firms");
   await expect(offered(page, blake)).toBeHidden();
   await expect(offered(page, casey)).toBeVisible();
-  await expect(text(page, firmCount("1|one"))).toBeVisible();
-  await expect(text(page, firmCount("2|two"))).toBeHidden();
+  await expect(text(page, /^2 people can introduce you$/)).toBeVisible();
+  await expect(text(page, /^4 people can introduce you$/)).toBeHidden();
 
   const restore = control(page, /^(restore|bring back|put back|include|undo)\b/i);
   await expect(restore.first()).toBeVisible();
@@ -1048,7 +1046,7 @@ matrix("Who else? leaves out a person or a whole firm, and one tap restores", as
     assert.equal(await restore.count(), 0);
   }, WAIT);
   await expect(offered(page, avery)).toBeVisible();
-  await expect(text(page, firmCount("2|two"))).toBeVisible();
+  await expect(text(page, /^4 people can introduce you$/)).toBeVisible();
   assert.deepEqual(state.writes, []);
 });
 

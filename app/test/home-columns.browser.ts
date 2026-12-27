@@ -1205,13 +1205,10 @@ test("Shared critical dates show proposals on Calendar and confirmed dates on Ho
 
   await t.test("Calendar marks the proposed date and its day pane links each date to its exact deal", async () => {
     await page.goto(`${new URL(page.url()).origin}/calendar?mode=live&view=month&d=${today}`);
-    await page
-      .locator("#calAsOf")
-      .getByText(/Updated/)
-      .waitFor();
     const grid = page.locator("#calGrid");
     for (const row of [proposed, confirmed]) {
       const chip = grid.locator(".cal-chip", { hasText: row.kind });
+      await expect(chip).toBeVisible();
       assert.equal(await chip.getAttribute("data-proposed"), row.status === "proposed" ? "true" : null, row.kind);
     }
     assert.equal(await grid.getByText("Earnout").count(), 0);
