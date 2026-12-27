@@ -34,7 +34,7 @@ test("the review row names the decision in partner language", () => {
     ["log_call", "log a call"],
     ["workflow_step", "playbook step"],
   ]) {
-    assert.deepEqual(reviewFactLines(parseReviewFacts({ next_decision: { kind } }), labels), [`Your call: ${label}`]);
+    assert.deepEqual(reviewFactLines(parseReviewFacts({ next_decision: { kind } }), labels), [`Decision: ${label}`]);
   }
 });
 
@@ -46,6 +46,6 @@ test("a decision without other changes only shows the decision and who is up", (
   });
   assert.deepEqual(reviewFactLines(facts, { person: () => "Joe", date: () => null }), [
     "Waiting on Joe",
-    "Your call: playbook step",
+    "Joe's call: playbook step",
   ]);
 });

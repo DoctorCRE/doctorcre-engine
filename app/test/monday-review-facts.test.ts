@@ -20,7 +20,7 @@ test("a review row names the changes, the ball, the blocker, the decision and a 
     "Since the last review: 1 touch, 2 phase moves",
     "Waiting on Dell",
     "Blocker: Held until on 2099-01-01",
-    "Your call: next step",
+    "Dell's call: next step",
     "Handed over by Joe: Send the buyer packet · Due on 2026-12-10",
   ]);
 });

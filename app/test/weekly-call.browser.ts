@@ -631,7 +631,9 @@ test("Weekly call keeps parked and ended deals in Monday review and shows deal f
         seen_change_id: 1,
         reviewed: null,
         since_review: { status: "changed", highlights: ["Deal parked"] },
+        ball: "joe",
         blocker: { kind: "parked", reason: "client_paused" },
+        next_decision: { kind: "workflow_step", ball: "joe" },
       },
       {
         deal_id: endedDeal,
@@ -672,7 +674,7 @@ test("Weekly call keeps parked and ended deals in Monday review and shows deal f
   await expect(callRow.getByText("Changed: 1 offer changed", { exact: true })).toBeVisible();
   await expect(callRow.getByText("Waiting on Dell", { exact: true })).toBeVisible();
   await expect(callRow.getByText(/Blocker: Held until/)).toBeVisible();
-  await expect(callRow.getByText("Your call: file an email", { exact: true })).toBeVisible();
+  await expect(callRow.getByText("Dell's call: file an email", { exact: true })).toBeVisible();
 
   await expect(reviewItems.getByRole("link", { name: "Example Oakridge Dental" })).toBeVisible();
   await expect(reviewItems.getByRole("link", { name: "Example Riverview Ortho" })).toBeVisible();
@@ -691,6 +693,8 @@ test("Weekly call keeps parked and ended deals in Monday review and shows deal f
   const parkedRow = reviewItems
     .getByRole("listitem")
     .filter({ has: page.getByRole("link", { name: "Example Oakridge Dental" }) });
+  await expect(parkedRow.getByText("Waiting on Joe", { exact: true })).toBeVisible();
+  await expect(parkedRow.getByText("Joe's call: playbook step", { exact: true })).toBeVisible();
   await parkedRow.getByRole("button", { name: "Reviewed" }).click();
   await expect(parkedRow.getByText(/Reviewed by Joe/)).toBeVisible();
 

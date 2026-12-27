@@ -88,6 +88,8 @@ function comparisonLine(since: NonNullable<ReviewFacts["since"]>, decision: stri
 
 export function reviewFactLines(facts: ReviewFacts, labels: Labels): string[] {
   const { since, ball, blocker, decision, handoff } = facts;
+  const holder = ball ? labels.person(ball) : null;
+  const callLabel = holder ? `${holder}'s call` : "Decision";
   const reason = blocker?.reason?.trim();
   const blocked =
     blocker?.kind === "held"
@@ -96,9 +98,9 @@ export function reviewFactLines(facts: ReviewFacts, labels: Labels): string[] {
   const due = handoff?.due && labels.date(handoff.due);
   return [
     since && comparisonLine(since, decision),
-    ball && `Waiting on ${labels.person(ball)}`,
+    holder && `Waiting on ${holder}`,
     blocked,
-    decision && `Your call: ${decisionLabels.get(decision) ?? "review a suggestion"}`,
+    decision && `${callLabel}: ${decisionLabels.get(decision) ?? "review a suggestion"}`,
     handoff && `Handed over by ${labels.person(handoff.from)}: ${handoff.what}${due ? ` · Due ${due}` : ""}`,
   ].filter((line): line is string => typeof line === "string" && line !== "");
 }
