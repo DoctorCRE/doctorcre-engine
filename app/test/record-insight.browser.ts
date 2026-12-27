@@ -187,7 +187,8 @@ async function inspect(page: Page, host: Locator, requests: string[], winner: ty
   await page.keyboard.press("Enter");
   await expect(panel).toHaveJSProperty("open", true);
   await expect(panel).toContainText(winner.link_reason);
-  await expect(panel).toContainText(winner.source_id);
+  await expect(panel).not.toContainText(winner.source_id);
+  await expect(panel).not.toContainText(/(?:Post|Registry source|Radar item|Source) ID ·/);
   if (winner.kind === "inquiry") {
     await expect(host.getByText(inquiry.opener_prompt, { exact: false })).toBeVisible();
     await expect(panel).toContainText(/Whole post\s*·\s*12 reactions/i);
@@ -303,6 +304,10 @@ test("record evidence on the reading pane and Opportunity profile", async (t) =>
           const research = await show();
           await inspect(page, research, requests, longSource);
           await returnFromSource(page, research);
+          proof = recordInsightExamples.local_context;
+          const local = await show();
+          await expect(local).toContainText("Dental permit filed");
+          await expect(local).not.toContainText("Local context · ");
           assert.deepEqual(errors, []);
           assert.deepEqual(mutations, []);
         });
@@ -358,7 +363,7 @@ test("S10 a late detail response cannot put the first lead’s evidence on the s
   }
 });
 
-test("confirming Mark DNC while Opportunity is open removes insight and opener immediately", async (t) => {
+test("confirming Do not contact while Opportunity is open removes insight and opener immediately", async (t) => {
   const cleanup = new AsyncDisposableStack();
   t.after(() => cleanup.disposeAsync());
   const server = await ownedServer();
@@ -451,12 +456,12 @@ test("confirming Mark DNC while Opportunity is open removes insight and opener i
   await expect(host.getByText(inquiry.opener_prompt, { exact: false })).toBeVisible();
   assert.equal(opportunityLoads, 1);
 
-  await page.getByRole("button", { name: "Mark DNC" }).click();
+  await page.getByRole("button", { name: "Do not contact" }).click();
   await page.getByLabel("Reason").fill("Requested no further contact");
   await page.getByRole("button", { name: "Confirm" }).click();
 
-  await expect(page.getByText("Do not contact")).toBeVisible();
-  await expect(host.getByText("Research only.")).toBeVisible();
+  await expect(page.locator('header .v2-tag[data-status="danger"]')).toHaveText("Do not contact");
+  await expect(host.getByText("Do not contact yet.")).toBeVisible();
   await noInsight(host);
   assert.equal(opportunityLoads, 1);
   assert.deepEqual(errors, []);
@@ -618,7 +623,7 @@ async function checkWeeklyHome(t: TestContext, width: number, theme: "light" | "
     const row = rows.nth(index + 3);
     assert.equal((await row.textContent())?.split(proof.headline).length, 2);
     await expect(evidence(row)).toHaveCount(1);
-    await expect(row.locator("details")).toContainText(proof.source_id);
+    await expect(row.locator("details")).not.toContainText(proof.source_id);
   }
   await returnFromSource(page, rows.nth(3));
   await check();
@@ -704,7 +709,7 @@ async function checkMonday(t: TestContext, width: number, theme: "light" | "dark
     }
   }
   assert.equal(await evidence(row).count(), 1);
-  assert.equal((await page.locator("#mondayReview").textContent())?.split(clientRequest.source_id).length, 2);
+  assert.equal((await page.locator("#mondayReview").textContent())?.split(clientRequest.source_id).length, 1);
   assert.equal((await row.textContent())?.split(inquiry.headline).length, 2);
   await expect(row).toContainText("Client context");
   await expect(review.filter({ hasText: "Example Review Deal" })).toContainText("Client context");
@@ -725,7 +730,7 @@ async function checkMonday(t: TestContext, width: number, theme: "light" | "dark
       await expect(summary).toBeFocused();
       assert.equal(await row.getAttribute("data-selected"), selected);
       if (expanded) {
-        await expect(summary.locator("..")).toContainText(clientRequest.source_id);
+        await expect(summary.locator("..")).not.toContainText(clientRequest.source_id);
         await check();
       }
     }

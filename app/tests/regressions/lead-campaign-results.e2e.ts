@@ -320,7 +320,7 @@ test("Leads Campaigns opens on rosters with each person's touch and folds manual
   });
   await app.open("/leads?tab=campaigns&mode=live");
   await expect(screen.getByRole("heading", "Who is in each campaign")).toBeVisible();
-  await expect(screen.getByRole("button", "Pause All Outbound")).toBeVisible();
+  await expect(screen.getByRole("button", "Pause all emails")).toBeVisible();
   const roster = screen.getByRole("region", "Dental and Optometry Associates");
   await expect(roster.getByText("Touch 1", { exact: true })).toBeVisible();
   await roster.getByText("Enrolled people (2)").click();

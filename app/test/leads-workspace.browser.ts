@@ -578,7 +578,7 @@ test("card opens wide details with original entries; polling preserves expanded 
     assert.equal(required(s.d.querySelector<HTMLDialogElement>("#leadDetail")).open, true);
     assert.match(
       required(s.d.getElementById("detailBody")).textContent,
-      /Contact.*Market.*Vertical.*Plans.*Captured correspondence.*Stage history/s,
+      /Contact.*Market.*Vertical.*Plans.*Emails and calls.*Stage history/s,
     );
     const original = required(s.d.querySelector<HTMLDetailsElement>("#detailBody details"));
     original.open = true;
@@ -2628,7 +2628,7 @@ test("midnight occurrence timestamps convert to Chicago while midnight DATE evid
   }
 });
 
-test("captured correspondence names its limited coverage even when no entries are captured", async () => {
+test("empty correspondence skips counts and capture disclaimers", async () => {
   const s = await setup({
     getLeadDetail: async (l) => ({
       detail: {
@@ -2645,10 +2645,10 @@ test("captured correspondence names its limited coverage even when no entries ar
     required(s.d.querySelector<HTMLElement>(".lead-card")).click();
     await tick();
     const body = required(s.d.getElementById("detailBody")).textContent;
-    assert.match(body, /Captured correspondence/);
-    assert.match(body, /No captured correspondence/);
-    assert.match(body, /Other communication may not have been captured/);
-    assert.match(body, /Showing 0 of 0 captured entries/);
+    assert.match(body, /Emails and calls/);
+    assert.match(body, /No emails or calls yet/);
+    assert.doesNotMatch(body, /Other communication may not have been captured/);
+    assert.doesNotMatch(body, /Showing 0 of 0 captured entries/);
     assert.match(body, /Showing 0 of 0 stage changes/);
     assert.doesNotMatch(body, /No correspondence yet/);
   } finally {
@@ -2701,9 +2701,9 @@ for (const total of [100, 101])
     try {
       required(s.d.querySelector<HTMLElement>(".lead-card")).click();
       await tick();
-      assert.match(
-        required(s.d.getElementById("detailBody")).textContent,
-        new RegExp(`Showing 100 of ${total} captured entries`),
+      assert.equal(
+        required(s.d.getElementById("detailBody")).textContent.includes(`Showing 100 of ${total} captured entries`),
+        total > 100,
       );
       assert.match(
         required(s.d.getElementById("detailBody")).textContent,
@@ -2721,7 +2721,10 @@ for (const total of [100, 101])
         required(s.d.querySelector<HTMLElement>(".correspondence")).textContent,
         /Synthetic captured entry 101/,
       );
-      assert.match(required(s.d.getElementById("detailBody")).textContent, /Showing 101 of 101 captured entries/);
+      assert.doesNotMatch(
+        required(s.d.getElementById("detailBody")).textContent,
+        /Showing 101 of 101 captured entries/,
+      );
       required(s.d.querySelector<HTMLButtonElement>('[data-load-history="stage_history"]')).click();
       await tick();
       assert.deepEqual(requests[2], { stage_history_cursor: "2" });

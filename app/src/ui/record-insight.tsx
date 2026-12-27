@@ -54,9 +54,8 @@ function wholePostMetricsText(metrics: NonNullable<InsightPost["whole_post_metri
     .join(" · ");
 }
 
-function postCitation(post: InsightPost, sourceId: string, channel: string): Citation[] {
+function postCitation(post: InsightPost, channel: string): Citation[] {
   const citation: Citation[] = [{ text: `${channel} · Published ${formatInsightDate(post.published_on)}` }];
-  if (post.post_id !== sourceId) citation.push({ text: `Post ID · ${post.post_id}` });
   const postUrl = publicInsightUrl(post.source_url);
   if (postUrl) citation.push({ text: "Open post", href: postUrl });
   if (post.whole_post_metrics) {
@@ -73,29 +72,31 @@ function publicSourceCitations(
     ? { text: evidence.source_label, href: sourceUrl }
     : { text: evidence.source_label };
   if ("registry_source_id" in evidence) {
-    return [first, { text: `Registry source ID · ${evidence.registry_source_id}` }];
+    return [first];
   }
-  return [
-    first,
-    { text: `Radar item ID · ${evidence.radar_item_id}` },
-    { text: "All Signals", href: recordInsightRadarHref(evidence) },
-  ];
+  return [first, { text: "All Signals", href: recordInsightRadarHref(evidence) }];
 }
 
 function recordInsightView(insight: RecordInsight) {
-  const { kind, evidence, source_id } = insight;
+  const { kind, evidence } = insight;
   const post = kind === "inquiry" ? evidence.post : kind === "post_origin" ? evidence : undefined;
   const platform = post && insightPlatforms[post.platform];
   const distribution = post?.distribution === "paid" ? "Paid" : post?.distribution === "organic" ? "Organic" : "";
   const channel = [distribution, platform].filter(Boolean).join(" ");
   const date = formatInsightDate(insight.event_date);
   const dateLabel = insight.date_basis === "detected" ? `Detected ${date}` : date;
-  const headline = [insight.headline, dateLabel, kind === "inquiry" ? channel : platform].filter(Boolean).join(" · ");
+  const headline = [
+    insight.headline.replace(/^Local context · /, ""),
+    dateLabel,
+    kind === "inquiry" ? channel : platform,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const context = insight.opener_prompt ?? insightChecks[kind];
-  const citation: Citation[] = [{ text: insight.link_reason }, { text: `Source ID · ${source_id}` }];
+  const citation: Citation[] = [{ text: insight.link_reason }];
 
   if (kind === "inquiry") citation.push({ text: `Offer · ${evidence.offer.label}` });
-  if (post) citation.push(...postCitation(post, source_id, channel));
+  if (post) citation.push(...postCitation(post, channel));
   if (kind === "warm_reply") {
     const { sequence_name, last_sent_step } = evidence;
     citation.push({ text: last_sent_step === undefined ? sequence_name : `${sequence_name} · Step ${last_sent_step}` });

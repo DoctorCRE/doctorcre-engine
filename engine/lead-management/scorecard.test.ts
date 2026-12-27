@@ -31,7 +31,9 @@ test("the scorecard includes all partners, late bounces and the last touch befor
 			select '00000000-0000-4000-8000-000000000224', n, n, 'Example', 'Example', 'Example' from generate_series(1, 3) n;
 		insert into candidate (id, source, source_key, source_row, name, qualification)
 			values ('00000000-0000-4000-8000-000000000225', 'nppes-weekly', 'scorecard-example',
-				'{"play_category":"associate","vertical":"dental","county":"Example County"}', 'Example Associate', 'Example');
+				'{"play_category":"associate","vertical":"dental","county":"Example County"}', 'Example Associate', 'Example'),
+				('00000000-0000-4000-8000-000000000226', 'nppes-weekly', 'scorecard-second',
+				'{"county":"EXAMPLE"}', 'Example Second', 'Example');
 		insert into deal (id, name, owner_user_id, created_at)
 			values ('00000000-0000-4000-8000-000000000227', 'Example Opened', '00000000-0000-4000-8000-000000000221', '2024-01-08Z');
 		insert into deal_party (deal_id, party_id, role)
@@ -43,7 +45,7 @@ test("the scorecard includes all partners, late bounces and the last touch befor
 				'00000000-0000-4000-8000-000000000223', '00000000-0000-4000-8000-000000000221',
 				'reply-score@example.test', 'stopped_reply', '00000000-0000-4000-8000-000000000221',
 				'2024-01-01Z', gen_random_uuid(), '2024-01-05Z'),
-				('00000000-0000-4000-8000-000000000224', null,
+				('00000000-0000-4000-8000-000000000224', '00000000-0000-4000-8000-000000000226',
 				'00000000-0000-4000-8000-000000000223', '00000000-0000-4000-8000-000000000222',
 				'bounce-score@example.test', 'stopped_bounce', '00000000-0000-4000-8000-000000000222',
 				'2024-02-01Z', gen_random_uuid(), '2024-02-02Z')
@@ -127,7 +129,7 @@ test("the scorecard includes all partners, late bounces and the last touch befor
 	);
 	assert.partialDeepStrictEqual(
 		scorecard.by_county.find(({ county }) => county === "Example"),
-		{ deals_opened: 1 },
+		{ enrolled: 2, deals_opened: 1, bounced: 1 },
 	);
 	assert.partialDeepStrictEqual(
 		scorecard.by_play.find(

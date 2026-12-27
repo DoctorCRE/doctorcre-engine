@@ -124,6 +124,7 @@ def parse_payment_receipt_email(subject: str, body: str) -> dict[str, str] | Non
 
 
 def lead_notice(body, sender, labels):
+    report = labels.get("name") == "Contact" and "Lead Report" in body
     fields = {value.strip().casefold(): field for field, value in labels.items()}
     names = "|".join(re.escape(name) for name in sorted(fields, key=len, reverse=True))
     anchor = r"^[ \t]*" if labels == LEAD_LABELS else r"(?<!\S)"
@@ -138,7 +139,13 @@ def lead_notice(body, sender, labels):
             return {}
         facts[field] = chunks[0]
         spans[field] = (match.start(1), match.end() + len(body[match.end():end].split("\n", 1)[0]))
-        for extra in chunks[1:]:
+        for extra in (chunks[1:3] if report else chunks[1:]):
+            if report:
+                # Flattened reports append listing commentary to the last contact slot.
+                prefix = re.match(rf"(?:{ADDRESS.pattern}|\+?[(\d][\d ().-]*\d)(?=\s|$)", extra)
+                if not prefix:
+                    continue
+                extra = prefix[0]
             kind = ("email" if ADDRESS.fullmatch(extra)
                     else "phone" if re.fullmatch(r"\+?[\d ().-]+", extra) else None)
             if kind:
@@ -162,7 +169,7 @@ def lead_notice(body, sender, labels):
         prospect["phone"] = phone
     if facts.get("street_address") and facts.get("city"):
         prospect.update(street_address=facts["street_address"], city=facts["city"])
-    if len(prospect) == 2:
+    if len(prospect) == 2 and not report:
         return {}
     selected = [span for field, span in spans.items() if field in prospect or field == "request"]
     return {"kind": "lead_source", "prospect": prospect,

@@ -178,7 +178,7 @@ test(
     await screen.getByLabel("County", { exact: true }).fill("Example County");
     await screen.getByLabel("Specialty", { exact: true }).selectOption({ label: "Dental" });
     await screen.getByLabel("Email check", { exact: true }).selectOption({ label: "Mail server OK" });
-    await screen.getByLabel("Action channel", { exact: true }).selectOption({ label: "Walk-In Cold Call" });
+    await screen.getByLabel("Best way to reach", { exact: true }).selectOption({ label: "Walk-In Cold Call" });
     await screen.getByRole("button", "Filter", { exact: true }).click();
     await screen.getByRole("button", "Next page").click();
     await expect(screen.getByRole("link", "Example Alder")).toBeVisible();
@@ -198,7 +198,7 @@ test(
       await expect(screen.getByText("Showing Search", { exact: false })).toContainText("Dental");
       await expect(row.getByRole("cell", /Dental/)).toHaveCount(0);
     }
-    await row.getByRole("button", "Log Walk-In").click();
+    await row.getByRole("button", "Log a visit").click();
     await screen.getByRole("button", "Save visit", { exact: true }).click();
     await expect(screen.getByRole("link", "Example Alder")).toBeVisible();
     await expect(screen.getByRole("status").filter({ hasText: "Walk-in logged." })).toBeVisible();

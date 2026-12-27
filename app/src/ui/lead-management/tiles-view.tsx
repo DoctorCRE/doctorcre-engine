@@ -15,6 +15,7 @@ import {
   channelLabels,
   emailLabels,
   type LeadClient,
+  leaseMonth,
   playLabels,
   useLeadRead,
   verticalLabels,
@@ -81,7 +82,6 @@ const leaseLabels = {
   past_due: "Past due",
 } as const;
 const leaseWindows = [LEASE_RENEWAL_WINDOW, ...LEASE_BUCKETS] as const;
-const leaseMonth = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
 
 function appliedFilters(form: FormData): Filters {
   const text = (name: string) => String(form.get(name) ?? "").trim() || undefined;
@@ -262,7 +262,12 @@ function CandidateList({
           initial={initial.vertical}
         />
         <FilterSelect name="email_status" label="Email check" any="All email checks" options={emailLabels} />
-        <FilterSelect name="action_channel" label="Action channel" any="All action channels" options={channelLabels} />
+        <FilterSelect
+          name="action_channel"
+          label="Best way to reach"
+          any="All action channels"
+          options={channelLabels}
+        />
         {play === "lease_renewal" && (
           <FilterSelect
             name="lease_window"
@@ -302,7 +307,7 @@ function CandidateList({
               <table>
                 <thead>
                   <tr>
-                    {["Prospect", "County", "Vertical", "Email status", "Action channel", "Actions"].map((label) => (
+                    {["Prospect", "County", "Vertical", "Email status", "Best way to reach", "Actions"].map((label) => (
                       <th scope="col" key={label}>
                         {label}
                       </th>
@@ -356,7 +361,7 @@ function CandidateList({
                         </td>
                         <td>
                           <small className="lead-management-compact-label" aria-hidden="true">
-                            Action channel
+                            Best way to reach
                           </small>
                           {channelLabels[candidate.action_channel]}
                         </td>

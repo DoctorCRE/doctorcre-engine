@@ -4,19 +4,12 @@ import {
   emailLabels,
   type LeadClient,
   leadTime,
+  sourceDetails,
   useLeadMutation,
   useLeadRead,
   verifierLabel,
 } from "./client.ts";
 
-const sourceDetails = new Map([
-  ["nppes-weekly", { name: "Weekly NPPES", cadence: "Weekly" }],
-  ["costar-lease-csv", { name: "CoStar Lease CSV", cadence: "Drop-in" }],
-  ["pecos-quarterly", { name: "Medicare Enrollment", cadence: "Quarterly" }],
-  ["sunbiz-fl-daily", { name: "Sunbiz Formations", cadence: "Daily" }],
-  ["fl-doh-licensure", { name: "Florida Licensure", cadence: "Drop-in" }],
-  ["practice-website", { name: "Practice Website Check", cadence: "Daily" }],
-]);
 const sourceStatus = new Map([
   ["ok", "Up to date"],
   ["failed", "Last run failed"],
@@ -142,7 +135,7 @@ export function SourcesView({ client }: { client: LeadClient }) {
                       className="v2-tag"
                       data-status={source.last_status === "ok" && source.enabled ? "ok" : undefined}
                     >
-                      {source.enabled ? status : "Upcoming"}
+                      {source.enabled ? status : "Off"}
                     </span>
                   </div>
                   {source.last_ok_at && <p>Last successful run {leadTime(source.last_ok_at)} CT</p>}

@@ -3034,10 +3034,10 @@ async function inspectEvidence(
   for (const key of ["Enter", "Space"]) {
     await page.keyboard.press(key);
     await expect(citation).toBeVisible();
-    await expect(stand.getByText(proof.source_id, { exact: false }).first()).toBeVisible();
     if (proof.kind === "inquiry") {
+      await expect(stand).not.toContainText(proof.source_id);
       await expect(stand).toContainText(/Whole post\s*·\s*12 reactions/);
-      await expect(stand).toContainText(proof.evidence.post.post_id);
+      await expect(stand).not.toContainText(proof.evidence.post.post_id);
       await expect(stand).toContainText(/Published Dec 15/);
     } else {
       const source = page.locator(`a[href="${proof.evidence.source_url}"]`);
@@ -3194,7 +3194,7 @@ for (const { width, theme, withRadarItemId } of [
     await checkTarget(summary, width);
     await summary.focus();
     await page.keyboard.press("Enter");
-    await expect(stand.getByText(practiceMatch.source_id, { exact: false }).first()).toBeVisible();
+    await expect(stand).toContainText(/Dec\s+27/);
 
     const jump = stand.getByRole("link", { name: "View earlier research", exact: true });
     await expect(jump).toHaveCount(1);

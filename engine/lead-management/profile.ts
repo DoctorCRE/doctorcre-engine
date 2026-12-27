@@ -242,10 +242,12 @@ async function loadProfileEvidence(
 ) {
 	const partyId = party?.id ?? null;
 	const candidateId = candidate?.id ?? null;
+	const source = candidate?.source ?? party?.how_found ?? null;
 	const [contact, signals, promotion, territory_radar, timeline] =
 		await Promise.all([
 			sql<
 				Pick<LeadProfile, "emails" | "phones" | "do_not_contact"> & {
+					source_label: string | null;
 					block: ProspectBlock | null;
 					last_visit_outcome: string | null;
 				}
@@ -255,6 +257,9 @@ async function loadProfileEvidence(
 				union all select ${facts.email}::text, true where ${partyId}::uuid is null and ${facts.email}::text is not null
 			)
 			select
+				coalesce((select label from how_found where slug = ${source}),
+					(select name from lead_radar_source where id = ${source}),
+					initcap(translate(${source}::text, '_-', '  '))) as source_label,
 				coalesce((select jsonb_agg(jsonb_build_object('email', a.email, 'status', coalesce(ch.status, 'unverified'))
 					order by a.is_primary desc, a.email) from addresses a left join candidate_email_check ch using (email)), '[]') as emails,
 				coalesce((select array_agg(number::text order by is_primary desc, number) from party_phone where party_id = ${partyId}),
@@ -349,9 +354,9 @@ function buildProvenance(
 	const firstSeen = candidate?.created_at ?? party?.created_at;
 	return {
 		source:
-			party?.how_found === "cold_outreach"
-				? (party.how_found_detail ?? party.how_found)
-				: (candidate?.source ?? party?.how_found ?? null),
+			party?.how_found === "cold_outreach" && party.how_found_detail
+				? party.how_found_detail
+				: (evidence.reachable?.source_label ?? null),
 		first_seen_at: firstSeen ? radarTimestamp(firstSeen) : null,
 		signals: [
 			...reviewSignal(candidate?.id ?? null, evidence.reachable?.block ?? null),

@@ -618,11 +618,11 @@ describe("test/home-weekly-review.browser.ts", () => {
         await expect(results.getByRole("listitem").filter({ hasText: "Sound Harbor" }).first()).toContainText(
           "Sound Bank · confirmed · Lease timeline audit · email",
         );
-        await results.getByText(/^Missing data/).click();
-        await expect(results.getByRole("listitem").filter({ hasText: "Pine Bluff Pediatrics" }).last()).toContainText(
-          "Origin unknown",
+        await expect(results.getByText(/^Missing data/)).toHaveCount(0);
+        await expect(results.getByRole("listitem").filter({ hasText: "Pine Bluff Pediatrics" })).toContainText(
+          "Source unknown",
         );
-        await expect(results.getByRole("listitem").filter({ hasText: "Seaside Smiles" }).last()).toContainText(
+        await expect(results.getByRole("listitem").filter({ hasText: "Seaside Smiles" })).toContainText(
           "Competing origins",
         );
         await results.getByRole("button", { name: "Draft a lesson" }).click();
@@ -661,7 +661,7 @@ describe("test/home-weekly-review.browser.ts", () => {
         await expect(weekly.getByText("Reviewed by Avery")).toHaveCount(0);
         await weekly.getByRole("link", { name: bayou.name }).click();
         await opportunity.getByText("Opportunity", { exact: true }).click();
-        await expect(opportunity.getByText("Research only.", { exact: true })).toBeVisible();
+        await expect(opportunity.getByText("Do not contact yet.", { exact: true })).toBeVisible();
         await expect(opportunity.getByText("Do not contact", { exact: true })).toBeVisible();
         await expect(opportunity.getByRole("button", { name: "Refresh research" })).toBeVisible();
         await expect(opportunity.getByRole("button", { name: /Compare|send|enroll|call|introduction/i })).toHaveCount(

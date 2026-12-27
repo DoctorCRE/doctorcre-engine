@@ -453,7 +453,10 @@ async function visitSource(row: Locator) {
 async function inspectWinner(row: Locator, winner: typeof permit | typeof inquiry, requests: string[]) {
   const page = row.page();
   const phone = (page.viewportSize()?.width ?? 0) <= 728;
-  assert.ok(await row.getByText(winner.headline, { exact: false }).isVisible(), winner.headline);
+  await expect(
+    row.getByText(winner.kind === "local_context" ? "Dental permit filed ·" : winner.headline, { exact: false }),
+  ).toBeVisible();
+  await expect(row).not.toContainText("Local context · ");
   await expect(row.getByText(winner.opener_prompt, { exact: false })).toBeVisible();
   await expect(row).toContainText(
     winner.kind === "inquiry" ? /Dec(?:ember)? 23|12[/-]23/ : /Dec(?:ember)? 27|12[/-]27/,
@@ -469,7 +472,7 @@ async function inspectWinner(row: Locator, winner: typeof permit | typeof inquir
   await toggle.focus();
   await page.keyboard.press("Enter");
   await expect(panel).toHaveJSProperty("open", true);
-  await expect(panel.getByText(winner.source_id, { exact: false }).first()).toBeVisible();
+  await expect(panel).not.toContainText(winner.source_id);
   await expect(panel).toContainText(winner.link_reason);
   if (winner.kind === "local_context") {
     const original = panel.locator(`a[href="${winner.evidence.source_url}"]`);
@@ -506,7 +509,7 @@ async function inspectWinner(row: Locator, winner: typeof permit | typeof inquir
   );
   await page.keyboard.press("Space");
   await expect(toggle).toBeFocused();
-  await expect(panel.getByText(winner.source_id, { exact: false }).first()).toBeHidden();
+  await expect(panel).toHaveJSProperty("open", false);
   await animationsSettled(page);
   assert.deepEqual(requests.slice(start), []);
 }

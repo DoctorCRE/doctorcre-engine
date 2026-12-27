@@ -353,7 +353,7 @@ for (const width of [1440, 1280, 390]) {
       await page.screenshot({ path: `out/test-artifacts/lead-outreach/filed-${width}-${theme}.png` });
       await page.getByRole("button", { name: "Close lead details" }).click();
       await page.locator(`[data-lead-id="${second.id}"]`).getByRole("button", { name, exact: true }).click();
-      await expect(page.getByText("No captured correspondence", { exact: true })).toBeVisible();
+      await expect(page.getByText("No emails or calls yet", { exact: true })).toBeVisible();
       await expect(filedEntry).toHaveCount(0);
       assert.deepEqual(errors, []);
     });

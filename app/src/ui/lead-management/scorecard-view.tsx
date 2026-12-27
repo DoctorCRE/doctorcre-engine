@@ -98,13 +98,13 @@ export function ScorecardView({ scorecard }: { scorecard: LeadCampaignScorecard 
         />
       ))}
       <ResultsTable
-        title="By Play"
+        title="By campaign type"
         rowLabel="Play"
         rows={scorecard.by_play.map((row) => ({ name: playLabels[row.play_category], counts: row }))}
         breakdown
       />
       <ResultsTable
-        title="By Vertical"
+        title="By practice type"
         rowLabel="Vertical"
         rows={scorecard.by_vertical.map((row) => ({ name: verticalLabels[row.vertical], counts: row }))}
         breakdown

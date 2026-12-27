@@ -334,7 +334,7 @@ for (const width of [1440, 390])
     await page.getByRole("button", { name: "Show territory", exact: true }).click();
     await page.locator('.market-marker[data-biv="c3"]').waitFor();
     assert.deepEqual(await territoryMarkers(page), [
-      { name: "Dothan", count: "1", leads: 1, label: "Dothan, AL: 1 leads · 0 need action", cell: "a1" },
+      { name: "Dothan", count: "1", leads: 1, label: "Dothan, AL: 1 lead · 0 need action", cell: "a1" },
       {
         name: null,
         count: "3",
@@ -619,7 +619,7 @@ for (const width of [1440, 390])
     await page.getByRole("button", { name: "Show territory", exact: true }).click();
     await page.locator(".market-marker").first().waitFor();
     await chooseFilter(page, "stage", "qualified");
-    await page.getByRole("button", { name: "Mobile, AL: 1 leads · 0 need action", exact: true }).click();
+    await page.getByRole("button", { name: "Mobile, AL: 1 lead · 0 need action", exact: true }).click();
     await page.locator("#detailStage").waitFor();
     assert.equal(await page.locator("#detailTitle")[renderedText](), "Dr. Example 2");
     await page.locator("#closeDetail").click();
