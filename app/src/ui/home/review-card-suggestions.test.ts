@@ -849,7 +849,16 @@ test("ReviewCardSuggestions renders filing unavailable status, filing directory 
         allowed: ["deal", "vendor"],
         filed_deals: [],
         suggested: [],
-        directory: [],
+        directory: [
+          {
+            id: "77777777-7777-4777-8777-777777777777",
+            name: "Example Office",
+            client: null,
+            stage: "pending",
+            parked: false,
+            fileable: true,
+          },
+        ],
         matches: [],
         next: null,
       },
@@ -872,7 +881,10 @@ test("ReviewCardSuggestions renders filing unavailable status, filing directory 
     ),
   );
   assert.equal(view.host.querySelector("h4"), null);
-  assert.ok(view.host.querySelector('section[aria-label="Filing directory"]'));
+  const directory = view.host.querySelector('section[aria-label="Filing directory"]');
+  assert.ok(directory);
+  assert.match(directory.textContent ?? "", /Prospects/);
+  assert.doesNotMatch(directory.textContent ?? "", /Prospective Client|Filing shares/);
   const askDoc = view.host.querySelector<HTMLAnchorElement>("a.btn");
   assert.equal(askDoc?.textContent, "Ask Doc");
   assert.equal(

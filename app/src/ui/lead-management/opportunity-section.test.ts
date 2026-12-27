@@ -70,7 +70,7 @@ test("weekly review shows the record link, reason and last contact date", async 
   const text = document.body.textContent;
   assert.match(text, /Check-ins due/);
   assert.ok(text.includes(checkIn.reason));
-  assert.ok(text.includes("Last contact 2026-09-02"));
+  assert.match(text, /Last contact Sep 2(, 2026)?/);
   assert.equal(document.querySelector(`a[href="${checkIn.href}"]`)?.textContent, checkIn.name);
 });
 

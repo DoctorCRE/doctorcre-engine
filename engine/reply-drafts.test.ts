@@ -80,6 +80,37 @@ before(async () => {
 });
 after(cleanup);
 
+test("a captured reply draft is refused for a partner's own email or a system sender", async () => {
+	for (const sender of [
+		mail.cc,
+		"invoicing@example.com",
+		"no-reply@example.com",
+	]) {
+		const [captured, source] = await post("activities", {
+			kind: "email",
+			happened_at: "2026-01-01T12:00:00Z",
+			email: {
+				message_id: randomUUID(),
+				sender,
+				recipients: [{ address: "alex@example.test", kind: "to" }],
+				subject: "Example",
+				body: "Please reply",
+			},
+			about: [{ party_id: id(2) }],
+		});
+		assert.equal(captured, 201);
+		const [status, refusal] = await post("reply-drafts", {
+			...draftArgs(10),
+			activity_id: source.activity_id,
+		});
+		assert.deepEqual(
+			[status, refusal.error, refusal.fields],
+			[422, "invalid_field_value", ["activity_id"]],
+			sender,
+		);
+	}
+});
+
 test("a new store dismisses only its partner's pending draft in the same Outlook conversation", async () => {
 	const { d: approvedDraft } = await approved(22);
 	const { d: sentDraft, a: sent } = await approved(23);

@@ -98,7 +98,7 @@ test("B12b-shell-1: a positive unread_count shows the badge with the number and 
     await mountNotificationBadge(client);
     assert.equal(badge.hidden, false);
     assert.equal(badge.textContent, "3");
-    assert.equal(badge.getAttribute("aria-label"), "3 unread notifications");
+    assert.equal(badge.getAttribute("aria-label"), "3 to do");
   }));
 
 test("the badge counts engine updates from the lightweight count endpoint once updates come from the engine", async () => {
@@ -120,7 +120,7 @@ test("the badge counts engine updates from the lightweight count endpoint once u
       });
       assert.equal(badge.hidden, false, attr);
       assert.equal(badge.textContent, "2", attr);
-      assert.equal(badge.getAttribute("aria-label"), "2 unread notifications", attr);
+      assert.equal(badge.getAttribute("aria-label"), "2 to do", attr);
     } finally {
       globalThis.document = saved;
     }
@@ -134,14 +134,14 @@ test("engine badge reads call only /api/engine/updates/count for non-zero, zero,
       response: () => Response.json({ unread_count: 4 }),
       hidden: false,
       text: "4",
-      label: "4 unread notifications",
+      label: "4 to do",
     },
     {
       name: "singular",
       response: () => Response.json({ unread_count: 1 }),
       hidden: false,
       text: "1",
-      label: "1 unread notification",
+      label: "1 to do",
     },
     { name: "zero", response: () => Response.json({ unread_count: 0 }), hidden: true, text: "", label: null },
     {
@@ -260,7 +260,7 @@ test("B12b-shell-2: exactly one unread notification gets the singular aria-label
     await mountNotificationBadge(client);
     assert.equal(badge.hidden, false);
     assert.equal(badge.textContent, "1");
-    assert.equal(badge.getAttribute("aria-label"), "1 unread notification");
+    assert.equal(badge.getAttribute("aria-label"), "1 to do");
   }));
 
 test("B12b-shell-3: zero unread hides the badge and clears any label — a zero is never printed", () =>

@@ -417,8 +417,8 @@ test("A tile says what to do when its title only names the contact or restates t
   assert.deepEqual(queued.map(moveSummary), [
     "First contact with the sample lending desk.",
     "Send the intro email",
-    "Make first contact. No touch is on record yet.",
-    "Check in. The usual check-in date has passed.",
+    "Make first contact.",
+    "Check-in is overdue.",
   ]);
   const [vendorMove] = queued;
   assert.ok(vendorMove?.kind === "item");

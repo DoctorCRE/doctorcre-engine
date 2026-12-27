@@ -178,7 +178,10 @@ test("Home and Ask Doc give the same first ready work, and Cover preserves the a
 	assert.ok(first);
 	assert.equal(first.kind, "doc_work");
 	assert.equal(first.record.ref.id, id);
-	assert.match(first.rank_reason, /^Waiting since /);
+	assert.match(
+		first.rank_reason,
+		/^Waiting since [A-Z][a-z]{2} \d{1,2}(, \d{4})?$/,
+	);
 	assert.deepEqual(own.unavailable_sources, []);
 	const other = await f.read<Ranked>("ranked?cover=other", peer);
 	assert.ok(!other.items.some(({ record }) => record.ref.id === id));

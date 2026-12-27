@@ -81,6 +81,19 @@ test("eight eligible practices survive overlapping runs and a changed ranking wi
 	}
 });
 
+test("a street that already names its city is mailed without repeating it", async (t) => {
+	const { db, connectionString } = await opportunityDatabase(t);
+	await db.query(`
+		set engine.user_id = '${f.avery}';
+		insert into candidate (source, source_key, source_row, name, qualification, status, promoted_party_id)
+		values ('fixture', 'postal', '{"street_address":"3 Example Way, DESTIN","practice_state":"Florida","zip":"00001"}',
+			'Example office', 'Matched', 'promoted', '${f.emerald}');
+	`);
+	const list = await buildWeeklyDocList(connectionString, "avery", monday);
+	const touch = list.queued.find((item) => item.id === f.emerald);
+	assert.match(touch?.why_now ?? "", /\n3 Example Way, DESTIN, FL 00001$/);
+});
+
 test("a complete address with practice_state qualifies for mail before a walk-in", async (t) => {
 	const { db, connectionString } = await opportunityDatabase(t);
 	await db.query(`
@@ -148,12 +161,8 @@ test("channel order, research refusal and short Field Notes progress with the pa
 	};
 	const first = await notes(f.week);
 	for (const fact of [
-		/Visit 1/,
+		/^• First visit$/m,
 		/front desk/i,
-		/office manager/i,
-		/lease timing/i,
-		/expansion/i,
-		/relocation/i,
 		/Dental/,
 		/Example Group/,
 		/2 Example Way/,
@@ -161,7 +170,10 @@ test("channel order, research refusal and short Field Notes progress with the pa
 		/Example Lee prefers morning visits/,
 	])
 		assert.match(first, fact);
-	assert.doesNotMatch(first, /Pine Lantern/);
+	assert.doesNotMatch(
+		first,
+		/Pine Lantern|rapport|office manager|lease timing|relocation/i,
+	);
 	assert.deepEqual(
 		(
 			await db.query(`select (select count(*)::int from lead_sequence_enrollment) as enrollments,
@@ -194,7 +206,7 @@ test("channel order, research refusal and short Field Notes progress with the pa
 		/introduction/i,
 	])
 		assert.match(second, fact);
-	assert.doesNotMatch(second, /Visit 1/);
+	assert.doesNotMatch(second, /First visit/);
 });
 
 test("holds, opt-outs and other partners' claims never become alternative touches", async (t) => {
@@ -339,7 +351,8 @@ test("a partner's mailed letter informs the next visit without counting as a vis
 	const touch = list.queued.find((item) => item.id === f.emerald);
 	assert.equal(touch?.channel, "walk_in");
 	assert.match(touch.why_now, /Letter mailed · 2026-12-07/);
-	assert.match(touch.why_now, /Visit 1/);
+	assert.match(touch.why_now, /First visit/);
+	assert.doesNotMatch(touch.why_now, /Learn the front desk/);
 	await approvePractice({ db, connectionString }, f.emerald);
 	const plan = await nextTransaction(connectionString, "job", async (tx) => {
 		await stampNextSave(tx, { user: "avery" });

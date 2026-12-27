@@ -1,5 +1,7 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { shortDay } from "../../../../shared/plain-activity.ts";
 import type { DocLinkRequest } from "../doc-link.ts";
+import { businessDay } from "../js/business-date.ts";
 import { proposalReviewHref } from "../js/routes.ts";
 import {
   approvalEdits,
@@ -321,7 +323,7 @@ function OrdinaryDocWorkCard({
               ) : (
                 <>
                   {(proposal.what || change) && <p>{proposal.what ?? change}</p>}
-                  {proposal.due_on && <p>Due {proposal.due_on}</p>}
+                  {proposal.due_on && <p>Due {shortDay(proposal.due_on, businessDay())}</p>}
                 </>
               )}
               <p className="home-doc-work-copy">{proposal.evidence}</p>

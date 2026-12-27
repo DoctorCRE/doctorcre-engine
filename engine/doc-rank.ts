@@ -28,7 +28,7 @@ import {
 } from "./home-today.ts";
 import type { DB } from "./next-database.d.ts";
 import { isOpenOrdinaryStep } from "./ordinary-step.ts";
-import { activityDay, daysUntil } from "./plain-activity.ts";
+import { activityDay, daysUntil, shortDay } from "./plain-activity.ts";
 import { docEventDeal, docWorkSuperseded } from "./superseded-prompts.ts";
 
 export type AttentionSource = {
@@ -549,7 +549,7 @@ async function meetingPreps(
 	});
 }
 
-function priority(item: Candidate, days: number | null) {
+function priority(item: Candidate, days: number | null, today: string) {
 	if (
 		(item.kind === "critical_date" || item.date_id) &&
 		days !== null &&
@@ -582,12 +582,13 @@ function priority(item: Candidate, days: number | null) {
 			-item.estimated_fee,
 			`Estimated fee $${item.estimated_fee.toLocaleString("en-US")}`,
 		] as const;
-	return [5, 0, `Waiting since ${activityDay(item.created_at)}`] as const;
+	const since = shortDay(activityDay(item.created_at), today);
+	return [5, 0, `Waiting since ${since}`] as const;
 }
 
 function rank(item: Candidate, today: string) {
 	const days = item.due_on ? daysUntil(today, item.due_on) : null;
-	const [bucket, order, rank_reason] = priority(item, days);
+	const [bucket, order, rank_reason] = priority(item, days, today);
 	const { created_at, urgent, date_id, ...facts } = item;
 	return {
 		bucket,

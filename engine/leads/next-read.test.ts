@@ -6,6 +6,7 @@ import {
 	recordInsightOpeners,
 } from "../../shared/record-insight.ts";
 import { recordInquiry } from "../marketing/inquiries/record.ts";
+import { activityDay, shortDay } from "../plain-activity.ts";
 import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
 
@@ -196,7 +197,7 @@ test("suggested targets come from recorded lead dates and active Territory Radar
 				stage_label: "New",
 				owner: null,
 				reason_kind: "upcoming_lease_window",
-				reason_summary: `Estimated lease window ${leaseOn}`,
+				reason_summary: `Estimated lease window ${shortDay(leaseOn, activityDay(new Date().toISOString()))}`,
 				radar_signal: null,
 			},
 			{
@@ -356,14 +357,13 @@ test("the Call list skips a lead with no phone or email and says when an email l
 		);
 		const target = items.find(({ lead_id }) => lead_id === emailed);
 		assert.equal(target?.reason_kind, "new_from_email");
-		assert.equal(
-			target?.reason_summary,
-			"Lead from email · emailed 2026-12-03",
-		);
+		// The year shows only once that day is in an earlier one.
+		const emailedOn = /^From email · emailed Dec 3(, 2026)?$/;
+		assert.match(String(target?.reason_summary), emailedOn);
 		const board = (await suggestedTargets()).find(
 			({ lead_id }) => lead_id === emailed,
 		);
-		assert.equal(board?.reason_summary, "Lead from email · emailed 2026-12-03");
+		assert.match(String(board?.reason_summary), emailedOn);
 	} finally {
 		await db.query(`begin;
 			set local engine.user_id = '${partner}';

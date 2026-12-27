@@ -311,7 +311,7 @@ export function renderInboxRow(item: InboxItem, ports: InboxRowPorts, options: I
       (item.section === "done" || item.source_state === "done"
         ? completionLabel(item)
         : item.source_state === "working"
-          ? (home || item.section !== "working") && "Dr. CRE is working."
+          ? (home || item.section !== "working") && "Doc is working."
           : item.source_state === "failed" && home && !presentation && "Open the card to review the failed action.")
     );
   }

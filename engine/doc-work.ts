@@ -63,6 +63,7 @@ import { ACTING_USER, saveNextChange, stampNextSave } from "./next-save.ts";
 import { isOpenOrdinaryStep } from "./ordinary-step.ts";
 import { lockDraftConversation, replyEvidence } from "./reply-drafts.ts";
 import { SaveRefusal, type WriterEnv } from "./save.ts";
+import { replyableSender } from "./superseded-prompts.ts";
 import { findClaimedWeeklySource } from "./weekly-call/media.ts";
 
 type Tx = Transaction<DB>;
@@ -788,6 +789,7 @@ async function draftReply(
 		select e.activity_id, m.user_id, 'doc_work', ${work}, ${d.evidence}, ${d.subject}, ${d.body}
 		from email e join email_mailbox m using (activity_id)
 		where e.activity_id = ${d.email_activity_id} and m.user_id = ${owner} and ${draftableEmail(owner)}
+			and ${replyableSender("e.sender")}
 		on conflict do nothing returning id
 	`.execute(tx);
 	if (!draft) return false;

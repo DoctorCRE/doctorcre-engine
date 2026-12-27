@@ -38,6 +38,7 @@ test("ranks dated practice evidence before contact status and keeps nearby evide
 			f.at,
 		);
 		assert.equal(profile?.timing.window?.label, "fall 2027");
+		assert.equal(profile?.suggestion?.reason, "They opened a new location.");
 		assert.ok(profile?.timing.evidence.some(({ kind }) => kind === "estimate"));
 		assert.equal(
 			profile?.timing.evidence.find((item) => item.kind === "nearby")?.href,
@@ -51,6 +52,7 @@ test("ranks dated practice evidence before contact status and keeps nearby evide
 			f.week,
 			f.at,
 		);
+		assert.ok(gap?.research.includes("lease timing"));
 		assert.deepEqual(gap?.referral_gaps, [
 			"No recorded lender path for this space decision",
 		]);
@@ -74,6 +76,25 @@ test("ranks dated practice evidence before contact status and keeps nearby evide
 			coverage.gaps.map(({ practice }) => practice.id),
 			[f.coastal],
 		);
+	});
+});
+
+test("a stated lease season is suggested as that season", async (t) => {
+	const db = await opportunityDatabase(t);
+	await db.db.query(`set engine.job = 'old_system';
+		with said as (
+			insert into activity(kind,happened_at,summary)
+			values ('meeting','2026-12-01T17:00Z','Lease ends next summer.') returning id
+		) insert into activity_about(activity_id,party_id) select id,'${f.coastal}' from said;`);
+	await nextPartnerRead(db.connectionString, "avery", async (tx) => {
+		const profile = await readOpportunityProfile(
+			tx,
+			f.avery,
+			f.coastal,
+			f.week,
+			f.at,
+		);
+		assert.equal(profile?.suggestion?.reason, "Lease may end summer 2027.");
 	});
 });
 
@@ -306,6 +327,7 @@ test("a cleared unpromoted candidate has research and coverage without exposing 
 			f.at,
 		);
 		assert.equal(profile?.timing.band, "possible");
+		assert.equal(profile.suggestion?.reason, "Lease may end Feb 2027.");
 		assert.equal(profile?.contact, "research");
 		assert.equal(profile.href, `/leads/${candidate.id}`);
 		const coverage = await readOpportunityCoverage(
@@ -495,14 +517,14 @@ test("coverage scales in constant queries and preserves missing-location and mis
 			filtered.gaps.some(
 				({ practice, missing }) =>
 					practice.name === "No Location Dental" &&
-					missing.includes("Recorded location"),
+					missing.includes("location"),
 			),
 		);
 		assert.ok(
 			filtered.gaps.some(
 				({ practice, missing }) =>
 					practice.name === "No Specialty Clinic" &&
-					missing.includes("Specialty"),
+					missing.includes("specialty"),
 			),
 		);
 		assert.ok(
@@ -597,6 +619,13 @@ test("weekly check-ins use the partner's last contact and leave ranked practices
 		insert into introduction (vendor_id, made_by, introduced_party_id, introduced_on)
 			values ('${f.bank}', 'vendor', '${f.pine}', '2026-06-01');
 		update party_role set owner_user_id = '${f.blake}', refers_business = true where party_id = '${f.supply}';
+	`);
+	assert.equal(
+		(await week()).check_ins?.find((row) => row.id === f.bank)?.reason,
+		"Referral source, no contact yet",
+	);
+	await db.db.query(`
+		set engine.user_id = '${f.avery}';
 		with contacts as (
 			insert into activity (kind, happened_at, summary) values
 				('meeting', '2026-09-02T15:00Z', 'Example walkthrough'),
@@ -623,14 +652,14 @@ test("weekly check-ins use the partner's last contact and leave ranked practices
 			id: f.pine,
 			name: "Pine Bluff Pediatrics",
 			href: `/clients?record=${f.pine}`,
-			reason: "Past client — no contact in 104 days",
+			reason: "Past client, no contact in 104 days",
 			last_contact_on: "2026-09-02",
 		},
 		{
 			id: f.bank,
 			name: "Sound Bank",
 			href: `/vendors?record=${f.bank}`,
-			reason: "Referral source — no contact in 95 days",
+			reason: "Referral source, no contact in 95 days",
 			last_contact_on: "2026-09-11",
 		},
 	]);

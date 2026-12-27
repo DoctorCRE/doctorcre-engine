@@ -77,7 +77,7 @@ for (const width of [1440, 390]) {
       },
     });
     await expect(page.getByRole("button", { name: "All 2", exact: true })).toBeVisible();
-    await expect(page.locator(".home-docs-read")).toContainText("2 moves.");
+    await expect(page.locator(".home-docs-read")).toContainText("2 to do.");
     await expect(page.locator("[data-home-count]").first()).toHaveText("2");
     await expect(page).toHaveTitle("(2) Home · DoctorCRE");
     await expect(
@@ -170,7 +170,7 @@ test("Home's All shows a quiet lead once while Leads keeps it on the Call list",
     },
   });
   await expect(page.getByRole("button", { name: "All 2", exact: true })).toBeVisible();
-  await expect(page.locator(".home-docs-read")).toContainText("2 moves.");
+  await expect(page.locator(".home-docs-read")).toContainText("2 to do.");
   await expect(page).toHaveTitle("(2) Home · DoctorCRE");
   const allList = page.getByRole("region", { name: "Today’s call list" });
   await expect(allList.getByRole("listitem")).toHaveCount(1);
@@ -230,7 +230,7 @@ for (const width of [1440, 728, 390]) {
       await expect(page.getByRole("button", { name: "All 10", exact: true })).toBeVisible();
       await expect(page.locator("[data-home-count]").first()).toHaveText("10");
       await expect(page).toHaveTitle("(10) Home · DoctorCRE");
-      await expect(page.locator(".home-docs-read")).toContainText("10 moves.");
+      await expect(page.locator(".home-docs-read")).toContainText("10 to do.");
       await page.getByRole("button", { name: "Leads 10", exact: true }).click();
       await expect(calls.getByRole("listitem")).toHaveCount(10);
       await expect(calls.getByRole("link", { name: lead.name, exact: true })).toHaveCount(1);

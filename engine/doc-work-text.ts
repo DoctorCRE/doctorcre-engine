@@ -1,6 +1,7 @@
 import { sql, type Transaction } from "kysely";
 import type { DocEventKind } from "../shared/doc-work.ts";
 import type { DB } from "./next-database.d.ts";
+import { activityDay, shortDay } from "./plain-activity.ts";
 
 export const docEventLabels = {
 	date_ahead: "Upcoming date",
@@ -38,6 +39,9 @@ const eventKind = new RegExp(
 // Stored values such as site_selection, but not links, addresses or file names.
 const storedValue =
 	/https?:\/\/\S+|(?<![\w.@])[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?!\w|@|\.[a-z0-9])/gi;
+// ISO days and timestamps, but not those inside links or file names.
+const storedDay =
+	/https?:\/\/\S+|(?<![\w./-])\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?(?![\w/-]|\.\w)/g;
 const sentenceStart = /(?:^|[.!?]\s+|\n)$/;
 const recordWords = new Map([
 	["deal", "deal"],
@@ -75,13 +79,24 @@ function recordLabel(word: string | undefined, name: string | undefined) {
 	return `${word ? `${word} ` : ""}${name ?? "linked record"}`;
 }
 
-/** Doc's saved evidence as a partner reads it: event kinds, stored values and record IDs become words. */
+/** Doc's saved evidence as a partner reads it: event kinds, stored values, record IDs and dates become words. */
 export function plainDocText(
 	text: string,
 	names: ReadonlyMap<string, string> = new Map(),
+	today = activityDay(new Date().toISOString()),
 ) {
 	return text
 		.replace(recordLink, "linked record")
+		.replace(storedDay, (value) =>
+			value.includes("://") || Number.isNaN(Date.parse(value))
+				? value
+				: shortDay(activityDay(value), today),
+		)
+		.replace(
+			/\b(is|was) (?:still )?in (?:the )?pending phase\b/gi,
+			"$1 still a prospect",
+		)
+		.replace(/\bpending phase\b/gi, "Prospects phase")
 		.replace(eventKind, (slug, at: number, before: string) =>
 			eventLabel(slug, sentenceStart.test(before.slice(0, at))),
 		)

@@ -105,21 +105,10 @@ test("Doc's take says what Doc did for the move and why it leads, and nothing fo
   const brief = withPrep.find((candidate) => candidate.kind === "prep");
   assert.ok(brief);
   assert.equal(docsTake(brief, withPrep, today), "Doc built this meeting brief. Start here: 10:30 AM prep.");
-  const overdueWithWhy = card(6, {
-    due_on: "2026-12-12",
-    days_late: 2,
-  });
-  const overdueMoves = feed([overdueWithWhy, step], [], [], []);
+  const overdueMoves = feed([card(6, { due_on: "2026-12-12", days_late: 2 }), step], [], [], []);
   const overdueLead = overdueMoves[0];
   assert.ok(overdueLead);
-  assert.equal(
-    docsTake(overdueLead, overdueMoves, today),
-    "Clear this first to keep the deal moving, or ask Doc below to draft an update.",
-  );
-  assert.equal(
-    docsTake(overdueLead, overdueMoves, today, "Send counter LOI after Thursday showing"),
-    "Clear this first so you can send counter LOI after Thursday showing, or ask Doc to draft it.",
-  );
+  assert.equal(docsTake(overdueLead, overdueMoves, today), null);
 });
 
 test("A move's dot marks late work first, then its line of work", () => {

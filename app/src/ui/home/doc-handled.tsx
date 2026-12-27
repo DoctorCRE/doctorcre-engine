@@ -28,7 +28,7 @@ const reasons: Record<HandledItem["reason"], string> = {
   next_step: "Saved from the call",
   phase_move: "Updated from the call",
   playbook_step: "Marked playbook step done",
-  deal_fact: "Filled deal fact",
+  deal_fact: "Updated deal",
 };
 const unavailable = "Doc's handled updates are unavailable right now.";
 
@@ -127,7 +127,7 @@ function HandledTime({ time, week }: { time: string; week: boolean }) {
   return (
     <time dateTime={time}>
       {week && `${weekday.format(at)} `}
-      {formatClock(at)} CT
+      {formatClock(at)}
     </time>
   );
 }

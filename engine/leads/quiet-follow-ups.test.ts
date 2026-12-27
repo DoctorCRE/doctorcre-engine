@@ -635,7 +635,7 @@ test("quiet check-ins replace referral vendor rows and keep Home limited to lead
 				[
 					"past_client",
 					uuid(10),
-					"Past client — no contact in 104 days",
+					"Past client, no contact in 104 days",
 					dates.call,
 					"call",
 					"Example touch",
@@ -644,7 +644,7 @@ test("quiet check-ins replace referral vendor rows and keep Home limited to lead
 				[
 					"referral_source",
 					uuid(20),
-					"Referral source — no contact in 95 days",
+					"Referral source, no contact in 95 days",
 					dates.mail,
 					"email",
 					"Example plans",

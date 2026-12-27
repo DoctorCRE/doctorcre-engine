@@ -954,7 +954,7 @@ function Inbox({
   const placed = shelves(items, item_id);
   if (exactLinked) placed.current = exactLinked;
   const SHELF_LABELS = {
-    working: "Dr. CRE is working",
+    working: "Doc is working",
     held: "Held",
     done: "Done",
     snoozed: "Snoozed",
@@ -1229,7 +1229,7 @@ function Inbox({
               onClick={() => {
                 setPending(null);
                 setFailures([]);
-                showNotice("Request dismissed. Refresh to check canonical state before another action.");
+                showNotice("Dismissed. Refresh before doing anything else.");
                 void query.refetch();
               }}
             >

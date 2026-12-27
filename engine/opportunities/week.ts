@@ -36,6 +36,20 @@ import {
 	type TimingEvidence,
 } from "./timing.ts";
 
+const monthYear = new Intl.DateTimeFormat("en-US", {
+	month: "short",
+	year: "numeric",
+	timeZone: "UTC",
+});
+// A season is all its source said; a dated lease narrows to its month.
+const leaseEnd = ({
+	from,
+	label,
+}: NonNullable<OpportunityPractice["timing"]["window"]>) =>
+	/^(spring|summer|fall|winter) /.test(label)
+		? label
+		: monthYear.format(new Date(from));
+
 type PracticeRow = Omit<
 	OpportunityPractice,
 	"timing" | "changes" | "research" | "suggestion"
@@ -546,22 +560,21 @@ async function practices(
 			.filter(({ on }) => on >= since && on <= today)
 			.sort((a, b) => b.on.localeCompare(a.on) || a.id.localeCompare(b.id));
 		const research = [
-			...(timing.band === "unknown" ? ["Decision window"] : []),
-			...(timing.band === "possible" ? ["Confirm decision timing"] : []),
-			...(!row.county && !row.city ? ["Recorded location"] : []),
-			...(!row.specialty ? ["Specialty"] : []),
+			...(timing.band === "unknown" ? ["lease timing"] : []),
+			...(timing.band === "possible" ? ["decision timing"] : []),
+			...(!row.county && !row.city ? ["location"] : []),
+			...(!row.specialty ? ["specialty"] : []),
 		];
 		const expanded = facts.some((fact) => fact.kind === "practice_change");
 		const suggestion = expanded
 			? ({
 					deliverable: "Second-location comparison",
-					reason:
-						"A recorded new location supports comparing space and occupancy costs.",
+					reason: "They opened a new location.",
 				} as const)
 			: timing.window
 				? ({
 						deliverable: "Lease timeline audit",
-						reason: "A recorded lease window gives the audit a starting point.",
+						reason: `Lease may end ${leaseEnd(timing.window)}.`,
 					} as const)
 				: null;
 		return {

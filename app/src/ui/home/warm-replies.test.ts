@@ -164,7 +164,7 @@ test("Today projects warm replies from Home v6 without interrupting the other da
   assert.deepEqual(first.facts.slice(1), [
     { label: "Sequence", value: "Example associates" },
     { label: "Touch", value: "2" },
-    { label: "Replied", value: "Dec 9, 2026, 8:30 PM CT" },
+    { label: "Replied", value: "Dec 9, 2026, 8:30 PM" },
   ]);
   assert.equal(second.record, null);
   assert.deepEqual(second.facts[2], { label: "Touch", value: "Unknown" });

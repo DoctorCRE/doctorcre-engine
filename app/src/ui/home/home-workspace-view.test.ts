@@ -362,7 +362,7 @@ test("the move list names failed reads, deduplicates ranked sources, and waits t
     ["Doc work unavailable.", null, "polite"],
   ]);
   await show({ ...base, queueKnown: false, meetings: { isError: false, isPending: false, data: incomplete } });
-  assert.deepEqual(messages(), [["Check Outlook for missing meetings.", "status", null]]);
+  assert.deepEqual(messages(), [["Calendar is out of date.", "status", null]]);
 
   async function expectEmpty(filter: Props["filter"], text: string) {
     await show({ ...base, filter, leadsOnly: filter === "leads" });

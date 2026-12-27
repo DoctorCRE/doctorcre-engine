@@ -1,4 +1,5 @@
 import { type Expression, sql } from "kysely";
+import { partnerAddress } from "./deals/attention.ts";
 import { ENDED_PHASES } from "./deals/shared.ts";
 
 // Doc raises these again whenever its evidence changes, so only the newest result for a record or thread stands.
@@ -33,12 +34,27 @@ export function docEventDeal(event: string) {
 	end`;
 }
 
-// Only a partner's later reply addressed to the person who asked answers them; a forward, a copy or a note to self does not.
+// Mailboxes that send notices and read no reply.
+const systemSender = String.raw`^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounce|notifications|salesforceadmin|invoicing)([+._-][^@]*)?@`;
+
+/** Mail Doc may propose a reply to: a person outside the partnership wrote it. */
+export const replyableSender = (address: string) =>
+	sql<boolean>`(${sql.ref(address)} !~ ${systemSender} and not ${partnerAddress(address)})`;
+
+// Only a partner's later email addressed to the person who asked, on that thread or about the same deal, answers them;
+// a forward, a copy or a note to self does not.
 export function partnerAnsweredAfter(activity: Expression<string | null>) {
 	return sql<boolean>`exists (
 		select from email source
 		join activity sourced on sourced.id = source.activity_id
-		join email reply on reply.conversation_id = source.conversation_id
+		cross join lateral (
+			select activity_id from email where conversation_id = source.conversation_id
+			union all
+			select sibling.activity_id from activity_about asked
+			join activity_about sibling on sibling.deal_id = asked.deal_id
+			where asked.activity_id = source.activity_id
+		) later
+		join email reply on reply.activity_id = later.activity_id
 		join activity replied on replied.id = reply.activity_id and replied.happened_at > sourced.happened_at
 			and reply.subject !~* '^\\s*fwd?\\s*:'
 		join party_email reply_address on reply_address.address = reply.sender

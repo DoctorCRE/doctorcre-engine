@@ -170,12 +170,12 @@ test("Same-day Field Notes with the same title group into one switchable row sho
   const [all, email, tasks, leads] = await tabs.locator(".v2-count").allTextContents();
   assert.equal(Number(all), Number(email) + Number(tasks) + Number(leads));
   await expect(page.locator("#navUnreadBadge")).toHaveText("6");
-  await expect(page.locator(".home-docs-read p").first()).toContainText("6 moves.");
+  await expect(page.locator(".home-docs-read p").first()).toContainText("6 to do.");
   assert.match(await page.title(), /^\(6\) /);
   await notes.click();
   const pane = page.getByRole("region", { name: walkIn.title, exact: true });
   await expect(pane.getByText("Meet the office manager", { exact: true })).toBeVisible();
-  const switcher = pane.getByRole("region", { name: "3 waiting items" });
+  const switcher = pane.getByRole("region", { name: "3 stops" });
   await switcher.getByRole("button", { name: /100 Oak Ave, Austin, TX 78701/ }).click();
   await expect(pane.getByText("Visit 1 · Ask about expansion", { exact: true })).toBeVisible();
   await switcher.getByRole("button", { name: /200 Pine St, Austin, TX 78701/ }).click();
@@ -291,7 +291,7 @@ test("ranked Home edits one prepared reply, approves it for review, and can undo
     walkIn.title,
     "Weekly opportunities",
   ]);
-  await expect(page.locator(".home-docs-read")).toContainText("Start with Verify the deadline. Partner ask.");
+  await expect(page.locator(".home-docs-read")).toContainText("First: Verify the deadline. Partner ask.");
   await expect(list.getByText("2 days overdue", { exact: true })).toBeVisible();
   const strip = page.locator(".home-doc-strip");
   await expect(strip.getByRole("status").first()).toHaveText("Doc is working on 2 · Waiting for your Mac · 1");
@@ -1038,7 +1038,7 @@ test("the Home badge, Doc's read and All count the same moves, ranked or not", a
   const all = page.locator(".v2-segment", { hasText: "All" }).locator(".v2-count");
   await expect(all).toHaveText("4");
   await expect(page.locator("#navUnreadBadge")).toHaveText("4");
-  await expect(page.locator(".home-docs-read p").first()).toContainText("4 moves.");
+  await expect(page.locator(".home-docs-read p").first()).toContainText("4 to do.");
   assert.match(await page.title(), /^\(4\) /);
 });
 
@@ -1100,7 +1100,7 @@ test("Home counts each visible bundled row once and Inbox keeps the Home count o
   await expect(page.locator(".v2-segment", { hasText: "Email" }).locator(".v2-count")).toHaveText("1");
   await expect(page.locator(".v2-segment", { hasText: "Tasks" }).locator(".v2-count")).toHaveText("1");
   await expect(page.locator("#navUnreadBadge")).toHaveText("2");
-  await expect(page.locator(".home-docs-read p").first()).toContainText("2 moves.");
+  await expect(page.locator(".home-docs-read p").first()).toContainText("2 to do.");
   assert.match(await page.title(), /^\(2\) /);
 
   await page.route(workPath + "/ranked", (route) =>
@@ -1239,7 +1239,7 @@ test("Home asks a step once when ready Doc work already asks it, through its dec
     await expect(count("Email")).toHaveText(email);
     await expect(count("Tasks")).toHaveText(tasks);
     await expect(page.locator("#navUnreadBadge")).toHaveText(all);
-    await expect(page.locator(".home-docs-read p").first()).toContainText(`${all} move`);
+    await expect(page.locator(".home-docs-read p").first()).toContainText(`${all} to do`);
     assert.ok((await page.title()).startsWith(`(${all}) `));
   };
   await counts("2", "1", "1");
@@ -1563,7 +1563,7 @@ test("Home filter tabs, badge, title, and Doc's read match rendered bundled rows
   await expect(tabs.filter({ hasText: /^Tasks\b/ }).locator(".v2-count")).toHaveText("2");
   await expect(tabs.filter({ hasText: /^Leads\b/ }).locator(".v2-count")).toHaveText("3");
   await expect(page.locator("#navUnreadBadge")).toHaveText("7");
-  await expect(page.locator(".home-docs-read p").first()).toContainText("7 moves.");
+  await expect(page.locator(".home-docs-read p").first()).toContainText("7 to do.");
   assert.match(await page.title(), /^\(7\) /);
   await expectRenderedParity("All", { ordinary: 4, outreach: 1, calls: 2 });
 
@@ -1714,7 +1714,7 @@ for (const [width, height] of [
     await expect(row).toContainText("10 waiting");
     await row.click();
     const pane = page.getByRole(width < 768 ? "dialog" : "region", { name: walkIn.title, exact: true });
-    const switcher = pane.getByRole("region", { name: "10 waiting items" });
+    const switcher = pane.getByRole("region", { name: "10 stops" });
     const items = switcher.getByRole("button");
     await expect(items).toHaveCount(notes.length);
     assert.equal(

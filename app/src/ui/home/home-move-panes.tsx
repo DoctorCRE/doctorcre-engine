@@ -413,11 +413,7 @@ export function DocsRead({
 }) {
   const now = useScheduleClock(meetings);
   const read = lead
-    ? [
-        `${count} move${count === 1 ? "" : "s"}.`,
-        `Start with ${lead.label}. ${lead.rank_reason}.`,
-        docsRead([], today, now, meetings),
-      ]
+    ? [`${count} to do.`, `First: ${lead.label}. ${lead.rank_reason}.`, docsRead([], today, now, meetings)]
         .filter(Boolean)
         .join(" ")
     : docsRead(moves, today, now, meetings, count);

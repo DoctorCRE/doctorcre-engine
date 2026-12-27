@@ -452,7 +452,7 @@ test("call follow-ups show source call time separately from proposal and due dat
   const h = mount();
   h.controller.update({ ...ready, tasks });
   for (const article of h.host.querySelectorAll("article")) {
-    assert.match(required(article.textContent), /From the pipeline call.*ago/);
+    assert.match(required(article.textContent), /From Monday review.*ago/);
     assert.equal(
       required(article.querySelector<HTMLTimeElement>(".home-call-source time")).dateTime,
       "2026-10-01T14:00:00Z",
@@ -502,8 +502,8 @@ test("follow-ups name and age their own call despite a newer call for the same d
   try {
     h.controller.update({ ...ready, tasks });
     const sources = [...h.host.querySelectorAll(".home-call-source")];
-    assert.match(required(required(sources[0]).textContent), /pipeline call.*Oct 26.*9:00 AM.*7d ago/);
-    assert.match(required(required(sources[1]).textContent), /pipeline call.*Oct 31.*9:00 AM.*2d ago/);
+    assert.match(required(required(sources[0]).textContent), /From Monday review.*Oct 26.*9:00 AM.*7d ago/);
+    assert.match(required(required(sources[1]).textContent), /From Monday review.*Oct 31.*9:00 AM.*2d ago/);
     assert.doesNotMatch(required(required(sources[0]).textContent), /with Demo deal/);
     assert.equal(
       required(required(sources[0]).querySelector<HTMLTimeElement>("time")).dateTime,

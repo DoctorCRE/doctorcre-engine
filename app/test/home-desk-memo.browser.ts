@@ -149,7 +149,7 @@ test("S01–S02 open Desk on the fee lead, and show the schedule and filter coun
   const queue = page.getByRole("region", { name: "Your Moves" });
   await expect(queue.getByRole("button", { name: /Suite 300 counter/ })).toHaveAttribute("aria-pressed", "true");
   await expect(briefing(page)).toHaveText(
-    "4 moves. Start with Brightwater Pediatrics: largest fee today. Next meeting 10:30 AM.",
+    "4 to do. First: Brightwater Pediatrics, largest fee today. Next meeting 10:30 AM.",
   );
   await expect(queue.getByRole("group", { name: "Filter Your Moves" }).getByRole("button")).toHaveText([
     "All 4",
@@ -187,14 +187,14 @@ test("S03 a timed prep outranks fee, and an explicit move stays open on readback
     },
   });
   await expect(workbench(page).getByRole("heading", { name: "Prep for Expansion call" })).toBeVisible();
-  await expect(briefing(page)).toHaveText("4 moves. Start with Cypress Ridge Dermatology: 10:30 AM prep.");
+  await expect(briefing(page)).toHaveText("4 to do. First: Cypress Ridge Dermatology, 10:30 AM prep.");
   await workbench(page)
     .locator(".home-group-switcher")
     .getByRole("button", { name: /Confirmation to landlord/ })
     .click();
   withPrep = false;
   await page.getByRole("button", { name: "Refresh Home" }).click();
-  await expect(briefing(page)).toContainText("Start with Brightwater Pediatrics");
+  await expect(briefing(page)).toContainText("First: Brightwater Pediatrics");
   await expect(workbench(page).getByRole("heading", { name: cypress.title })).toBeVisible();
   assert.deepEqual(writes, []);
 });
@@ -261,7 +261,7 @@ test("S05 refreshes the fee lead, briefing, and counts after a Snooze command", 
   }
   await expect(page.getByRole("complementary", { name: harborview.title })).toBeVisible();
   await expect(briefing(page)).toHaveText(
-    "3 moves. Start with Harborview Family Dental: largest fee today. Next meeting 10:30 AM.",
+    "3 to do. First: Harborview Family Dental, largest fee today. Next meeting 10:30 AM.",
   );
   await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
   await expect(page.getByRole("group", { name: "Filter Your Moves" }).getByRole("button")).toHaveText([
@@ -285,7 +285,7 @@ test("A failed meetings read leaves the queue usable and omits the meeting from 
   await expect(page.getByRole("region", { name: "Your Moves" }).getByRole("status")).toHaveText(
     "Meeting reviews unavailable.",
   );
-  await expect(briefing(page)).toHaveText("4 moves. Start with Brightwater Pediatrics: largest fee today.");
+  await expect(briefing(page)).toHaveText("4 to do. First: Brightwater Pediatrics, largest fee today.");
   await expect(workbench(page).getByRole("heading", { name: brightwater.title })).toBeVisible();
 });
 
