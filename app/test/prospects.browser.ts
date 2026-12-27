@@ -6,6 +6,7 @@ import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import { startWorkerFixture } from "../scripts/fixture-http.ts";
 import worker from "../src/worker.ts";
 import { chromium, pausedClock, settles } from "./browser-harness.ts";
+import { workspace } from "./leads-workspace-fixture.ts";
 
 const party = "00000000-0000-4000-8000-000000000001";
 const note = { activity_id: party, by: "dell", at: "2026-11-18T15:40:00Z", summary: "First line\nSecond line" };
@@ -1607,7 +1608,7 @@ test("Add prospect from another screen opens once the prospects code arrives aft
   }
 });
 
-test("Add prospect opens clear of the bottom bar and lines up with prospect rows on touch screens", async (t) => {
+test("Deals and Leads keep their add controls and the prospect form in reach", async (t) => {
   const session = { actor: { slug: "joe" }, csrf_token: "synthetic-csrf" };
   const prospects = Array.from({ length: 12 }, (_, index) => ({
     party_id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
@@ -1626,13 +1627,15 @@ test("Add prospect opens clear of the bottom bar and lines up with prospect rows
     owner: "joe",
     phase: "pending",
   }));
-  const prospectBoard = (pending = deals.length) => ({
+  const prospectBoard = (pending = deals.length, records = prospects) => ({
     fetch: async (request: Request) => {
       switch (new URL(request.url).pathname) {
         case "/auth/session":
           return Response.json(session);
         case "/api/engine/prospects":
-          return Response.json({ prospects, count: prospects.length });
+          return Response.json({ prospects: records, count: records.length });
+        case "/api/engine/leads":
+          return Response.json(workspace());
         case "/api/engine/deals":
           return Response.json({
             schema_version: "local-deals-board.v2",
@@ -1651,6 +1654,141 @@ test("Add prospect opens clear of the bottom bar and lines up with prospect rows
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
+
+  for (const { width, height } of [
+    { width: 390, height: 844 },
+    { width: 820, height: 1180 },
+  ]) {
+    for (const { path, title, add, filter, filterPanel } of [
+      { path: "/deals", title: "Deals", add: "#addDealOpen", filter: "#dealFilterOpen", filterPanel: "#dealFilters" },
+      { path: "/leads", title: "Leads", add: "#addLead", filter: "#leadFilter", filterPanel: "#leadFilterPanel" },
+    ]) {
+      await t.test(`${title} keeps its header above the scrolling tabs at ${width}×${height}`, async (t) => {
+        const { page, close } = await browser.newRoutedPage({
+          viewport: { width, height },
+          hasTouch: true,
+          isMobile: true,
+        });
+        t.after(close);
+        await routeWorker(page, {
+          PARTNER_APP: prospectBoard(),
+          ENGINE_ROUTING: { get: async () => "on" },
+          APP_ENV: "fixture",
+        });
+        await page.goto(`${server.origin}${path}?mode=live`);
+        await page.locator(`${add} > svg`).waitFor();
+        const rows = page.locator(
+          path === "/deals" ? "#prospectRecords article" : "#leadBoard :is(.lead-card, .lead-row)",
+        );
+        await rows.first().waitFor({ timeout: 5000 });
+        await page.waitForFunction(() => document.documentElement.scrollHeight >= innerHeight + 40);
+
+        await page.evaluate(() => window.scrollTo({ top: 40, behavior: "instant" }));
+        await page.waitForFunction(() => scrollY === 40, undefined, { timeout: 3000 });
+        const header = page.locator("#appTopbar");
+        const heading = header.getByRole("heading", { name: new RegExp(title) });
+        const [headingBox, addBox, tabs] = await Promise.all([
+          heading.boundingBox(),
+          page.locator(add).boundingBox(),
+          page.locator(".app-layout-tabbar").boundingBox(),
+        ]);
+        assert.ok(headingBox && addBox && tabs);
+        for (const [label, box, selector] of [
+          ["title", headingBox, "#appTopbar"],
+          ["add button", addBox, add],
+        ] as const) {
+          const x = box.x + box.width / 2;
+          const y = box.y + box.height / 2;
+          assert.ok(y >= tabs.y && y < tabs.y + tabs.height, `${label} overlaps the scrolled tab row`);
+          assert.equal(
+            await page.evaluate(({ x, y, selector }) => Boolean(document.elementFromPoint(x, y)?.closest(selector)), {
+              x,
+              y,
+              selector,
+            }),
+            true,
+            `${title} ${label} is the hit target`,
+          );
+        }
+        await page.getByRole("button", { name: "Search and quick switcher" }).tap();
+        await page.getByRole("dialog", { name: "Quick switcher" }).waitFor();
+        await page.keyboard.press("Escape");
+        await page.getByRole("button", { name: /account and settings/i }).tap();
+        await page.locator("#accountMenu").getByRole("button", { name: "Color assist" }).tap();
+        await page.keyboard.press("Escape");
+        await page.getByRole("button", { name: "More", exact: true }).tap();
+        await page.getByRole("dialog", { name: "More destinations" }).getByRole("button", { name: "Close" }).tap();
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+        await page.locator(filter).tap();
+        const panel = page.locator(filterPanel);
+        await panel.waitFor();
+        if (path === "/deals") await panel.getByText("No next step", { exact: true }).tap();
+        else await panel.locator("select").first().tap({ trial: true });
+        await page.keyboard.press("Escape");
+        await panel.waitFor({ state: "hidden" });
+        await page.evaluate(() => window.scrollTo({ top: 40, behavior: "instant" }));
+        await page.locator(add).tap();
+        if (path === "/deals") await page.getByRole("dialog", { name: "Add deal" }).waitFor();
+        else await page.getByRole("textbox", { name: "Prospect name" }).waitFor();
+      });
+    }
+  }
+
+  for (const { width, height, records } of [
+    { width: 1280, height: 800, records: prospects },
+    { width: 1440, height: 900, records: [] },
+  ]) {
+    await t.test(`inline Add prospect reveals the form at ${width}×${height}`, async (t) => {
+      const { page, close } = await browser.newRoutedPage({ viewport: { width, height } });
+      t.after(close);
+      await routeWorker(page, {
+        PARTNER_APP: prospectBoard(deals.length, records),
+        ENGINE_ROUTING: { get: async () => "on" },
+        APP_ENV: "fixture",
+      });
+      await page.goto(`${server.origin}/deals?mode=live`);
+      const lane = page.locator("#prospectsLane");
+      const rows = lane.locator(records.length ? "#prospectRecords" : "#prospectDealCards").getByRole("article");
+      await rows.last().waitFor();
+      assert.equal(await rows.count(), records.length || deals.length);
+      assert.ok(await lane.evaluate((node) => node.scrollHeight > node.clientHeight), "the Prospects column scrolls");
+      const open = lane.getByRole("button", { name: "Add prospect", exact: true });
+      await open.evaluate((button) => {
+        const column = button.closest("#prospectsLane");
+        if (column)
+          column.scrollTop += button.getBoundingClientRect().bottom - column.getBoundingClientRect().bottom + 16;
+      });
+      await open.click();
+      const name = lane.getByRole("textbox", { name: "Prospect name" });
+      const note = lane.getByRole("textbox", { name: "Optional first note" });
+      const save = lane.getByRole("button", { name: "Save prospect" });
+      await settles(async () => assert.equal(await name.evaluate((node) => node === document.activeElement), true));
+      const column = await lane.boundingBox();
+      assert.ok(column);
+      const controls = [
+        ["Name", name],
+        ["Note", note],
+        ["Save", save],
+      ] as const;
+      for (const typing of [false, true]) {
+        if (typing) await name.fill("Example New Prospect");
+        for (const [label, control] of typing
+          ? ([
+              ...controls,
+              ["Person or company", lane.getByRole("group", { name: "Person or company" })],
+              ["How found", lane.getByRole("combobox", { name: "How found" })],
+              ["Who referred them?", lane.getByRole("searchbox", { name: "Who referred them?" })],
+            ] as const)
+          : controls) {
+          const box = await control.boundingBox();
+          assert.ok(
+            box && box.y >= column.y && box.y + box.height <= column.y + column.height,
+            `${label} must fit in the visible Prospects column${typing ? " after typing" : ""}: ${JSON.stringify({ box, column })}`,
+          );
+        }
+      }
+    });
+  }
 
   for (const { from, width, height, pending } of [
     { from: "Add lead", width: 728, height: 900 },

@@ -222,6 +222,7 @@ select[name="cadence"]:disabled { border-color: var(--line-2); color: var(--fg-4
 
 .v2-row, .v2-card, .v2-day { display: block; inline-size: 100%; min-inline-size: 0; border-radius: var(--radius-2); }
 .v2-row, .v2-day { min-block-size: 36px; padding: var(--space-2) var(--space-3); }
+summary.v2-row { display: list-item; align-content: center; cursor: pointer; }
 :is(.v2-row, .v2-day):is(:hover, [data-preview-state="hover"]):not(.is-selected, [aria-selected="true"], :active) { background-color: var(--hover); }
 .v2-row-title, .v2-card-title { font-weight: var(--font-weight-medium); }
 .v2-row-meta, .v2-card-meta {
