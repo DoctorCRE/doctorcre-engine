@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { type Expression, sql, type Transaction } from "kysely";
+import { playbookPhases } from "../../shared/deal-playbook.ts";
 import {
 	type InsightSubject,
 	insightSubjectKey,
@@ -140,6 +141,17 @@ const inPartnerMailbox = (
 	where m.activity_id = ${sql.ref(activity)} and m.user_id = knowledge_partner())`;
 const parked = sql`i.fields->>'operating_state' = 'parked'`;
 const held = sql`step.hold_until > (now() at time zone 'America/Chicago')::date`;
+const reviewPhaseLabel = sql`case phases.latest
+	when 'dead' then 'Lost'
+	when 'invoiced' then 'Invoiced'
+	${sql.join(
+		playbookPhases.map(
+			({ id, label }) =>
+				sql`when ${id} then ${id === "pending" ? "Prospects" : label}`,
+		),
+		sql` `,
+	)}
+end`;
 
 function countedHighlight(column: string, one: string, many: string) {
 	const count = sql.ref(column);
@@ -193,8 +205,8 @@ function reviewFacts(week: string) {
 			) touches
 			cross join lateral (
 				select count(*)::int as moves,
-					(array_agg(label.label order by move.changed_at desc, move.happened_at desc))[1] as latest
-				from deal_phase_change move join phase label on label.slug = move.phase
+					(array_agg(move.phase order by move.changed_at desc, move.happened_at desc))[1] as latest
+				from deal_phase_change move
 				where move.deal_id = i.deal_id and ${inWindow("move.changed_at")}
 			) phases
 			cross join lateral (
@@ -208,14 +220,8 @@ function reviewFacts(week: string) {
 					and (${inWindow("o.offered_at")} or ${inWindow("o.changed_at")})
 			) offer_changes
 			cross join lateral (
-				select count(*) as proposals from proposal p where p.deal_id = i.deal_id
-					and (${inWindow("p.created_at")} or ${inWindow("p.changed_at")})
-					and (p.activity_kind is distinct from 'email' or ${inPartnerMailbox("p.activity_id")})
-					and can_read_proposal_ask(p.id, true)
-			) proposal_changes
-			cross join lateral (
 				select array_remove(array[
-					'Moved to ' || phases.latest,
+					'Moved to ' || ${reviewPhaseLabel},
 					nullif(concat_ws(', ',
 						${countedHighlight("touches.emails", "email", "emails")},
 						${countedHighlight("touches.meetings", "meeting", "meetings")},
@@ -224,12 +230,9 @@ function reviewFacts(week: string) {
 					nullif(concat_ws(', ',
 						${countedHighlight("step_changes.added", "step added", "steps added")},
 						${countedHighlight("step_changes.completed", "step completed", "steps completed")}), ''),
-					nullif(concat_ws(', ',
-						${countedHighlight("offer_changes.offers", "offer changed", "offers changed")},
-						${countedHighlight("proposal_changes.proposals", "proposal changed", "proposals changed")}), '')
+					${countedHighlight("offer_changes.offers", "offer changed", "offers changed")}
 				], null) as changes,
 				array_remove(array[
-					case when decision.kind is not null then 'Decision waiting' end,
 					case when handoff.handoff is not null then 'Open handoff' end,
 					case when ${parked} then 'Deal parked' when ${held} then 'Next step on hold' end
 				], null) as attention
@@ -240,7 +243,8 @@ const reviewFactFields = sql`jsonb_build_object(
 	'since_review', jsonb_build_object('since', since.at, 'reviewed_before', previous.at is not null,
 		'activities', touches.emails + touches.meetings + touches.calls, 'phase_moves', phases.moves)
 		|| case when i.deal_id is null then '{}'::jsonb else jsonb_build_object(
-			'status', case when cardinality(highlights.changes) + cardinality(highlights.attention) > 0
+			'status', case when decision.kind is not null
+				or cardinality(highlights.changes) + cardinality(highlights.attention) > 0
 				then 'changed' else 'quiet' end,
 			'highlights', case when cardinality(highlights.changes) > 0 then highlights.changes[1:4]
 				else highlights.attention end) end,

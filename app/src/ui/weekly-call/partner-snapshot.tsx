@@ -45,7 +45,7 @@ const partnerSnapshot = z.strictObject({
 }) satisfies z.ZodType<PartnerSnapshot>;
 
 type Deal = PartnerSnapshot["deals"][number];
-type Labels = Pick<ReviewData, "phaseLabel" | "dateLabel" | "timeLabel" | "authorLabel">;
+type Labels = Pick<ReviewData, "phaseLabel" | "dateLabel" | "authorLabel">;
 type Entry = { key: string; dealId: string; name: string; lines: string[] };
 type Section = { title: string; summary?: string; empty: string; entries: Entry[] };
 
@@ -58,6 +58,7 @@ const eventLabels = {
   call: "Call",
 };
 const feeLabels = { expected: "Expected", payment_due: "Payment due", overdue: "Overdue" };
+const monthDay = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
 
 function latestLine({ latest_event: event, quiet }: Deal, labels: Labels) {
   if (quiet) return "Quiet for 14 days";
@@ -104,7 +105,7 @@ function snapshotSections(
           dealId: deal_id,
           name: deal_name,
           lines: [
-            `Unpaid · ${days_open} ${days_open === 1 ? "day" : "days"} open, no due date · ${amount === null ? "Amount not recorded" : invoiceMoney(Number(amount))}`,
+            `Unpaid ${days_open} ${days_open === 1 ? "day" : "days"} · ${amount === null ? "Amount not recorded" : invoiceMoney(Number(amount))}`,
           ],
         })),
       ],
@@ -150,7 +151,7 @@ type SnapshotProps = {
 
 function Snapshot({ snapshot, labels, dealHref }: Omit<SnapshotProps, "request"> & { snapshot: PartnerSnapshot }) {
   const [notice, setNotice] = useState("");
-  const heading = `Week of ${labels.dateLabel(snapshot.week_of)} · As of ${labels.timeLabel(snapshot.observed_at)} Central`;
+  const heading = `Week of ${monthDay.format(new Date(`${snapshot.week_of}T00:00:00Z`))}`;
   const sections = snapshotSections(snapshot, labels);
   async function copy() {
     try {

@@ -4,14 +4,19 @@ import { JSDOM } from "jsdom";
 import { dom } from "../src/ui/dom.ts";
 import { renderRelationshipOutcomes } from "../src/ui/relationship-views-outcomes.ts";
 
-test("relationship outcomes stay folded and show unknown measures explicitly", () => {
+test("coverage groups markets with the same gaps and names the roles partners need", () => {
   const details = renderRelationshipOutcomes(dom(new JSDOM().window.document), {
-    gaps: [{ market: "Example East", vertical: "Dental", missing: ["lender", "counsel"] }],
+    gaps: [
+      { market: "Example East", vertical: "Dental", missing: ["lender", "counsel", "contractor"] },
+      { market: "Example North", vertical: "Dental", missing: ["counsel"] },
+      { market: "Example West", vertical: "Dental", missing: ["contractor", "lender", "counsel"] },
+      { market: "Example East", vertical: "Veterinary", missing: ["lender", "counsel", "contractor"] },
+    ],
     referrals: [
       { direction: "inbound", introductions: 3, meetings: 3, engagements: 3, wins: 3, collected_receipts: 300 },
       {
         direction: "outbound",
-        introductions: 3,
+        introductions: 1,
         meetings: "unknown",
         engagements: "unknown",
         wins: "unknown",
@@ -22,13 +27,16 @@ test("relationship outcomes stay folded and show unknown measures explicitly", (
   });
   assert.ok(details);
   assert.equal(details.hasAttribute("open"), false);
-  assert.match(details.textContent, /Dental · Example East · Missing lender and counsel/);
+  assert.deepEqual(
+    Array.from(details.querySelectorAll("section:first-child li"), (row) => row.textContent),
+    ["No lender, attorney or contractor yet: Example East, Example West", "No attorney yet: Example North"],
+  );
   assert.match(details.textContent, /Help received.*Collected deal receipts \$300\.00/s);
-  assert.match(details.textContent, /Help given.*Meetings unknown.*Linked deal wins unknown/s);
+  assert.equal(details.querySelector("section:nth-child(2) li:last-child")?.textContent, "Help given · 1 introduction");
   assert.match(details.textContent, /Ask Example lender about an introduction to Example practice/);
 });
 
-test("one contributor shows its exact numbers, and only missing evidence reads unknown", () => {
+test("confirmed referrals print known values, including zero, and skip missing evidence", () => {
   const { document } = new JSDOM().window;
   const referral = { direction: "inbound", introductions: 1, meetings: 1, engagements: 0, wins: "unknown" } as const;
   const report = { gaps: [], referrals: [{ ...referral, collected_receipts: 50 }], conversations: [] };
@@ -36,7 +44,7 @@ test("one contributor shows its exact numbers, and only missing evidence reads u
   assert.ok(rendered);
   assert.match(
     rendered.textContent,
-    /Help received · 1 introduction · Meetings 1 · Engagements 0 · Linked deal wins unknown · Collected deal receipts \$50\.00/,
+    /Help received · 1 introduction · Meetings 1 · Engagements 0 · Collected deal receipts \$50\.00/,
   );
   assert.match(rendered.textContent, /No coverage gaps\./);
   assert.doesNotMatch(rendered.textContent, /private|small groups|reportable/i);
