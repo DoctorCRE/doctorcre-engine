@@ -226,6 +226,13 @@ test("a week with signals needs a grounded story, and only a quiet week prints a
 	assert.equal(groundEdition(edition({ lead_story: story(["a"]) }), []), null);
 });
 
+test("the edition keeps a CON case number at the end of a 200-character headline", () => {
+	const title =
+		"Example Imaging asks to expand imaging access and equip the new facility with modern diagnostic equipment, additional exam rooms, and patient intake space… (Certificate of Need application AL2099-712)";
+	assert.equal(title.length, 200);
+	assert.equal(radarHeadline(title), title);
+});
+
 test("the fallback paper cleans filing numbering, cites the reported stage and source, and names a grounded next step", () => {
 	const snapshot: RadarSnapshot = {
 		schema_version: "territory-radar-snapshot.v1",

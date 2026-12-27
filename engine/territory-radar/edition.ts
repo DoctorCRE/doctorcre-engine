@@ -51,7 +51,9 @@ export function radarHeadline(title: string) {
 		.replace(/\s*:\s*$/, "")
 		.trim();
 	if (!base) return title;
-	const hardCut = title.trim().length >= 198 && !/[.!?…]$/.test(base);
+	const hardCut =
+		title.trim().length >= 198 &&
+		!/(?:[.!?…]|\(Certificate of Need application AL\d{4}-\d+\))$/i.test(base);
 	const phraseCut =
 		/,\s+(?:the|a|an|and|or|of|in|to|for|with|on|at|by|from)$/i.test(base);
 	if (!hardCut && !phraseCut) return base;

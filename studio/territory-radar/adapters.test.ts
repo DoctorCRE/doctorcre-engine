@@ -1244,15 +1244,17 @@ test("SHPDA cases separate the hospital headline from the project description an
 		title: "Example CON packet",
 		category: "medical",
 	};
-	const long = "Example facilities for outpatient care ".repeat(6).trim();
+	const long = "build and equip a new outpatient treatment pavilion "
+		.repeat(6)
+		.trim();
 	const [project, fallback] = agendaSignals({
 		parent,
 		text: `AL2099-101 County: Mobile, Example Care d/b/a Example Hospital, AL: Proposes to add an outpatient clinic.
-AL2099-102 County: Mobile, ${long}`,
+AL2099-102 County: Mobile, Example Care d/b/a Example Hospital, AL: Proposes to ${long}.`,
 	});
 	assert.equal(
 		project?.title,
-		"Example Hospital asks to add an outpatient clinic (AL2099-101)",
+		"Example Hospital asks to add an outpatient clinic (Certificate of Need application AL2099-101)",
 	);
 	assert.equal(project?.summary, "Proposes to add an outpatient clinic.");
 	assert.ok(project);
@@ -1268,12 +1270,66 @@ AL2099-102 County: Mobile, ${long}`,
 		}).relevance > 0,
 	);
 	assert.ok(fallback);
-	const prefix = "Certificate of Need application AL2099-102: ";
+	const prefix = "Example Hospital asks to ";
+	const suffix = " (Certificate of Need application AL2099-102)";
 	assert.ok(fallback.title.startsWith(prefix));
 	assert.ok(fallback.title.length <= 200);
-	assert.ok(fallback.title.endsWith("…"));
-	assert.ok(long.startsWith(`${fallback.title.slice(prefix.length, -1)} `));
-	assert.equal(fallback.summary, long);
+	assert.ok(fallback.title.endsWith(`…${suffix}`));
+	assert.ok(
+		long.startsWith(
+			`${fallback.title.slice(prefix.length, -suffix.length - 1)} `,
+		),
+	);
+	assert.equal(fallback.summary, `Proposes to ${long}.`);
+});
+
+test("SHPDA applicants and specialty filings stay visible without generic medical terms", () => {
+	const parent: RadarSignal = {
+		external_id: "example-packet",
+		source_url: "https://records.example.test/notice.pdf",
+		title: "Example CON packet",
+		category: "medical",
+	};
+	const cases = agendaSignals({
+		parent,
+		text: `AL2099-111
+Example Comfort Services
+County: Mobile
+Project Description: Proposes to offer additional hospice services.
+AL2099-112 County: Houston, Example Services d/b/a Example Imaging, AL: Proposes to acquire an imaging scanner.
+AL2099-113 County: Baldwin, Example Support d/b/a Example Nursing, AL: Proposes to add sixteen nursing beds.`,
+	});
+	assert.deepEqual(
+		cases.map(({ title, summary }) => [title, summary]),
+		[
+			[
+				"Example Comfort Services asks to offer additional hospice services (Certificate of Need application AL2099-111)",
+				"Proposes to offer additional hospice services.",
+			],
+			[
+				"Example Imaging asks to acquire an imaging scanner (Certificate of Need application AL2099-112)",
+				"Proposes to acquire an imaging scanner.",
+			],
+			[
+				"Example Nursing asks to add sixteen nursing beds (Certificate of Need application AL2099-113)",
+				"Proposes to add sixteen nursing beds.",
+			],
+		],
+	);
+	for (const { title, summary } of cases)
+		assert.equal(
+			classifySignal({
+				source: {
+					adapter: "shpda-http",
+					default_confidence: "official",
+					signal_tier: 2,
+				},
+				title,
+				summary: summary ?? "",
+			}).relevance,
+			65,
+			title,
+		);
 });
 
 test("municipal licenses and routine permits cannot supply a medical classification", () => {

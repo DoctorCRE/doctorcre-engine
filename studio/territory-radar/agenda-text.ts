@@ -22,14 +22,21 @@ const cleanAgendaLine = (text: string) =>
 
 function conTitle(id: string, applicant: string, summary: string) {
 	const action = /^proposes to (.+?)(?:[.!?](?:\s|$)|$)/i.exec(summary)?.[1];
-	const facility = applicant.match(/\bd\/?b\/?a\s+([^,:]+)/i)?.[1]?.trim();
+	const facility =
+		applicant.match(/\bd\/?b\/?a\s+([^,:]+)/i)?.[1]?.trim() ?? applicant;
 	const title =
 		facility && action
-			? `${facility} asks to ${action.trim()} (${id})`
-			: `Certificate of Need application ${id}: ${summary}`;
-	return title.length <= 200
-		? title
-		: `${title.slice(0, 200).replace(/\s+\S*$/, "")}…`;
+			? `${facility} asks to ${action.trim()}`
+			: facility && !summary.startsWith(facility)
+				? `${facility}: ${summary}`
+				: summary;
+	const suffix = ` (Certificate of Need application ${id})`;
+	const limit = 200 - suffix.length;
+	if (title.length <= limit) return `${title}${suffix}`;
+	const boundary = title.lastIndexOf(" ", limit - 1);
+	return boundary > 0
+		? `${title.slice(0, boundary)}…${suffix}`
+		: suffix.trimStart();
 }
 
 function conCases(parent: RadarSignal, text: string): RadarSignal[] {
@@ -46,10 +53,13 @@ function conCases(parent: RadarSignal, text: string): RadarSignal[] {
 		const name = county?.[1];
 		if (!county || !name || !/^(Baldwin|Mobile|Houston)$/i.test(name))
 			return [];
-		const applicant = cleanAgendaLine(header.replace(county[0], ""));
-		const proposal = applicant.search(/\bproposes to\b/i);
+		const notice = cleanAgendaLine(header.replace(county[0], ""));
+		const proposal = notice.search(/\bproposes to\b/i);
+		const applicant = notice
+			.slice(0, proposal === -1 ? undefined : proposal)
+			.replace(/(?:,\s*(?:AL|Alabama))?[\s,;:–—-]*$/i, "");
 		const summary = cleanAgendaLine(
-			description ?? applicant.slice(Math.max(0, proposal)),
+			description ?? notice.slice(Math.max(0, proposal)),
 		);
 		if (!/[a-z]/i.test(summary)) return [];
 		return [
