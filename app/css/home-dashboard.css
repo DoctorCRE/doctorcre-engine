@@ -973,14 +973,6 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   min-inline-size: 0;
 }
 .home-filing-directory p { margin: 0; }
-.home-filing-sharing {
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 1;
-  color: var(--fg-2);
-  background-color: var(--bg-sheet);
-}
-.home-focus-host[data-filing] .v2-sheet .home-filing-sharing { background-color: var(--bg-overlay); }
 .home-focus-host[data-filing] .v2-pane-body { scroll-padding-block-start: 40px; }
 .home-filing-suggestions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
 .home-filing-reason { display: grid; justify-items: start; gap: var(--space-2); }
@@ -1099,7 +1091,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
     background-color: var(--bg-well);
   }
   .home-focus-host > .v2-pane,
-  .home-focus-host > .v2-pane :is(.v2-pane-actions, .home-filing-sharing) {
+  .home-focus-host > .v2-pane .v2-pane-actions {
     background-color: var(--bg-folio);
   }
   .home-focus-host > .v2-pane {
