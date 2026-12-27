@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { after, before, mock, test } from "node:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
@@ -517,6 +518,94 @@ for (const { number, separator, marker } of [
 			`select from proposal where activity_id = $1 and status = 'pending'
 			and not exists (select from lead_email_source where activity_id = $1)`,
 			activity_id,
+		);
+	});
+}
+
+function studioReport(
+	id: string,
+	contact: string,
+	practice = "EXAMPLE REPORT LLC",
+) {
+	const sender = "reports@example.test";
+	const body = `Example Lead Report ${practice} Dental · EXAMPLE CITY, FL Contact: ${contact} No Google Listing Identified: example`;
+	const lead = execFileSync(
+		"python3",
+		[
+			"-B",
+			"-c",
+			`import json, sys
+from studio.mail.intake import lead_notice
+print(json.dumps(lead_notice(sys.argv[1], sys.argv[2], {"name": "Contact"})))`,
+			body,
+			sender,
+		],
+		{ encoding: "utf8" },
+	);
+	return intake(mail(`${id}@example.test`, { sender, body }, JSON.parse(lead)));
+}
+
+for (const [slot, contact, email, phone] of [
+	["email", "— · report-only@example.test", "report-only@example.test", null],
+	["phone", "(202) 555-0121", null, "+12025550121"],
+	[
+		"both",
+		"202-555-0122 · both@example.test",
+		"both@example.test",
+		"+12025550122",
+	],
+]) {
+	test(`Studio keeps contact details before flattened report commentary (${slot})`, async () => {
+		const result = await studioReport(
+			`report-${slot}`,
+			`AVERY SAMPLE · ${contact}`,
+		);
+		assert.equal(result.status, 201);
+		await assertRows(
+			1,
+			`select from party p left join party_email e on e.party_id = p.id
+			left join party_phone ph on ph.party_id = p.id where p.id = $1
+			and e.address::text is not distinct from $2 and ph.number::text is not distinct from $3`,
+			result.body.party_id,
+			email,
+			phone,
+		);
+	});
+}
+
+test("resent reports without channels share a lead only for the same name and practice", async () => {
+	const [first, resent] = await Promise.all([
+		studioReport("original", "SAMPLE TERRY M · —"),
+		studioReport("resent", "Terry M. Sample · —", "Example Report LLC"),
+	]);
+	assert.deepEqual([first.status, resent.status].sort(), [200, 201]);
+	assert.equal(first.body.party_id, resent.body.party_id);
+	await assertRows(
+		2,
+		"select from lead_email_source where party_id = $1",
+		first.body.party_id,
+	);
+	const other = await studioReport(
+		"other-practice",
+		"SAMPLE TERRY M · —",
+		"OTHER EXAMPLE LLC",
+	);
+	assert.equal(other.status, 201);
+	assert.notEqual(first.body.party_id, other.body.party_id);
+});
+
+for (const [raw, name] of [
+	["MARY ANN B SAMPLE", "Mary Ann B Sample"],
+	["KEVIN DO", "Kevin Do"],
+] as const) {
+	test(`report intake keeps the surname in ${raw}`, async () => {
+		const result = await studioReport(`surname-${raw.length}`, `${raw} · —`);
+		assert.equal(result.status, 201);
+		await assertRows(
+			1,
+			"select from party where id = $1 and name = $2",
+			result.body.party_id,
+			name,
 		);
 	});
 }

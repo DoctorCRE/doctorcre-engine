@@ -141,12 +141,12 @@ function reportName(raw: string, body: string) {
 	if (raw !== raw.toUpperCase()) return raw;
 	const name = raw.replace(/,?\s+(?:M\.?D\.?|D\.?O\.?|O\.?D\.?)$/, "");
 	const [first, second, initial] = name.split(/\s+/);
-	if (!first || !second) return reportCase(name);
+	if (!first || !second) return reportCase(raw).replace(/ DO$/, " Do");
 	const reverse = new RegExp(
 		`\\b${literal(second)}\\s+(?:[A-Z]\\.?\\s+)?${literal(first)}\\b`,
 		"i",
 	);
-	if (/^[A-Z]\.?$/.test(initial ?? "") || (!initial && reverse.test(body))) {
+	if (/^\S+\s+\S+\s+[A-Z]\.?$/.test(name) || (!initial && reverse.test(body))) {
 		return reportCase(
 			[second, initial && `${initial[0]}.`, first].filter(Boolean).join(" "),
 		);
@@ -333,14 +333,23 @@ async function saveIntake(tx: Transaction<DB>, request: Intake | StoredIntake) {
 	if (!preview) {
 		if (prospect.email) await lockAddress(tx, prospect.email);
 		if (prospect.phone) await lock(tx, `lead intake ${prospect.phone}`);
+		if (prospect.practice)
+			await lock(tx, `lead practice ${prospect.practice.toLowerCase()}`);
 	}
+	const practice =
+		prospect.email || prospect.phone ? null : (prospect.practice ?? null);
 	const {
 		rows: [match, another],
 	} = await sql<{ party_id: string; is_lead: boolean; is_internal: boolean }>`
 		select m.party_id, exists(select from party_role r where r.party_id = m.party_id and r.role = 'lead') as is_lead,
 			exists(select from app_user u where u.id = m.party_id) as is_internal
 		from (select party_id from party_email where address = ${prospect.email ?? null}
-			union select party_id from party_phone where number = ${prospect.phone ?? null}) m
+			union select party_id from party_phone where number = ${prospect.phone ?? null}
+			union select pc.person_id from party_company pc
+				join party person on person.id = pc.person_id
+				join party company on company.id = pc.company_id
+				where pc.ended_on is null and lower(company.name) = lower(${practice})
+				and lower(person.name) = lower(${prospect.name})) m
 		limit 2
 	`.execute(tx);
 	if (another)
@@ -420,7 +429,6 @@ async function linkPractice(
 	practice: string,
 	specialty: string,
 ) {
-	await lock(tx, `lead practice ${practice.toLowerCase()}`);
 	await sql`
 		with existing as (
 			select id from party where kind = 'company' and lower(name) = lower(${practice}) limit 2
