@@ -35,7 +35,8 @@ export function docEventDeal(event: string) {
 }
 
 // Mailboxes that send notices and read no reply.
-const systemSender = String.raw`^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounce|notifications|salesforceadmin|invoicing)([+._-][^@]*)?@`;
+const systemSender =
+	"^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounce|notifications|salesforceadmin|invoicing)([+._-][^@]*)?@";
 
 /** Mail Doc may propose a reply to: a person outside the partnership wrote it. */
 export const replyableSender = (address: string) =>
