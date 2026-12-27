@@ -56,6 +56,10 @@ test("the identifier scan matches names written outside the Latin alphabet", asy
 	assert.deepEqual(await scan("Practice: 架空歯科."), [{ kind: "name" }]);
 });
 
+test("a truncated Unicode character does not prevent identifier matching", async () => {
+	assert.deepEqual(await scan("Example Dental\uD83D"), [{ kind: "name" }]);
+});
+
 test("partial names, the partners and the brokerage pass the text scan", async () => {
 	assert.deepEqual(
 		await scan(

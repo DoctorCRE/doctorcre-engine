@@ -4,7 +4,7 @@ import {
 	type MarketingPlan,
 } from "../../shared/marketing-plan-wire.ts";
 import type { DB } from "../next-database.d.ts";
-import { postTextLinks, scanPostIdentifiers } from "./identifier-scan.ts";
+import { postTextLinks, scanPostIdentifierGroups } from "./identifier-scan.ts";
 
 const audiences = {
 	renewal: {
@@ -66,6 +66,7 @@ export async function readBrainEvidence(
 	week: string,
 	items?: string[],
 ) {
+	// Only evidence that can appear in the plan needs a second live-revision lookup.
 	const { rows } = await sql<
 		BrainEvidence & { kind: "evidence" | "story" | "voice" }
 	>`
@@ -83,29 +84,31 @@ export async function readBrainEvidence(
 				and r.last_checked_on + case when i.kind = 'lender_term'
 					or r.measure in ('asking_rent', 'vacant_area') then 90 else 365 end
 					> greatest(knowledge_business_day(), ${week}::date + 6)
-				and exists (select from live_knowledge_revision(i.id, greatest(knowledge_business_day(), ${week}::date + 6)) later
-					where later.version = r.version)
-		)
-		select r.item_id as key, r.version, r.title, r.notes as claim, source.url,
-			case when 'lease_terms' = any(r.topics) then 'renewal'
-				when 'purchase_and_ground_up' = any(r.topics) then 'ownership' else 'development' end as audience,
-			case when 'case_study' = any(r.topics) then 'story'
-				when 'marketing_voice' = any(r.topics) then 'voice' else 'evidence' end as kind
-		from revisions r
-		left join lateral (
-			select min(s.locator) as url
-			from knowledge_source s
-			where (s.item_id, s.version) = (r.item_id, r.version)
-			having bool_and(s.locator is not null and s.locator ~ '^https?://')
-		) source on true
-		where 'case_study' = any(r.topics) or (
-			not exists (select from knowledge_scope s
+		), candidates as materialized (
+			select r.item_id as key, r.version, r.title, r.notes as claim, source.url,
+				case when 'lease_terms' = any(r.topics) then 'renewal'
+					when 'purchase_and_ground_up' = any(r.topics) then 'ownership' else 'development' end as audience,
+				case when 'case_study' = any(r.topics) then 'story'
+					when 'marketing_voice' = any(r.topics) then 'voice' else 'evidence' end as kind
+			from revisions r
+			left join lateral (
+				select min(s.locator) as url
+				from knowledge_source s
 				where (s.item_id, s.version) = (r.item_id, r.version)
-					and (s.deal_id is not null or s.client_party_id is not null))
-			and ('marketing_voice' = any(r.topics) or (source.url is not null and r.notes is not null
-				and r.topics && array['marketing_claims', 'client_education', 'lease_terms', 'site_selection', 'purchase_and_ground_up']))
+				having bool_and(s.locator is not null and s.locator ~ '^https?://')
+			) source on true
+			where 'case_study' = any(r.topics) or (
+				not exists (select from knowledge_scope s
+					where (s.item_id, s.version) = (r.item_id, r.version)
+						and (s.deal_id is not null or s.client_party_id is not null))
+				and ('marketing_voice' = any(r.topics) or (source.url is not null and r.notes is not null
+					and r.topics && array['marketing_claims', 'client_education', 'lease_terms', 'site_selection', 'purchase_and_ground_up']))
+			)
 		)
-		order by r.title, r.item_id
+		select c.* from candidates c
+		where exists (select from live_knowledge_revision(c.key, greatest(knowledge_business_day(), ${week}::date + 6)) later
+			where later.version = c.version)
+		order by c.title, c.key
 	`.execute(db);
 	return {
 		evidence: rows.filter(({ kind }) => kind === "evidence"),
@@ -160,12 +163,15 @@ async function readRadarEvidence(
 	);
 }
 
-async function planHistory(
+async function readPlanContext(
 	db: Transaction<DB>,
 	owner: string,
 	week: string,
 	company: boolean,
 ) {
+	const offerSlugs = Object.values(audiences).flatMap(({ offer }) =>
+		offer ? [offer] : [],
+	);
 	const {
 		rows: [history],
 	} = await sql<{
@@ -180,6 +186,7 @@ async function planHistory(
 			}[];
 		}[];
 		accounts: string[];
+		offers: { slug: string; label: string; ask: string }[];
 		recent: {
 			angle: string | null;
 			hook: string | null;
@@ -206,7 +213,13 @@ async function planHistory(
 						and p.scheduled_at >= (${week}::date - 28)::timestamp at time zone 'America/Chicago'
 						and p.scheduled_at < (${week}::date + 7)::timestamp at time zone 'America/Chicago'
 				) post
-			), '[]') as recent
+			), '[]') as recent,
+			coalesce((
+				select jsonb_agg(offer) from (
+					select slug, label, ask from inquiry_offer
+					where active and slug = any(${offerSlugs}::text[])
+				) offer
+			), '[]') as offers
 	`.execute(db);
 	const locked = (rule: number) =>
 		history?.rotation.find(({ rule_id }) => rule_id === rule)?.locked ?? [];
@@ -236,12 +249,13 @@ async function planHistory(
 		keys,
 		accounts: (history?.accounts ?? []).filter((account) => !full.has(account)),
 		hookLocks: locked(5),
+		offers: history?.offers ?? [],
 	};
 }
 
 function draftsByAudience(
 	evidence: Evidence[],
-	history: Awaited<ReturnType<typeof planHistory>>,
+	history: Awaited<ReturnType<typeof readPlanContext>>,
 ) {
 	const clusters = new Map<Audience, Evidence[]>();
 	const seen = new Set<string>();
@@ -315,25 +329,17 @@ export async function readWeeklyContentPlan(
 ): Promise<MarketingPlan | undefined> {
 	const brain = await readBrainEvidence(db, week);
 	if (voice === "Company" && !brain.companyVoice) return;
-	const history = await planHistory(db, owner, week, voice === "Company");
+	const history = await readPlanContext(db, owner, week, voice === "Company");
 	const radar = await readRadarEvidence(db, owner, week);
-	const offerSlugs = Object.values(audiences).flatMap(({ offer }) =>
-		offer ? [offer] : [],
-	);
-	const offers = await db
-		.selectFrom("inquiry_offer")
-		.select(["slug", "label", "ask"])
-		.where("active", "=", true)
-		.where("slug", "in", offerSlugs)
-		.limit(offerSlugs.length)
-		.execute();
 	const clusters = draftsByAudience([...radar, ...brain.evidence], history);
 	const drafts: Draft[] = [];
 	for (const audience of ["renewal", "ownership", "development"] as const) {
 		const evidence = clusters.get(audience) ?? [];
 		const lead = evidence[0];
 		if (!lead) continue;
-		const offer = offers.find(({ slug }) => slug === audiences[audience].offer);
+		const offer = history.offers.find(
+			({ slug }) => slug === audiences[audience].offer,
+		);
 		const account = history.accounts.find(
 			(id) =>
 				!history.hookLocks.some(
@@ -343,24 +349,31 @@ export async function readWeeklyContentPlan(
 						normalized(hook) === normalized(lead.title),
 				),
 		);
-		const draft = makeDraft(
-			audience,
-			lead,
-			evidence,
-			voice,
-			offer && { label: offer.label, copy: offer.ask },
-			account,
+		drafts.push(
+			makeDraft(
+				audience,
+				lead,
+				evidence,
+				voice,
+				offer && { label: offer.label, copy: offer.ask },
+				account,
+			),
 		);
-		const identifiers = await scanPostIdentifiers(db, [
-			draft.body,
-			...draft.sources.flatMap(({ title, url }) => [title, url]),
-		]);
-		if (!identifiers.length) drafts.push(draft);
 	}
+	const identifiers = drafts.length
+		? await scanPostIdentifierGroups(
+				db,
+				drafts.map(({ body, sources }) => [
+					body,
+					...sources.flatMap(({ title, url }) => [title, url]),
+				]),
+			)
+		: [];
+	const blocked = new Set(identifiers.map(({ group_id }) => group_id));
 	return {
 		week_start: week,
 		company_voice_available: brain.companyVoice,
 		deferred_client_stories: brain.deferred,
-		drafts,
+		drafts: drafts.filter((_, index) => !blocked.has(index)),
 	};
 }

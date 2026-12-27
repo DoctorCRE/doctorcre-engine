@@ -7,10 +7,7 @@ const phones =
 
 type IdentifierKind = "name" | "email" | "phone" | "address";
 
-export async function scanPostIdentifiers(
-	db: Transaction<DB>,
-	texts: readonly string[],
-) {
+function identifierInput(texts: readonly string[]) {
 	const searchable = texts
 		.flatMap((text) => [
 			text,
@@ -26,7 +23,7 @@ export async function scanPostIdentifiers(
 				}
 			}),
 		])
-		.map((value) => value.normalize("NFKC").toLowerCase());
+		.map((value) => value.normalize("NFKC").toLowerCase().toWellFormed());
 	const mail = searchable.flatMap((body) => body.match(emails) ?? []);
 	const numbers = searchable.flatMap((body) =>
 		Array.from(body.matchAll(phones), ([match]) => {
@@ -36,10 +33,26 @@ export async function scanPostIdentifiers(
 				: `+1${digits}`;
 		}),
 	);
-	const { rows } = await sql<{ kind: IdentifierKind }>`
-		with inputs as (
-			select ' ' || trim(regexp_replace(lower(normalize(value, NFKC) collate pg_catalog.pg_unicode_fast), '[^[:alnum:]]+', ' ', 'g')) || ' ' as body
-			from unnest(${searchable}::text[]) as submitted(value)
+	return { searchable, mail, numbers };
+}
+
+export async function scanPostIdentifierGroups(
+	db: Transaction<DB>,
+	groups: readonly (readonly string[])[],
+) {
+	const batches = groups.map((texts, group_id) => ({
+		group_id,
+		...identifierInput(texts),
+	}));
+	// Materialize both normalized sides so each comparison only searches the text.
+	const { rows } = await sql<{ group_id: number; kind: IdentifierKind }>`
+		with batches as (
+			select * from jsonb_to_recordset(${JSON.stringify(batches)}::jsonb)
+				as batch(group_id integer, searchable text[], mail text[], numbers text[])
+		), inputs as materialized (
+			select group_id,
+				' ' || trim(regexp_replace(lower(normalize(value, NFKC) collate pg_catalog.pg_unicode_fast), '[^[:alnum:]]+', ' ', 'g')) || ' ' as body
+			from batches cross join lateral unnest(searchable) as submitted(value)
 		), outside_parties as (
 			select p.id, p.name from party p
 			where not exists (select from app_user u where u.id = p.id and u.is_account_partner)
@@ -47,24 +60,34 @@ export async function scanPostIdentifiers(
 		), stored as (
 			select 'name' as kind, name as value from outside_parties
 			union select 'address', address from property
-		), identifiers as (
+		), identifiers as materialized (
 			select kind, ' ' || trim(regexp_replace(lower(normalize(value, NFKC) collate pg_catalog.pg_unicode_fast), '[^[:alnum:]]+', ' ', 'g')) || ' ' as value
 			from stored
 		), matches as (
-			select kind, value from identifiers
-			where value <> '  ' and exists (
-				select from inputs where strpos(body, value) > 0
-			)
+			select i.group_id, s.kind, s.value from identifiers s
+			join inputs i on strpos(i.body, s.value) > 0
+			where s.value <> '  '
 			union
-			select 'email', e.address::text from party_email e join outside_parties p on p.id = e.party_id
-			where e.address = any(${mail}::text[])
+			select b.group_id, 'email', e.address::text from batches b
+			join party_email e on e.address = any(b.mail)
+			join outside_parties p on p.id = e.party_id
 			union
-			select 'phone', n.number::text from party_phone n join outside_parties p on p.id = n.party_id
-			where n.number = any(${numbers}::text[])
+			select b.group_id, 'phone', n.number::text from batches b
+			join party_phone n on n.number = any(b.numbers)
+			join outside_parties p on p.id = n.party_id
 		)
-		select kind from matches order by kind, value collate "C"
+		select group_id, kind from matches order by group_id, kind, value collate "C"
 	`.execute(db);
 	return rows;
+}
+
+export async function scanPostIdentifiers(
+	db: Transaction<DB>,
+	texts: readonly string[],
+) {
+	return (await scanPostIdentifierGroups(db, [texts])).map(({ kind }) => ({
+		kind,
+	}));
 }
 
 // A bare link needs a domain suffix. Dotted brokerage and measurement abbreviations are prose.
