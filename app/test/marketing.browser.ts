@@ -1552,7 +1552,7 @@ for (const layout of viewports) {
         String(await rows.nth(index).locator("th").textContent()),
         new RegExp(`^${partner.slug === null ? partner.name : partner.name.split(" ")[0]}( \\(you\\))?$`),
       );
-    const row = (owner: { name: string }) => rows.filter({ hasText: owner.name.split(" ")[0] });
+    const row = (owner: { name: string }) => rows.filter({ hasText: owner.name.replace(/ .*/, "") });
     await row(ownerA).getByText("(you)").waitFor();
     await row(ownerA).getByText("Current", { exact: true }).waitFor();
     await row(ownerA).getByText("2 measured · 0 missing · best 4.2%", { exact: true }).waitFor();
