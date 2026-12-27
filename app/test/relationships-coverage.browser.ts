@@ -142,6 +142,10 @@ function coverageOf(engine: Example, query: URLSearchParams): CoverageBook {
         firm,
         seats_dependent: dependent.length,
         seats_lost_if_excluded: dependent.filter((seat) => left(seat).every((one) => one === firm)).length,
+        deals_dependent: new Set(dependent.map((seat) => seat.deal.id)).size,
+        deals_lost_if_excluded: new Set(
+          dependent.filter((seat) => left(seat).every((one) => one === firm)).map((seat) => seat.deal.id),
+        ).size,
       };
     }),
     impact: {
@@ -387,7 +391,7 @@ async function open(
     button,
     opener,
     coverage: page.getByRole("region", { name: "Coverage" }),
-    sheet: page.getByRole("dialog", { name: "Attribute origins" }),
+    sheet: page.getByRole("dialog", { name: "Set who referred each deal" }),
   };
 }
 
@@ -423,10 +427,10 @@ for (const width of [1440, 728, 390])
       const impact = coverage.getByRole("status");
       await expect(impact).toHaveText("0 seats lost · 1 already empty");
       await expect(coverage.getByRole("listitem").filter({ hasText: bayside.name })).toContainText(
-        "3 seats with a name here · 3 lost without this firm",
+        "On 3 deals · only option on 3",
       );
       await expect(coverage.getByRole("listitem").filter({ hasText: harbor.name })).toContainText(
-        "1 seat with a name here · 0 lost without this firm",
+        "On 1 deal · only option on 0",
       );
       await look("coverage");
 
@@ -440,9 +444,7 @@ for (const width of [1440, 728, 390])
       await expect(links.first()).toHaveText(
         /Example Dental lease.*Lost · Lender · Example County.*client unknown · Due Dec 30, 2026/,
       );
-      await expect(links.last()).toHaveText(
-        /Example Ortho lease.*Already empty · Inspector · Example County.*No due date/,
-      );
+      await expect(links.last()).toHaveText(/Example Ortho lease.*Inspector · Example County/);
       await expect(links.first()).toHaveAttribute(
         "href",
         `/relationships?view=team&node=deal:${id(31)}&service=lender`,
@@ -455,9 +457,7 @@ for (const width of [1440, 728, 390])
       await restore.click();
       await expect(impact).toHaveText("0 seats lost · 1 already empty");
       await button(`Exclude ${harbor.name}`).click();
-      await expect(coverage.getByRole("listitem").filter({ hasText: summit.name })).toContainText(
-        "1 lost without this firm",
-      );
+      await expect(coverage.getByRole("listitem").filter({ hasText: summit.name })).toContainText("only option on 1");
       await button(`Exclude ${summit.name}`).click();
       await expect(impact).toHaveText("1 seat lost · 1 already empty");
       await coverage
@@ -806,7 +806,7 @@ test("origins offer Retry when they cannot load, and turn off when a refresh fai
   const { reads, opener, sheet } = await open(t, { down: "review", failures: true });
   await opener.click();
   const retry = sheet.getByRole("button", { name: "Retry" });
-  await expect(sheet.getByRole("alert")).toContainText("Attribute origins didn’t load");
+  await expect(sheet.getByRole("alert")).toContainText("Referral review didn’t load");
   await expect(sheet).not.toContainText("All deal origins answered");
   reads.down = undefined;
   await retry.click();

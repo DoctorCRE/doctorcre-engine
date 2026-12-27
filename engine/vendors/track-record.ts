@@ -1,5 +1,7 @@
-import { type Expression, sql } from "kysely";
-import { sourceInMailbox } from "../home-email-thread.ts";
+import { type Expression, sql, type Transaction } from "kysely";
+import { isoMillis } from "../answer.ts";
+import { senderLabel, sourceInMailbox } from "../home-email-thread.ts";
+import type { DB } from "../next-database.d.ts";
 import { dealOrigins } from "../relationships/origin.ts";
 
 type Entry = {
@@ -60,18 +62,9 @@ export const nextVendorActivity = sql`(a.from_party_id = p.id or exists (
 
 const contactKinds = sql`('email', 'call', 'meeting')`;
 
-export function nextVendorActivityFacts(
+const vendorCandidates = (
 	parties: Expression<{ id: string }>,
-	history: boolean,
-) {
-	return sql<{
-		party_id: string;
-		happened_at: string | null;
-		last_contacted_at: string | null;
-		last_touch: string | null;
-		note: string | null;
-		entries: Entry[];
-	}>`(with vendor_addresses as materialized (
+) => sql`vendor_addresses as materialized (
 		select pe.party_id, pe.address
 		from ${parties} p join party_email pe on pe.party_id = p.id
 		where ${uniqueAddress}
@@ -92,7 +85,20 @@ export function nextVendorActivityFacts(
 	), candidates as (
 		select party_id, id, bool_or(filed) as filed
 		from attribution group by party_id, id
-	), ranked as (
+	)`;
+
+export function nextVendorActivityFacts(
+	parties: Expression<{ id: string }>,
+	history: boolean,
+) {
+	return sql<{
+		party_id: string;
+		happened_at: string | null;
+		last_contacted_at: string | null;
+		last_touch: string | null;
+		note: string | null;
+		entries: Entry[];
+	}>`(with ${vendorCandidates(parties)}, ranked as (
 		select c.party_id, a.id, a.kind, a.happened_at, a.summary,
 			max(a.happened_at) filter (where c.filed and a.kind in ${contactKinds})
 				over (partition by c.party_id) as filed_contact_at,
@@ -117,6 +123,99 @@ export function nextVendorActivityFacts(
 	left join email e on e.activity_id = a.id
 	where a.contact_rank = 1 or a.recent_rank <= 20
 	group by a.party_id)`;
+}
+
+type HistoryRow = Entry & {
+	message: string;
+	group_key: string;
+	conversation_id: string | null;
+	sender: string | null;
+	direction: "Sent" | "Received" | null;
+	own_mail: boolean;
+	text_key: string | null;
+};
+
+function historyMessage(copies: HistoryRow[]) {
+	const readable = copies.filter(({ own_mail }) => own_mail);
+	const [original] = copies;
+	if (!original) throw new Error("History message has no activity");
+	const source =
+		readable.find(({ text_key }) => text_key !== null) ??
+		readable[0] ??
+		original;
+	const { id, kind, when, summary, detail, sender, direction } = source;
+	const open_ids = readable
+		.filter(
+			(row) =>
+				row === source ||
+				(row.conversation_id &&
+					row.conversation_id !== source.conversation_id) ||
+				(row.text_key && row.text_key !== source.text_key),
+		)
+		.map((row) => row.id);
+	return { id, kind, when, summary, detail, sender, direction, open_ids };
+}
+
+export async function readVendorHistory(
+	db: Transaction<DB>,
+	party: string,
+	page: number,
+) {
+	const mine = sourceInMailbox(sql.ref("e.activity_id"), viewer, {
+		requireMailbox: true,
+	});
+	const size = 20;
+	const { rows } = await sql<HistoryRow>`
+		with ${vendorCandidates(sql`(select ${party}::uuid as id)`)}, history as (
+			select a.id, a.kind, a.happened_at, a.from_party_id, a.summary, e.subject, e.message_id,
+				case when e.activity_id is not null then json_build_array(e.sender, a.happened_at, e.subject)::text end as match,
+				visible.own_mail, case when visible.own_mail then e.conversation_id end as conversation_id
+			from candidates c join activity a on a.id = c.id
+			left join email e on e.activity_id = a.id
+			cross join lateral (select ${mine} as own_mail) visible
+			where c.party_id = ${party}::uuid
+		), identified as (
+			select match, min(id::text) as id from history
+			where message_id is not null group by match having count(*) = 1
+		), copies as (
+			select h.*, coalesce(case when h.message_id is null then i.id end, h.id::text) as message
+			from history h left join identified i using (match)
+		), messages as (
+			select message, max(happened_at) as happened_at,
+				coalesce('thread:' || max(conversation_id), 'activity:' || message) as group_key
+			from copies group by message
+		), history_page as (
+			select group_key, max(happened_at) as newest_at, max(message) as newest_id from messages
+			group by group_key order by newest_at desc, newest_id desc
+			limit ${size + 1} offset ${(BigInt(page) - 1n) * BigInt(size)}
+		)
+		select c.id, c.kind, ${isoMillis(sql.ref("c.happened_at"))} as "when", c.message, m.group_key,
+			coalesce(nullif(c.summary, ''), c.subject, initcap(c.kind)) as summary, null as detail,
+			c.own_mail, c.conversation_id,
+			case when c.own_mail then ${senderLabel("e")} end as sender,
+			case when c.own_mail then case when exists (
+				select from app_user u where u.is_account_partner and (u.id = c.from_party_id or exists (
+					select from party_email pe where pe.party_id = u.id and pe.address = e.sender))
+			) then 'Sent' else 'Received' end end as direction,
+			case when c.own_mail and coalesce(nullif(e.authored, ''), nullif(e.body, ''), nullif(e.history, '')) is not null
+				then md5(json_build_array(e.body, e.authored, e.history)::text) end as text_key
+		from history_page p join messages m using (group_key) join copies c using (message)
+		left join email e on e.activity_id = c.id
+		order by p.newest_at desc, p.newest_id desc, c.happened_at desc, c.id desc
+	`.execute(db);
+	const groups = Array.from(
+		Map.groupBy(rows, ({ group_key }) => group_key),
+		([, group]) => ({
+			entries: Array.from(
+				Map.groupBy(group, ({ message }) => message),
+				([, copies]) => historyMessage(copies),
+			),
+		}),
+	);
+	return {
+		groups: groups.slice(0, size),
+		next_page: groups.length > size ? page + 1 : null,
+	};
 }
 
 // The audit insert distinguishes native participation from the copy’s vendor update timestamp.

@@ -9,8 +9,11 @@ import { phoneLabel, withoutRecordCodes } from "./visual-system.ts";
 import {
   contactEmailHref,
   contactPhoneLinks,
+  recordRequestUrl,
   shortNote,
   type VendorConversationEntry,
+  type VendorHistory,
+  validVendorHistory,
   vendorNote,
 } from "./workspace-business-model.ts";
 
@@ -77,6 +80,7 @@ export type VendorSectionRecord = {
   people?: ContactPerson[];
   email?: string | null;
   relationship?: RelationshipStats | null;
+  conversation_history?: VendorHistory;
   offers?: string | null;
   loan_programs?: string[] | null;
   loan_program_details?: LoanProgramDetails | null;
@@ -95,6 +99,7 @@ export type VendorSectionsContext = SectionMoment & {
     filedEmail?: string | null | undefined;
     record: { emailThread?: VendorThread | undefined };
   };
+  fetchRead?: (path: string, init: RequestInit) => Promise<Response>;
   vendorLiveQuery: boolean;
   openingOutreach: { recordId: string } | null;
 };
@@ -435,31 +440,170 @@ function conversationDetails(
   );
 }
 
-export function conversationsHtml(
-  workspace: Pick<VendorSectionsContext, "el" | "view" | "window">,
-  record: VendorSectionRecord,
-) {
-  const { el, view, window } = workspace;
-  const entries = record.relationship?.recent_entries || [];
-  const email = view.filedEmail;
-  const filed = entries.find((entry) => entry.id === email);
-  const linked = email
-    ? el(
+type HistoryContext = Pick<VendorSectionsContext, "el" | "window" | "view" | "fetchRead">;
+
+function emailLink(workspace: HistoryContext, id: string, label: string) {
+  const href = new URL(workspace.window.location.href);
+  href.searchParams.set("email", id);
+  return workspace.el("a", { href: href.pathname + href.search }, label);
+}
+
+function historyRows(workspace: HistoryContext, record: VendorSectionRecord, page: VendorHistory) {
+  const { el, view } = workspace;
+  return page.groups.flatMap(({ entries }) => {
+    const newest = entries[0];
+    if (!newest) return [];
+    const { id, kind, when } = newest;
+    const note = vendorNote(newest.summary);
+    const mail = isEmailActivity(kind);
+    const summary = shortNote(mail ? vendorActivity(record, note) : note);
+    if (!mail)
+      return [
+        el(
+          "li",
+          { "data-vendor-entry": id },
+          el("p", { class: "note-summary" }, summary),
+          activityTime(workspace, when),
+          conversationDetails(workspace, newest, false, note, summary),
+        ),
+      ];
+    const selected = view.filedEmail;
+    const linked = selected && entries.some((entry) => entry.id === selected || entry.open_ids.includes(selected));
+    return [
+      el(
         "li",
-        { "data-vendor-entry": email },
+        { "data-vendor-entry": linked ? selected : id },
         el(
           "details",
-          { class: "record-details", "data-details-key": `entry-${email}` },
+          { class: "record-details", "data-details-key": `entry-${linked ? selected : id}` },
           el(
             "summary",
             null,
-            filed ? vendorActivity(record, vendorNote(filed.summary)) : "Filed email",
-            filed?.when ? [" ", activityTime(workspace, filed.when)] : "",
+            summary || "Email",
+            " · ",
+            activityTime(workspace, when),
+            entries.length > 1 ? ` · ${entries.length} messages` : "",
           ),
-          el("div", { "data-vendor-thread": "" }, vendorEmailThreadHtml(workspace, view.record.emailThread)),
+          linked
+            ? el("div", { "data-vendor-thread": "" }, vendorEmailThreadHtml(workspace, view.record.emailThread))
+            : "",
+          el(
+            "ol",
+            { class: "network-list" },
+            entries.map((entry) =>
+              el(
+                "li",
+                null,
+                el(
+                  "p",
+                  null,
+                  [entry.direction, entry.sender].filter(Boolean).map((part) => `${part} · `),
+                  el("time", { datetime: entry.when }, formatMoment(workspace, entry.when)),
+                ),
+                entry.open_ids.map((openId, index) =>
+                  openId === selected
+                    ? ""
+                    : [" ", emailLink(workspace, openId, index ? "Open another copy" : "Open email")],
+                ),
+              ),
+            ),
+          ),
         ),
-      )
-    : "";
+      ),
+    ];
+  });
+}
+
+function historySection(workspace: HistoryContext, record: VendorSectionRecord, page: VendorHistory) {
+  const { el, fetchRead, view } = workspace;
+  const rows = historyRows(workspace, record, page);
+  const selected = view.filedEmail;
+  const linked =
+    selected && !rows.some((row) => row.dataset.vendorEntry === selected)
+      ? linkedEmailRow(workspace, record, selected)
+      : null;
+  if (rows.length === 0 && !page.next_page && !linked) return "";
+  const list = el("ol", { class: "network-list" }, linked, rows);
+  const more = el("button", { type: "button", class: "action secondary-action" }, "Load more conversations");
+  const notice = el("p", { role: "status" });
+  let next = page.next_page;
+  if (fetchRead)
+    more.addEventListener("click", async () => {
+      if (!next || more.disabled) return;
+      more.disabled = true;
+      notice.textContent = "";
+      const url = new URL(recordRequestUrl("vendors", record.id), workspace.window.location.href);
+      url.searchParams.set("history_page", String(next));
+      try {
+        const response = await fetchRead(url.pathname + url.search, {
+          headers: { accept: "application/json" },
+          cache: "no-store",
+        });
+        if (!response.ok) throw new Error("History read failed");
+        const answer: unknown = await response.json();
+        const history =
+          answer &&
+          typeof answer === "object" &&
+          "record" in answer &&
+          answer.record &&
+          typeof answer.record === "object" &&
+          "conversation_history" in answer.record
+            ? answer.record.conversation_history
+            : null;
+        if (!validVendorHistory(history) || (history.next_page !== null && history.next_page !== next + 1))
+          throw new Error("Invalid history page");
+        const older = historyRows(workspace, record, history);
+        // A directly opened email already has its own reading slot until its page arrives.
+        if (linked && older.some((row) => row.dataset.vendorEntry === selected)) linked.remove();
+        list.append(...older);
+        next = history.next_page;
+        notice.textContent = next ? "Older conversations loaded" : "All conversations loaded";
+        if (!next) {
+          notice.tabIndex = -1;
+          if (more.isConnected) notice.focus();
+          more.remove();
+        }
+      } catch {
+        notice.textContent = "Older conversations couldn’t be loaded. Try again.";
+      } finally {
+        more.disabled = false;
+      }
+    });
+  return el(
+    "section",
+    { class: "record-section record-conversations" },
+    el("h3", null, "Conversations"),
+    list,
+    fetchRead && next ? [more, notice] : "",
+  );
+}
+
+function linkedEmailRow(workspace: HistoryContext, record: VendorSectionRecord, email: string) {
+  const { el, view } = workspace;
+  const filed = record.relationship?.recent_entries?.find((entry) => entry.id === email);
+  const details = el(
+    "details",
+    { class: "record-details", "data-details-key": `entry-${email}` },
+    el(
+      "summary",
+      null,
+      filed ? vendorActivity(record, vendorNote(filed.summary)) : "Filed email",
+      filed?.when ? [" ", activityTime(workspace, filed.when)] : "",
+    ),
+    el("div", { "data-vendor-thread": "" }, vendorEmailThreadHtml(workspace, view.record.emailThread)),
+  );
+  return el("li", { "data-vendor-entry": email }, details);
+}
+
+export function conversationsHtml(
+  workspace: Pick<VendorSectionsContext, "el" | "view" | "window" | "fetchRead">,
+  record: VendorSectionRecord,
+) {
+  const { el, view, window } = workspace;
+  if (record.conversation_history) return historySection(workspace, record, record.conversation_history);
+  const entries = record.relationship?.recent_entries || [];
+  const email = view.filedEmail;
+  const linked = email ? linkedEmailRow(workspace, record, email) : "";
   const recent = entries
     .filter((entry) => entry.id !== email)
     .sort((a, b) => compareInstants(a.when, b.when))

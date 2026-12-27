@@ -21,7 +21,6 @@ import {
   readSavedViews,
   recordRecentSearch,
   renameView,
-  SAVED_VIEW_SENTENCE,
   type SavedView,
   SEARCH_RELATIONS_VERSION,
   SEARCH_STATE_COPY,
@@ -211,9 +210,9 @@ function resultMeta(row: SearchRowWithFields, group: SearchGroup<DisplayRow>) {
     ]);
   }
   const others = row.roles.filter((role) => role !== KIND_LABELS[group.id]).map((role) => `a ${role.toLowerCase()}`);
-  return [others.length ? `Also ${others.join(" and ")}` : "", ...companyNames(row), row.city]
-    .filter(Boolean)
-    .join(" · ");
+  const title = resultName(row, group).trim();
+  const companies = companyNames(row).filter((name) => name.trim() !== title);
+  return [others.length ? `Also ${others.join(" and ")}` : "", ...companies, row.city].filter(Boolean).join(" · ");
 }
 
 function rowField(row: DisplayRow, key: string): unknown {
@@ -1122,8 +1121,6 @@ export function mountSearch({
   );
   renderSavedViews();
   renderRecentSearches();
-  const note = getEl("savedViewNote");
-  if (note) note.textContent = SAVED_VIEW_SENTENCE;
   const typedQuery = getInput("searchQuery")?.value ?? "";
   wire();
   const liveRefresh = mountLiveRefresh({

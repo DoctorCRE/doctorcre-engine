@@ -2,6 +2,8 @@ import { type RawBuilder, sql, type Transaction } from "kysely";
 import {
 	type MeetingQuery,
 	type MeetingView,
+	PARTNERS,
+	type Partner,
 	VENDOR_MEETINGS_SCHEMA,
 	type VendorMeetingCandidate,
 	type VendorMeetingPage,
@@ -222,7 +224,23 @@ async function calendarFor(db: Transaction<DB>, userId: string, now: Date) {
 	const section = meetingsFromSnapshot(snapshot, now) ?? UNAVAILABLE;
 	const { items: _items, ...calendar } = section;
 	const planning = scheduling(snapshot, section, now);
-	return { ...calendar, scheduling: planning };
+	const missing = await attempt(db, () =>
+		db
+			.selectFrom("app_user as u")
+			.leftJoin("calendar_agenda as a", "a.user_id", "u.id")
+			.where("u.is_account_partner", "=", true)
+			.where("u.slug", "in", PARTNERS)
+			.where("a.user_id", "is", null)
+			.select(sql<Partner>`u.slug`.as("partner"))
+			.orderBy("u.slug")
+			.limit(PARTNERS.length)
+			.execute(),
+	);
+	return {
+		...calendar,
+		scheduling: planning,
+		disconnected_partners: missing?.map(({ partner }) => partner) ?? [],
+	};
 }
 
 export async function readVendorMeetings(

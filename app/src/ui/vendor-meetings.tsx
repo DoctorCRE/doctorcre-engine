@@ -36,7 +36,7 @@ function RequestDraft({ draft }: { draft: Extract<MeetingPlanning, { status: "re
   return (
     <>
       <button type="button" className="v2-btn v2-btn--secondary" aria-expanded={open} onClick={() => setOpen(!open)}>
-        Meeting request
+        Ask to meet
       </button>
       {open && (
         <section aria-label="Meeting request draft">
@@ -54,28 +54,35 @@ function RequestDraft({ draft }: { draft: Extract<MeetingPlanning, { status: "re
   );
 }
 
+const meetingDay = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
+function shortDay(value: string) {
+  const instant = Date.parse(value);
+  return Number.isFinite(instant) ? meetingDay.format(instant) : value;
+}
+const territoryLabel = ({ name }: { name: string }) => name.replace(/\?+\s*$/, "").trim();
+
 function PlanningDetails({ row, options }: { row: PlanningPerson; options: Options }) {
   const plan = row.plan;
   if (!plan) return null;
-  const offices = plan.territories.filter(({ has_office }) => has_office).map(({ name }) => name);
-  const remote = plan.territories.filter(({ has_office }) => has_office === false).map(({ name }) => name);
-  const unknown = plan.territories.filter(({ has_office }) => has_office === null).map(({ name }) => name);
+  const offices = plan.territories
+    .filter(({ has_office }) => has_office)
+    .map(territoryLabel)
+    .filter(Boolean);
+  const remote = plan.territories
+    .filter(({ has_office }) => has_office === false)
+    .map(territoryLabel)
+    .filter(Boolean);
+  const unknown = plan.territories
+    .filter(({ has_office }) => has_office === null)
+    .map(territoryLabel)
+    .filter(Boolean);
   const paused = plan.status === "hold" || plan.status === "avoid" || plan.status === "parked";
   const cadence = plan.cadence;
   return (
     <>
-      {offices.length > 0 && <p>Verified office presence · {offices.join(", ")}. Street address unverified.</p>}
-      {plan.territories.length > remote.length && (
-        <p>
-          Service territory ·{" "}
-          {plan.territories
-            .filter(({ has_office }) => has_office !== false)
-            .map(({ name }) => name)
-            .join(", ")}
-        </p>
-      )}
+      {offices.length > 0 && <p>Office in {offices.join(", ")}</p>}
       {remote.length > 0 && <p>Remote — serves {remote.join(", ")}</p>}
-      {unknown.length > 0 && <p>Office unverified · {unknown.join(", ")}</p>}
+      {unknown.length > 0 && <p>{unknown.join(", ")}, office not confirmed</p>}
       {plan.status === "avoid" && <p>Avoid</p>}
       {plan.status === "hold" && <p>Contact on hold</p>}
       {plan.status === "parked" && <p>Parked</p>}
@@ -87,24 +94,20 @@ function PlanningDetails({ row, options }: { row: PlanningPerson; options: Optio
       )}
       {plan.last_contact ? (
         <p>
-          Last {plan.last_contact.kind} · <time dateTime={plan.last_contact.on}>{plan.last_contact.on}</time>
+          Last {plan.last_contact.kind} <time dateTime={plan.last_contact.on}>{shortDay(plan.last_contact.on)}</time>
           {plan.last_contact.summary ? ` · ${plan.last_contact.summary}` : ""}
         </p>
       ) : (
-        <p>No useful contact recorded</p>
+        <p>No contact yet</p>
       )}
       {plan.open_steps.map((step) => (
         <p key={step.id}>
           Open step · {step.what}
-          {step.due_on ? ` · Due ${step.due_on}` : ""}
+          {step.due_on ? ` · Due ${shortDay(step.due_on)}` : ""}
         </p>
       ))}
-      <p>
-        {"repeat" in cadence
-          ? `Cadence · ${cadenceLabels[cadence.repeat]}`
-          : `Default check-in · Every ${cadence.default_days} days`}
-      </p>
-      {!paused && plan.status !== "booked" && plan.quiet_follow_up && <p>Quiet follow-up due</p>}
+      {"repeat" in cadence && <p>Check-in · {cadenceLabels[cadence.repeat]}</p>}
+      {!paused && plan.status !== "booked" && plan.quiet_follow_up && <p>Check-in overdue</p>}
       {plan.suggested_time && <p>Suggested opening · {options.timeLabel(plan.suggested_time)}</p>}
       {plan.status === "ready" && <RequestDraft draft={plan.draft} />}
     </>
@@ -202,7 +205,7 @@ function VendorMeetings({ options }: { options: Options }) {
         )}
         {state.kind === "ready" && (
           <>
-            {state.page.calendar.state === "partial" && (
+            {(state.page.calendar.state === "partial" || state.page.calendar.disconnected_partners.length > 0) && (
               <p role="status" data-calendar-status="partial">
                 <svg
                   className="v2-icon"
@@ -220,7 +223,11 @@ function VendorMeetings({ options }: { options: Options }) {
                   <path d="M12 8v4" />
                   <path d="M12 16h.01" />
                 </svg>
-                Calendar incomplete
+                {state.page.calendar.disconnected_partners.length > 0
+                  ? state.page.calendar.disconnected_partners
+                      .map((partner) => `${partner === "joe" ? "Joe" : "Dell"}'s calendar isn't connected`)
+                      .join(" · ")
+                  : "Some calendar events couldn’t be loaded"}
               </p>
             )}
             {state.page.items.length === 0 && <p>No people need research</p>}

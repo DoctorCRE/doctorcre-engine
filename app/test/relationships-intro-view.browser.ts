@@ -443,9 +443,7 @@ for (const width of [1440, 728, 390])
       await expect(page.getByRole("tab", { name: "Introductions" })).toHaveAttribute("aria-selected", "true");
       await expect(page.locator("#networkSummary")).toHaveText("4 targets");
       await expect(rail(page).getByRole("heading")).toHaveText(["Way in 2", "Someone to ask 1", "No way in yet 1"]);
-      await expect(
-        targetLink(page, /Pediatrics Lead · Joe Avery.*5 people across 2 known firms · 2 with firm/),
-      ).toBeVisible();
+      await expect(targetLink(page, /Pediatrics Lead · Joe Avery.*5 people can introduce you/)).toBeVisible();
       await expect(rail(page).getByRole("button", { name: "To confirm 3" })).toBeVisible();
       await fits(page);
       if (phone) await touchable(rail(page).locator("a, button"));
@@ -458,9 +456,9 @@ for (const width of [1440, 728, 390])
       if (wide) await expect(first).toBeFocused();
       else await expect(headline(page)).toBeFocused();
       await expect(rail(page)).toHaveCount(wide ? 1 : 0);
-      await expect(page.locator("#rmapEvidence")).toHaveCount(wide ? 1 : 0);
+      await expect(page.locator("#rmapEvidence")).toHaveCount(0);
       await expect(page.locator(".rmap-subject")).toHaveText("Example PediatricsLeadFirm unknownOwner Joe");
-      await expect(counts(page)).toHaveText("5 people across 2 known firms · 2 with firm uncertain");
+      await expect(counts(page)).toHaveText("5 people can introduce you");
       await expect(names(page)).toHaveText([
         "Avery Example Example Lending",
         "Blake Example Example Lending",
@@ -558,9 +556,9 @@ for (const width of [1440, 728, 390])
 
     await page.getByRole("button", { name: "Leave out Avery Example" }).click();
     await expect(page.getByRole("heading", { name: "Ways in" })).toBeFocused();
-    await expect(counts(page)).toHaveText("4 people across 2 known firms · 2 with firm uncertain");
+    await expect(counts(page)).toHaveText("4 people can introduce you");
     await page.getByRole("button", { name: "Restore Avery Example" }).click();
-    await expect(counts(page)).toHaveText("5 people across 2 known firms · 2 with firm uncertain");
+    await expect(counts(page)).toHaveText("5 people can introduce you");
 
     await page.getByRole("button", { name: "Who else?" }).click();
     await page.getByRole("checkbox", { name: "Example Lending", exact: true }).check();
@@ -569,7 +567,7 @@ for (const width of [1440, 728, 390])
     await page.screenshot({ path: `${shots}/who-else-${width}.png` });
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: "Who else?" })).toBeFocused();
-    await expect(counts(page)).toHaveText("2 people across 1 known firm · 1 with firm uncertain");
+    await expect(counts(page)).toHaveText("2 people can introduce you");
     await expect(names(page)).toHaveText(["Casey Example Harbor Example Bank", "Drew Example Firm unknown"]);
     await expect(
       page.getByRole("region", { name: "Still open" }).getByRole("button", { name: "Record answer" }),
@@ -603,7 +601,7 @@ for (const width of [1440, 728, 390])
     await expect(page.locator(next)).toBeFocused();
     await page.reload();
     await page.getByRole("button", { name: "Restore all" }).click();
-    await expect(counts(page)).toHaveText("5 people across 2 known firms · 2 with firm uncertain");
+    await expect(counts(page)).toHaveText("5 people can introduce you");
     assert.deepEqual(posts, [], "comparing saves nothing");
   });
 
@@ -676,7 +674,7 @@ for (const width of [1440, 728, 390])
     await expect(moves).toHaveCount(4);
     for (const move of await moves.all()) await expect(move).toBeDisabled();
     await page.getByRole("button", { name: "Leave out Avery Example" }).click();
-    await expect(counts(page)).toHaveText("4 people across 2 known firms · 2 with firm uncertain");
+    await expect(counts(page)).toHaveText("4 people can introduce you");
     await page.locator(`[id="fact-${blake.id}-ask:${id(801)}"]`).click();
     await expect(page.getByRole("button", { name: "Record the answer" })).toBeDisabled();
     if (width !== 1440) {
@@ -768,7 +766,7 @@ test("a direct conversation comes first, and a shared deal is only a question", 
   await expect(page.getByRole("button", { name: "Who else?" })).toHaveCount(0);
   await targetLink(page, /Dental Supply/).click();
   await expect(names(page)).toHaveCount(0);
-  await expect(counts(page)).toHaveText("0 people across 0 known firms");
+  await expect(counts(page)).toHaveText("0 people can introduce you");
   const toAsk = page.locator("#rmapDecision").getByRole("region", { name: "Someone to ask 1" });
   await expect(toAsk).toContainText("Do you know them?");
   await expect(toAsk).not.toContainText("First sentence");

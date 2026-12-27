@@ -307,6 +307,7 @@ type RecordRead<Version> = (
 	stamp: Stamp,
 	viewerId: string | undefined,
 	crossRoles: boolean,
+	historyPage: number | null,
 ) => Promise<object>;
 
 async function record<Version extends string>(
@@ -314,15 +315,27 @@ async function record<Version extends string>(
 	id: string,
 	contracts: readonly Version[],
 	read: RecordRead<Version>,
+	vendor = false,
 ) {
 	if (!UUID.test(id) && !id.startsWith("C-") && !id.startsWith("V-"))
 		return c.json({ error: "not_found" }, 404);
 	return answer(c, (params, viewer) => {
-		checkFields(params, RECORD_FIELDS, viewer);
+		checkFields(
+			params,
+			vendor ? [...RECORD_FIELDS, "history_page"] : RECORD_FIELDS,
+			viewer,
+		);
 		const contract = oneOf(params, "contract", contracts, null);
 		const crossRoles = oneOf(params, "cross_roles", ["true"], null) !== null;
+		const history = params.get("history_page");
+		const historyPage = history === null ? null : Number(history);
+		if (
+			history !== null &&
+			(!/^[1-9][0-9]*$/.test(history) || !Number.isSafeInteger(historyPage))
+		)
+			throw invalid({ parameter: "history_page", reason: "malformed" });
 		return (db, stamp, viewerId) =>
-			read(db, viewer, id, contract, stamp, viewerId, crossRoles);
+			read(db, viewer, id, contract, stamp, viewerId, crossRoles, historyPage);
 	});
 }
 
@@ -340,5 +353,5 @@ directory.get("/vendors", (c) =>
 	}),
 );
 directory.get(`/vendors/:id{(?:${UUID_SEGMENT}|V-[^/]+)}`, (c) =>
-	record(c, c.req.param("id"), VENDOR_DETAIL_CONTRACTS, readNextVendor),
+	record(c, c.req.param("id"), VENDOR_DETAIL_CONTRACTS, readNextVendor, true),
 );

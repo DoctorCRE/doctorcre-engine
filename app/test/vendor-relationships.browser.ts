@@ -16,8 +16,8 @@ const vendorId = "00000000-0000-4000-8000-000000000001";
 const vendorDecision: Decision<RecordBody> = {
   view: "ref",
   subject: { kind: "party", id: vendorId, context: "vendor" },
-  headline: "Referral credit needs confirmation",
-  reason: "Three deals have evidence to confirm.",
+  headline: "No referrals yet",
+  reason: "Did they refer 3 deals?",
   limit: null,
   version: "a".repeat(64),
   facts: [],
@@ -112,8 +112,9 @@ test("a vendor's card counts and draws who they sent us, who we sent them and wh
   const { page, section, reads } = await openCard(t, answer(relationships));
   await section.locator(".vendor-diagram").waitFor();
   const summary = section.getByRole("region", { name: "Relationships" });
-  await summary.getByText("3 deals to confirm", { exact: true }).waitFor({ timeout: 5_000 });
-  assert.equal(await summary.getByText("0 confirmed referrals", { exact: true }).isVisible(), true);
+  await summary.getByText("Did they refer 3 deals?", { exact: true }).waitFor({ timeout: 5_000 });
+  assert.equal(await summary.getByText("No referrals yet", { exact: true }).count(), 1);
+  assert.equal(await summary.getByText("0 confirmed referrals", { exact: true }).count(), 0);
   assert.equal(await section.getByRole("heading", { name: "Introduction history" }).isVisible(), true);
   assert.equal(await section.locator(".vendor-diagram-counts").textContent(), "Sent us 2We sent them 2Chosen 1Knows 1");
   const groups = await section

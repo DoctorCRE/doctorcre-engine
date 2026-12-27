@@ -10,7 +10,7 @@ Scope and saved views apply to the current results. Show the count of visible re
 
 ## Layout
 
-The header says Search. The band below it holds the search field and Search, a filter and count for each kind with matches, and the result count at the right. Recent searches sit under the band. Saved views sit along the foot of the page; they open from an empty search, saving one needs a search to save, and Reset shows only while views exist.
+The header says Search. The band below it holds the search field and Search, a filter and count for each kind with matches, and the result count at the right. Recent searches sit under the band. **Save search** opens the saved searches at the foot of the page. To save one, enter a search and give it a name. Reset appears when saved searches exist.
 
 Results are grouped by kind under quiet headings that stay in view while the list scrolls. Each result shows its name. Details and links to deals appear below the name when available. Straight hairlines separate rows. Hover, selection or keyboard focus hides the hairlines around that row, and selection or keyboard focus draws a rounded ring.
 

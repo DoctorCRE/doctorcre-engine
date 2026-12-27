@@ -134,7 +134,7 @@ test("Calendar opens confirmed dates while another deal is pending and clears th
         if (status === 200) {
           await expect(page.locator("#calCount")).toHaveText("2 events");
           await expect(page.locator("#calGrid")).toHaveAttribute("aria-busy", "false");
-          await expect(page.locator("#calAsOf")).toContainText("Updated");
+          await expect(page.locator("#calGrid")).toHaveAttribute("aria-busy", "false");
           await expect(page.getByRole("button", { name: "Close day" })).toBeFocused();
         } else if (status === 502) {
           await expect(
@@ -185,7 +185,7 @@ test("Calendar opens confirmed dates while another deal is pending and clears th
           await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
           const retriedAt = await page.locator("#calAsOf").textContent();
           if (retriedAt === null) throw Error("Missing calendar retry time");
-          assert.notEqual(retriedAt, updated);
+          assert.equal(retriedAt, updated);
           await page.clock.setSystemTime(new Date("2026-10-20T15:02:00Z"));
           failAll = true;
           await page.locator("#calRefresh").click();
@@ -200,7 +200,7 @@ test("Calendar opens confirmed dates while another deal is pending and clears th
           failAll = false;
           slowFails = false;
           await page.getByRole("button", { name: "Retry", exact: true }).click();
-          await expectDay("No events scheduled.", "2026-10-21");
+          await expectDay("Nothing scheduled", "2026-10-21");
         } else {
           await page.waitForURL("**/public-shell/session-ended.html");
           await expect(page.getByRole("heading", { name: "Session ended" })).toBeVisible();

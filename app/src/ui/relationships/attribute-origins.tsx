@@ -203,13 +203,13 @@ export default function AttributeOrigins({ api, off, refresh, onClose }: Attribu
     setAtEnd(false);
   };
   return (
-    <Sheet title="Attribute origins" onClose={onClose}>
+    <Sheet title="Set who referred each deal" onClose={onClose}>
       <div className="rmap-evidence-detail">
         {!data && !error && <p role="status">Loading…</p>}
         {error && (
           <Block
             state={data ? "stale" : "refused"}
-            title={data ? "This may be out of date" : "Attribute origins didn’t load"}
+            title={data ? "This may be out of date" : "Referral review didn’t load"}
           >
             <p>{error.message}</p>
             <Retry onAgain={() => void refetch()} busy={isFetching} />

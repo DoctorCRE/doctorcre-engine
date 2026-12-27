@@ -143,10 +143,11 @@ test("a dual-role party gets distinct client and vendor answers and full-map vie
 	assert.deepEqual(clientDecision.body.referred_by, providerName);
 	assert.equal(vendorDecision.body.level, 2);
 	assert.equal(vendorDecision.body.owner, "dell");
-	assert.match(vendorDecision.headline, /0 credited referrals/);
-	assert.match(vendorDecision.reason, /0 deals to confirm/);
-	assert.match(vendorDecision.reason, /Lender on 1 active deal\./);
-	assert.match(vendorDecision.reason, /Review the relationship/);
+	assert.equal(vendorDecision.headline, "No referrals yet");
+	assert.equal(
+		vendorDecision.reason,
+		"On 1 active deal. Review the relationship",
+	);
 	assert.notEqual(clientDecision.version, vendorDecision.version);
 });
 
@@ -208,6 +209,36 @@ test("a lead shows its best way in, the same for both partners, and offers no as
 	});
 });
 
+test("a vendor’s unanswered referrals are counted across deals", async () => {
+	for (const [to_confirm, question] of [
+		[1, "Did they refer 1 deal?"],
+		[2, "Did they refer 2 deals?"],
+	] as const) {
+		const result = await nextPartnerRead(readerUrl, "joe", (tx) =>
+			readRecordDecision(
+				tx,
+				{ kind: "party", id: dual, context: "vendor" },
+				{
+					readSeats: async () => [],
+					readOrigins: async () => [],
+					readOriginCounts: async () => ({
+						total: 4,
+						resolved: 0,
+						answered: 1,
+						credited: 0,
+						to_confirm,
+					}),
+				},
+			),
+		);
+		const answer = decisionSchema.parse(result);
+		assert.equal(
+			answer.reason,
+			`On 1 active deal. ${question} Review the relationship`,
+		);
+	}
+});
+
 test("record decisions consume origin and seat readers and keep the origin command version", async () => {
 	const readers = {
 		readSeats: async (_tx: unknown, deals: readonly string[]) =>
@@ -252,7 +283,7 @@ test("record decisions consume origin and seat readers and keep the origin comma
 	});
 	assert.equal(vendorAnswer.body.context, "vendor");
 	assert.deepEqual(vendorAnswer.body.credit, { credited: 0, to_confirm: 3 });
-	assert.match(vendorAnswer.reason, /3 deals to confirm/);
+	assert.match(vendorAnswer.reason, /Did they refer 3 deals\?/);
 
 	const dealAnswer = await decision({
 		kind: "deal",

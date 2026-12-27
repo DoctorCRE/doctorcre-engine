@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { z } from "zod";
 import { nextPartnerRead } from "../next-connection.ts";
 import { readSharedNextNetwork } from "../relationships/next-network.ts";
 import { isArguments } from "../save-door.ts";
@@ -733,4 +734,102 @@ test("vendor touches require a unique address and mail in the viewer's mailbox",
 		(await get(`/${vendor}/emails/${outbound}`, "dell")).status,
 		404,
 	);
+});
+
+test("vendor conversation pages keep real threads whole and retain the readable imported copy", async () => {
+	const vendor = id(350);
+	const [original, copy, reply, unrelated, privateMail] = [
+		351, 352, 353, 354, 355,
+	].map(id);
+	await door.db.query(`
+		begin; select set_config('engine.job', 'old_system', true);
+		insert into party (id, kind, name) values ('${vendor}', 'person', 'Example History Vendor');
+		insert into party_role (party_id, role) values ('${vendor}', 'vendor');
+		insert into activity (id, kind, happened_at, from_party_id) values
+			('${original}', 'email', '2026-09-03 13:00Z', '${vendor}'),
+			('${copy}', 'email', '2026-09-03 13:00Z', '${vendor}'),
+			('${reply}', 'email', '2026-09-04 13:00Z', '${joe}'),
+			('${unrelated}', 'email', '2026-09-03 13:00Z', '${vendor}'),
+			('${privateMail}', 'email', '2026-09-04 14:00Z', '${dell}');
+		insert into activity_about (activity_id, party_id) select id, '${vendor}' from activity where id in ('${original}', '${copy}', '${reply}', '${unrelated}', '${privateMail}');
+		select set_config('engine.job', 'mail_capture', true);
+		insert into email (activity_id, sender, subject, body, conversation_id, message_id, imported) values
+			('${original}', 'fixture@example.test', 'Example subject', '', 'example-thread', '<example-original@example.test>', false),
+			('${copy}', 'fixture@example.test', 'Example subject', 'Readable copy', null, null, true),
+			('${reply}', 'partner@example.test', 'Example subject', 'Reply text', 'example-thread', '<example-reply@example.test>', false),
+			('${unrelated}', 'another@example.test', 'Example subject', 'Unrelated text', 'other-thread', '<example-other@example.test>', false),
+			('${privateMail}', 'private@example.test', 'Filed private subject', 'Private body', 'example-thread', '<example-private@example.test>', false);
+		insert into email_mailbox (activity_id, user_id) values
+			('${original}', '${joe}'), ('${copy}', '${joe}'), ('${reply}', '${joe}'),
+			('${unrelated}', '${joe}'), ('${privateMail}', '${dell}');
+		select set_config('engine.job', 'old_system', true);
+		insert into activity (kind, happened_at, from_party_id, summary)
+			select 'note', '2026-09-01T13:00:00Z'::timestamptz - n * interval '1 day', '${vendor}', 'Example note ' || n
+			from generate_series(1, 20) n;
+		commit;
+	`);
+	const read = async (page: number) => {
+		const response = await get(
+			`/${vendor}?contract=vendor-directory.v2&history_page=${page}`,
+		);
+		assert.equal(response.status, 200);
+		return z
+			.object({
+				record: z.object({
+					conversation_history: z.object({
+						groups: z.array(
+							z.object({
+								entries: z.array(
+									z.object({
+										id: z.string(),
+										summary: z.string(),
+										sender: z.string().nullable(),
+										direction: z.string().nullable(),
+									}),
+								),
+							}),
+						),
+						next_page: z.number().nullable(),
+					}),
+				}),
+			})
+			.parse(await response.json()).record.conversation_history;
+	};
+	const first = await read(1);
+	assert.equal(first.groups.length, 20);
+	assert.equal(first.next_page, 2);
+	assert.partialDeepStrictEqual(first.groups.slice(0, 3), [
+		{ entries: [{ id: privateMail, sender: null, direction: null }] },
+		{
+			entries: [
+				{ id: reply, sender: "partner@example.test", direction: "Sent" },
+			],
+		},
+		{
+			entries: [
+				{
+					id: unrelated,
+					sender: "another@example.test",
+					direction: "Received",
+				},
+			],
+		},
+	]);
+	assert.deepEqual(
+		first.groups[1]?.entries.map((entry) => entry.id),
+		[reply, copy],
+	);
+	const thread = await get(`/${vendor}/emails/${copy}`);
+	assert.equal(thread.status, 200);
+	assert.match(await thread.text(), /Readable copy/);
+	const inaccessible = await get(`/${vendor}/emails/${privateMail}`);
+	assert.equal(inaccessible.status, 200);
+	assert.doesNotMatch(await inaccessible.text(), /Private body/);
+	const second = await read(2);
+	assert.deepEqual(
+		second.groups.map((group) => group.entries[0]?.summary),
+		["Example note 18", "Example note 19", "Example note 20"],
+	);
+	assert.equal(second.next_page, null);
+	assert.equal((await get(`/${vendor}?history_page=-1`)).status, 400);
 });

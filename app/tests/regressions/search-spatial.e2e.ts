@@ -68,10 +68,16 @@ async function prepare(app: App, browser: Browser, state: State) {
 
 async function openSearch(app: App, browser: Browser, state: State) {
   await app.open(state.path);
-  await expect(browser.locator("#savedViewNote")).toHaveText("Saved on this device");
+  await expect(browser.locator("details[data-search=views] > summary")).toHaveText("Save search");
   if (state.answer) await expect(browser.locator(".search-row").first()).toBeVisible();
   if (state.refuse) await expect(browser.locator('#searchState[data-state="refused"] a')).toBeVisible();
   if (state.recents) await expect(browser.locator("#recentSearches .chip").first()).toBeVisible();
+  await settled(browser);
+}
+
+async function openSavedSearch(browser: Browser) {
+  await browser.locator("details[data-search=views] > summary").click();
+  await expect(browser.locator("details[data-search=views][open]")).toBeVisible();
   await settled(browser);
 }
 
@@ -86,6 +92,7 @@ for (const [name, state] of Object.entries(states))
     for (const viewport of computerSizes) {
       await browser.setViewport(viewport);
       await openSearch(app, browser, state);
+      if (state.views) await openSavedSearch(browser);
       const fit = await searchFit(browser);
       const report = `${name} ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
       expect(fit.page, report).toBeLessThanOrEqual(0);
@@ -193,6 +200,7 @@ test("Search opens saved views from an empty search", {
   await prepare(app, browser, state);
   await openSearch(app, browser, state);
   await expect(browser.locator('[data-search="views"]')).toBeVisible();
+  await openSavedSearch(browser);
   await expect(browser.locator("#saveViewName")).toBeHidden();
   await expect(browser.locator("#saveViewButton")).toBeHidden();
   await browser.locator("#resetViewsButton").click();
@@ -212,6 +220,7 @@ test("Search reads top to bottom on a phone and a small touch screen", {
     await browser.setViewport(viewport);
     await openSearch(app, browser, state);
     await coarsePointer(browser);
+    await openSavedSearch(browser);
     const { measured, ...phone } = await searchPhone(browser);
     const report = `${viewport.width}x${viewport.height}: ${JSON.stringify(phone)}`;
     expect(phone.sideways, report).toBeLessThanOrEqual(0);
@@ -269,6 +278,7 @@ for (const [theme, assist] of [
       },
       [theme, assist] as const,
     );
+    await openSavedSearch(browser);
     await browser.locator("#searchQuery").focus();
     await settled(browser);
     const { text, marks, measured, unpainted } = await searchContrast(browser);
@@ -411,7 +421,8 @@ function searchPhone(browser: Browser) {
     });
     const scope = document.getElementById("searchChips");
     const targets = [
-      ...(page?.querySelectorAll("input, button, .chip, .search-row, .search-deal-links a, .search-state a") ?? []),
+      ...(page?.querySelectorAll("input, button, summary, .chip, .search-row, .search-deal-links a, .search-state a") ??
+        []),
     ].filter((node) => visible(node) && !node.closest(".sr-only"));
     return {
       sideways: document.documentElement.scrollWidth - innerWidth,

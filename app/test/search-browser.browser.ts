@@ -93,6 +93,7 @@ test("S2 saved search stays under the keyboard while its results update", async 
           assert.ok(
             title.y < required(await page.getByRole("searchbox", { name: "Name, email or domain" }).boundingBox()).y,
           );
+          await page.locator("details[data-search=views] > summary").click();
           const saved = page.getByRole("link", { name, exact: true });
           await saved.waitFor({ state: "visible" });
           await saved.focus();
@@ -151,6 +152,7 @@ for (const answer of ["Demo renamed", null]) {
     );
     await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
     await page.goto(`${server.origin}/search?mode=fixture&q=Demo`);
+    await page.locator("details[data-search=views] > summary").click();
     const rename = page.locator('[data-rename="Demo saved search"]');
     await rename.focus();
     page.once("dialog", (dialog) => (answer === null ? dialog.dismiss() : dialog.accept(answer)));
@@ -190,6 +192,7 @@ test("Search Rename keeps duplicate names and queries consistent without replaci
   );
   await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
   await page.goto(`${server.origin}/search?mode=fixture&q=Demo`);
+  await page.locator("details[data-search=views] > summary").click();
   for (const name of ["Second", `Shared 'name' <&>`]) {
     page.once("dialog", (dialog) => dialog.accept(name));
     await page.locator("[data-rename]").first().focus();
@@ -418,6 +421,7 @@ test("Global Search shows openable records with one count in both themes", async
         await t.test("opens scopes saved by the prior app", async () => {
           await page.goto(searchUrl);
           const results = page.locator("#searchResults");
+          await page.locator("details[data-search=views] > summary").click();
           await page.locator('[data-view="Linked deals"]').click();
           const linkedDeal = results.getByRole("link", { name: `${deal.name} · ${deal.ref}`, exact: true });
           await linkedDeal.waitFor();
@@ -427,6 +431,7 @@ test("Global Search shows openable records with one count in both themes", async
           savedAddress.searchParams.set("mode", "live");
           await page.goto(savedAddress.href);
           await linkedDeal.waitFor();
+          await page.locator("details[data-search=views] > summary").click();
           await page.locator('[data-view="Connections"]').click();
           await results.getByRole("link", { name: required(parties[2]).name, exact: true }).waitFor();
           assert.equal(await results.getByRole("heading", { name: deal.name, exact: true }).count(), 0);
@@ -734,7 +739,7 @@ test("Back restores a typed search and scope, and clearing removes it", async (t
   });
   await page.goto(`${server.origin}/search?mode=fixture`);
   releaseSeed();
-  await page.getByText("Saved on this device").waitFor({ state: "attached" });
+  await page.getByText("Save search", { exact: true }).waitFor({ state: "attached" });
   await page.locator("#searchQuery").fill("Demo");
   await page.locator("#searchResults a").first().waitFor();
   assert.equal(new URL(page.url()).searchParams.get("q"), "Demo");
@@ -1100,8 +1105,10 @@ test("Search holds still on a computer: one title, one-line rows, results scroll
   await page.locator(".search-row").last().scrollIntoViewIfNeeded();
   assert.equal(await page.evaluate(() => document.scrollingElement?.scrollTop), 0);
   assert.deepEqual(await page.locator("#searchQuery").boundingBox(), box, "the search box stays put");
-  assert.ok(await page.locator("#saveViewButton").isVisible());
-  assert.ok(required(await page.locator("#saveViewButton").boundingBox()).y + 32 <= 640);
+  const saveSearch = page.locator("details[data-search=views] > summary");
+  assert.ok(await saveSearch.isVisible());
+  assert.ok(required(await saveSearch.boundingBox()).y + 32 <= 640);
+  assert.equal(await page.locator("#saveViewButton").isVisible(), false);
 });
 
 test("older Client and Vendor links open the card at its current address", async (t) => {
@@ -1753,12 +1760,7 @@ test("Search reading pane frames facts and linked deals, contextualizes Ask Doc,
     const ask = must(document.querySelector("#searchPane form a"), "Ask Doc");
     const open = must(document.querySelector("#searchPane .v2-pane-band a"), "Open");
     const eyebrowInBand = Boolean(document.querySelector("#searchPane .v2-pane-band > .v2-pane-eyebrow"));
-    const note = must(document.getElementById("savedViewNote"), "the saved view note").getBoundingClientRect();
-    const saveInput = must(document.getElementById("saveViewName"), "the view name").getBoundingClientRect();
-    const saveBtn = must(document.getElementById("saveViewButton"), "Save this view").getBoundingClientRect();
-    const askRect = ask.getBoundingClientRect();
-    const queryBorder = getComputedStyle(must(document.getElementById("searchQuery"), "the search box")).borderTopColor;
-    const saveBorder = getComputedStyle(must(document.getElementById("saveViewName"), "the view name")).borderTopColor;
+    const save = must(document.querySelector<HTMLDetailsElement>("details[data-search=views]"), "save search");
     const warmShadow = getComputedStyle(row).boxShadow;
     document.documentElement.dataset.colorAssist = "on";
     const assistShadow = getComputedStyle(row).boxShadow;
@@ -1775,9 +1777,7 @@ test("Search reading pane frames facts and linked deals, contextualizes Ask Doc,
       askHasIcon: Boolean(ask.querySelector(".v2-icon")),
       openHasIcon: Boolean(open.querySelector(".v2-icon")),
       eyebrowInBand,
-      saveRightAligned: saveInput.left > note.right + 200,
-      rightEdgeDelta: Math.abs(askRect.right - saveBtn.right),
-      restBorderMatches: queryBorder === saveBorder,
+      saveStartsClosed: !save.open,
     };
   });
   assert.notEqual(dealStyle.rowBg, "rgba(0, 0, 0, 0)");
@@ -1791,12 +1791,7 @@ test("Search reading pane frames facts and linked deals, contextualizes Ask Doc,
   assert.equal(dealStyle.askHasIcon, true);
   assert.equal(dealStyle.openHasIcon, true);
   assert.equal(dealStyle.eyebrowInBand, true);
-  assert.equal(dealStyle.saveRightAligned, true);
-  assert.ok(
-    dealStyle.rightEdgeDelta <= 1,
-    `Ask Doc and Save this view share one right edge (${dealStyle.rightEdgeDelta}px)`,
-  );
-  assert.equal(dealStyle.restBorderMatches, true);
+  assert.equal(dealStyle.saveStartsClosed, true);
 
   const chip = page.locator("#searchChips [data-chip]").first();
   await chip.hover();

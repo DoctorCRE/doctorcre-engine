@@ -18,7 +18,7 @@ for (const path of ["/vendors", "/vendors?view=suggested"]) {
     const { page, section, requests } = await setup(t, 1440, path);
     assert.equal(requests[0]?.view, "research");
     assert.equal(await section.getByRole("tab", { name: "Suggested", exact: true }).count(), 0);
-    await section.getByText("A verified office is needed", { exact: true }).waitFor();
+    await section.getByText("Add their office", { exact: true }).waitFor();
     await section.getByRole("link", { name: "Ada Synthetic" }).click();
     await page.getByRole("complementary").getByRole("heading", { name: "Demo Partner 01", exact: true }).waitFor();
   });
@@ -64,7 +64,7 @@ test("Unavailable calendar keeps Research rows and retries in place", async (t) 
   await page.getByRole("button", { name: "People worth meeting", exact: true }).click();
   const section = page.getByRole("region", { name: "People worth meeting" });
   await section.getByText("Ada Synthetic", { exact: true }).waitFor({ timeout: 5000 });
-  assert.equal(await section.getByText("A verified office is needed", { exact: true }).count(), 1);
+  assert.equal(await section.getByText("Add their office", { exact: true }).count(), 1);
   assert.equal(await section.getByRole("alert").textContent({ timeout: 1000 }), "Calendar unavailable.");
   await section.getByRole("button", { name: "Retry calendar" }).click();
   await section.getByRole("heading", { name: "Possible meetings" }).waitFor();
@@ -197,10 +197,10 @@ for (const width of [320, 390, 1440])
     await section.getByText("Remote — serves Example Coast", { exact: true }).first().waitFor({ timeout: 3000 });
     assert.equal(await section.locator("[data-meeting-office]").count(), 0);
     assert.equal(await section.getByText(/Example visit/).count(), 1);
-    assert.equal(await section.getByText("Quiet follow-up due", { exact: true }).count(), 1);
+    assert.equal(await section.getByText("Check-in overdue", { exact: true }).count(), 1);
     assert.equal(await section.getByText("Avoid", { exact: true }).count(), 1);
     assert.equal(await section.getByText("Contact on hold", { exact: true }).count(), 1);
-    const request = section.getByRole("button", { name: "Meeting request", exact: true });
+    const request = section.getByRole("button", { name: "Ask to meet", exact: true });
     assert.equal(await request.count(), 1);
     const writes: string[] = [];
     page.on("request", (req) => {
@@ -268,7 +268,7 @@ test("pagination is query-bound when a new search retires the pending page", asy
   assert.equal(request.postDataJSON()?.params?.arguments?.cursor, paginated.research.next_cursor);
   setMode("ready");
   await section.getByRole("searchbox").fill("");
-  await section.getByText("A verified office is needed", { exact: true }).waitFor();
+  await section.getByText("Add their office", { exact: true }).waitFor();
   assert.equal(requests.at(-1)?.cursor, undefined);
   release();
   setMode("page");
@@ -277,7 +277,7 @@ test("pagination is query-bound when a new search retires the pending page", asy
   await section.getByRole("button", { name: "First page" }).waitFor();
   setMode("ready");
   await section.getByRole("searchbox").fill("new");
-  await section.getByText("A verified office is needed", { exact: true }).waitFor();
+  await section.getByText("Add their office", { exact: true }).waitFor();
   assert.equal(requests.at(-1)?.cursor, undefined);
 });
 test("session retirement erases results and ignores pending responses", async (t) => {
@@ -352,7 +352,7 @@ test("query changes retire successful and failed late reads even when the adapte
   }, recording);
   assert.equal(await panel.evaluate((view) => view.started(0)), 1);
   const search = page.getByRole("searchbox");
-  const result = page.getByText("A verified office is needed", { exact: true });
+  const result = page.getByText("Add their office", { exact: true });
   await search.fill("new");
   assert.equal(await panel.evaluate((view) => view.started(1)), 2);
   await panel.evaluate((view) => view.finish(1, false));
@@ -394,9 +394,10 @@ for (const mode of ["ready", "empty", "fail"])
     assert.equal(await section.count(), 0);
   });
 
-test("possible meetings show Central times and a short partial-calendar warning", async (t) => {
+test("possible meetings show Central times and name the disconnected partner", async (t) => {
   const { page, section } = await setup(t);
   const ready = JSON.parse(await readFile(new URL("./fixtures/vendor-meetings/ready.json", import.meta.url), "utf8"));
+  ready.research.calendar.disconnected_partners = ["dell"];
   await page.route("**/mcp", (route) => {
     const request = route.request().postDataJSON();
     return route.fulfill({
@@ -419,7 +420,7 @@ test("possible meetings show Central times and a short partial-calendar warning"
   await section.getByRole("searchbox").fill("meeting");
   await section.getByText("Synthetic office visit", { exact: false }).waitFor();
   assert.deepEqual(await section.locator("h3 + ul time").allTextContents(), ["Nov 10, 2026, 6:50 PM", "7:50 PM"]);
-  assert.equal(await section.getByText("Calendar incomplete", { exact: true }).count(), 1);
+  assert.equal(await section.getByText("Dell's calendar isn't connected", { exact: true }).count(), 1);
   await page.setViewportSize({ width: 390, height: 844 });
   const order = await section.locator(".vendor-meetings-list > li").evaluateAll((rows) =>
     rows
@@ -438,12 +439,12 @@ test("the Categories tab restores the tiles and People worth meeting keeps its s
   const { page, section } = await setup(t, 390);
   const search = section.getByRole("searchbox");
   await search.fill("Ada");
-  await section.getByText("A verified office is needed", { exact: true }).waitFor();
+  await section.getByText("Add their office", { exact: true }).waitFor();
   await page.locator(".v2-tab", { hasText: /^Categories$/ }).click();
   await page.locator('#vendorTiles [data-tile="all"]').waitFor();
   assert.equal(await section.isVisible(), false);
   await page.getByRole("button", { name: "People worth meeting", exact: true }).focus();
   await page.keyboard.press("Enter");
-  await section.getByText("A verified office is needed", { exact: true }).waitFor();
+  await section.getByText("Add their office", { exact: true }).waitFor();
   assert.equal(await search.inputValue(), "Ada");
 });

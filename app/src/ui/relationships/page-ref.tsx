@@ -39,7 +39,7 @@ function OriginsLeft({ api, onOpen }: { api: PageProps["api"]; onOpen: () => voi
       aria-haspopup="dialog"
       onClick={onOpen}
     >
-      Attribute origins {data && <span className="v2-count">{data.remaining}</span>}
+      Set who referred each deal {data && <span className="v2-count">{data.remaining}</span>}
     </button>
   );
 }

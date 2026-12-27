@@ -235,7 +235,7 @@ export function SeatLink({
       <span>
         {SERVICES[seat.service]} · {marketOf(seat)}
       </span>
-      <span>{stateOf(seat)}</span>
+      {seat.state !== "open" && <span>{stateOf(seat)}</span>}
       <span>{[dueOf(seat), seat.owner && PARTNERS[seat.owner]].filter(Boolean).join(" · ")}</span>
     </RowLink>
   );

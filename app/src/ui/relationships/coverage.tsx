@@ -10,8 +10,6 @@ import { ClearFilters } from "./rail.tsx";
 type AffectedSeat = CoverageImpact["deals"][number];
 type Toggle = (kind: keyof Exclusions, one: Named) => void;
 
-const STATUSES: Readonly<Record<AffectedSeat["status"], string>> = { lost: "Lost", already_empty: "Already empty" };
-
 function LeftOut({
   excluded,
   names,
@@ -52,7 +50,7 @@ function LeftOut({
 }
 
 function FirmRow({ row, out, onToggle }: { row: CoverageFirmRow; out: boolean; onToggle: () => void }) {
-  const { firm, seats_dependent, seats_lost_if_excluded } = row;
+  const { firm, seats_dependent, seats_lost_if_excluded, deals_dependent, deals_lost_if_excluded } = row;
   const action = out ? "Restore" : "Exclude";
   return (
     <li className="rmap-candidate">
@@ -69,7 +67,8 @@ function FirmRow({ row, out, onToggle }: { row: CoverageFirmRow; out: boolean; o
         {action}
       </button>
       <p>
-        {counted(seats_dependent, "seat")} with a name here · {seats_lost_if_excluded} lost without this firm
+        On {deals_dependent === undefined ? counted(seats_dependent, "seat") : counted(deals_dependent, "deal")} · only
+        option on {deals_lost_if_excluded ?? seats_lost_if_excluded}
       </p>
     </li>
   );
@@ -94,10 +93,12 @@ function AffectedSeats({
             >
               <strong>{deal.name}</strong>
               <span>
-                {STATUSES[status]} · {SERVICES[service]} · {marketOf({ market, imported_place })}
+                {status === "lost" && "Lost · "}
+                {SERVICES[service]} · {marketOf({ market, imported_place })}
               </span>
               <span>
-                {client?.name ?? "client unknown"} · {due_on ? `Due ${day(due_on)}` : "No due date"}
+                {client?.name ?? "client unknown"}
+                {due_on && ` · Due ${day(due_on)}`}
               </span>
             </a>
           </li>
@@ -150,7 +151,7 @@ export default function Coverage({ api, filters, excluded, onExclude, hrefOf, on
       <h2 id={HEADLINE} tabIndex={-1}>
         Coverage
       </h2>
-      <p>Leave out a firm to see which seats lose their last eligible name. Nothing is saved.</p>
+      <p>Pick a firm to see where you would have nobody else.</p>
       {narrowed && (
         <LeftOut
           excluded={excluded}

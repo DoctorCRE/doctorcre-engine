@@ -440,7 +440,8 @@ export function recordRequestUrl(
         ? "v2"
         : "v1";
   const cross = crossRoles ? "&cross_roles=true" : "";
-  return `${API_PREFIX}${dataset}/${id}?contract=vendor-directory.${version}${cross}`;
+  const history = dataset === "vendors" ? "&history_page=1" : "";
+  return `${API_PREFIX}${dataset}/${id}?contract=vendor-directory.${version}${cross}${history}`;
 }
 
 const CROSS_ROLE = {
@@ -1316,6 +1317,51 @@ const validCrossRoleFlags = (record: Record<string, unknown>): boolean =>
   (record.also_vendor === undefined || typeof record.also_vendor === "boolean") &&
   (record.also_client === undefined || typeof record.also_client === "boolean");
 
+type VendorHistoryEntry = {
+  id: string;
+  kind: string;
+  when: string;
+  summary: string;
+  detail: string | null;
+  sender: string | null;
+  direction: "Sent" | "Received" | null;
+  open_ids: readonly string[];
+};
+export type VendorHistory = {
+  groups: readonly { entries: readonly VendorHistoryEntry[] }[];
+  next_page: number | null;
+};
+export function validVendorHistory(history: unknown): history is VendorHistory {
+  const text = (value: unknown) => value === null || typeof value === "string";
+  const activityId = (value: unknown) => typeof value === "string" && UUID.test(value);
+  return (
+    isRecord(history) &&
+    (history.next_page === null || (counted(history.next_page) && history.next_page > 1)) &&
+    Array.isArray(history.groups) &&
+    history.groups.length <= 20 &&
+    history.groups.every(
+      (group) =>
+        isRecord(group) &&
+        Array.isArray(group.entries) &&
+        group.entries.length > 0 &&
+        group.entries.every(
+          (entry) =>
+            isRecord(entry) &&
+            activityId(entry.id) &&
+            typeof entry.kind === "string" &&
+            typeof entry.summary === "string" &&
+            typeof entry.when === "string" &&
+            Number.isFinite(parseTimestamp(entry.when)) &&
+            text(entry.detail) &&
+            text(entry.sender) &&
+            (entry.direction === null || entry.direction === "Sent" || entry.direction === "Received") &&
+            Array.isArray(entry.open_ids) &&
+            entry.open_ids.every(activityId),
+        ),
+    )
+  );
+}
+
 function validRecordBody(
   record: unknown,
   dataset: DirectoryDataset,
@@ -1323,7 +1369,7 @@ function validRecordBody(
 ): record is Record<string, unknown> & { id: string } {
   const { required, optional } = DIRECTORY_RECORD_KEYS[withPeople ? "vendorsWithPeople" : dataset];
   if (
-    !extendedKeys(record, required, optional) ||
+    !extendedKeys(record, required, dataset === "vendors" ? [...optional, "conversation_history"] : optional) ||
     typeof record.id !== "string" ||
     !UUID.test(record.id) ||
     !clientTileKeysValid(record)
@@ -1348,6 +1394,7 @@ function validRecordBody(
     !validCrossRoleFlags(record) ||
     !validLoanProgramDetails(record.loan_program_details) ||
     !validClientNeeds(record.client_needs) ||
+    (record.conversation_history !== undefined && !validVendorHistory(record.conversation_history)) ||
     !activeDealsValid(record.active_deals) ||
     (withPeople && !peopleValid(record.people)) ||
     directoryName(record) === null ||

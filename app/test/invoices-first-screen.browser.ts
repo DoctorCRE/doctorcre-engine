@@ -530,11 +530,7 @@ test("Invoices at 390x844 puts a two-by-two aging grid above the tabs and opens 
   assert.equal(await page.getByRole("button", { name: "Filter", exact: true }).count(), 1);
   assert.equal(await page.locator('#invoiceCount[aria-live="polite"]').isVisible(), true);
   const layout = await measure(page);
-  const order = await page.locator("#invoiceOrder").evaluate((node) => ({
-    height: node.getBoundingClientRect().height,
-    line: parseFloat(getComputedStyle(node).lineHeight),
-  }));
-  assert.equal(order.height, order.line, "the order note takes one line on a phone");
+  assert.equal(await page.locator("#invoiceOrder").count(), 0);
   assert.ok(layout.firstRow.top <= 412, `first row starts at ${layout.firstRow.top}px`);
   await page.locator('#invoiceTabs [data-status="unpaid"]').click();
   const clearBox = await page.getByRole("button", { name: "Clear", exact: true }).boundingBox();

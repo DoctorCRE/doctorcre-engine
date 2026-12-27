@@ -88,6 +88,7 @@ type Answer = {
 	calendar: {
 		state: string;
 		reason?: string;
+		disconnected_partners: string[];
 		scheduling: { state: string; reason?: string };
 	};
 };
@@ -128,12 +129,14 @@ test("vendor meetings match exact attendee and organizer emails in the signed-in
 	const missing = await ready(await meetings("?q=Pat"));
 	assert.deepEqual(people(missing), [["Pat Example", ["verified_office"], []]]);
 	assert.equal(missing.calendar.state, "unavailable");
+	assert.deepEqual(missing.calendar.disconnected_partners, ["joe"]);
 	assert.equal(missing.calendar.reason, "source_unavailable");
 	assert.equal(missing.calendar.scheduling.reason, "source_unavailable");
 
 	await publish("joe", own);
 	const page = await ready(await meetings());
 	assert.equal(page.view, "research");
+	assert.deepEqual(page.calendar.disconnected_partners, []);
 	assert.deepEqual(people(page), [
 		[
 			"Pat Example",

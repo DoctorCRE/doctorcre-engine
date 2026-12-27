@@ -18,10 +18,12 @@ test("V2-A01: Global Search returns results for a synthetic record term", async 
 
 test("Search saves and resets a browser-local view", async ({ page }) => {
   await page.goto("/search?q=Synthetic");
-  await page.getByRole("textbox", { name: "Name for this view", exact: true }).fill("V2 staging view");
-  await page.getByRole("button", { name: "Save this view", exact: true }).click();
+  await page.locator("details[data-search=views] > summary").click();
+  await page.getByRole("textbox", { name: "Search name", exact: true }).fill("V2 staging view");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.locator("#savedViewList")).toContainText("V2 staging view");
   await page.reload();
+  await page.locator("details[data-search=views] > summary").click();
   await expect(page.locator("#savedViewList")).toContainText("V2 staging view");
   await page.getByRole("button", { name: "Reset", exact: true }).click();
   await expect(page.locator("#savedViewList")).not.toContainText("V2 staging view");

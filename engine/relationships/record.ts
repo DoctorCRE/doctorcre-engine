@@ -186,7 +186,7 @@ async function clientDecision(
 		seatMove(seat) ??
 		(origin?.kind === "unanswered"
 			? `Confirm how ${origin.deal.name} started.`
-			: "Open the full map to review the client’s deal team.");
+			: "");
 	return decision(
 		subject,
 		{
@@ -221,27 +221,15 @@ async function partyRole(db: Transaction<DB>, subject: PartySubject) {
 		.executeTakeFirstOrThrow();
 }
 
-async function vendorServices(db: Transaction<DB>, id: string) {
-	const { rows } = await sql<{ label: string; active: number }>`
-		select r.label, count(service.deal_id)::int as active
-		from (
-			select party_id, role, null::uuid as deal_id from party_role
-			union all
-			select dp.party_id, dp.role, dp.deal_id from deal_party dp
-			join deal_state ds on ds.deal_id = dp.deal_id and ds.cohort = 'open' and not ds.parked
-		) service
-		join role r on r.slug = service.role and r.category_of = 'vendor'
-		where service.party_id = ${id}
-		group by r.slug, r.label
-		order by r.label, r.slug
+async function activeVendorDeals(db: Transaction<DB>, id: string) {
+	const { rows } = await sql<{ active: number }>`
+		select count(distinct dp.deal_id)::int as active
+		from deal_party dp
+		join deal_state ds on ds.deal_id = dp.deal_id and ds.cohort = 'open' and not ds.parked
+		join role r on r.slug = dp.role
+		where dp.party_id = ${id} and r.category_of = 'vendor'
 	`.execute(db);
-	return rows
-		.map(({ label, active }) =>
-			active
-				? `${label} on ${active} active ${active === 1 ? "deal" : "deals"}`
-				: label,
-		)
-		.join(", ");
+	return rows[0]?.active ?? 0;
 }
 
 async function vendorDecision(
@@ -249,24 +237,27 @@ async function vendorDecision(
 	subject: PartySubject,
 	readers: Readers,
 ) {
-	const [{ level, owner }, { credited, to_confirm }, contact, services, move] =
+	const [{ level, owner }, { credited, to_confirm }, contact, active, move] =
 		await Promise.all([
 			partyRole(db, subject),
 			readers.readOriginCounts(db, subject.id),
 			readLastContact(db, subject.id),
-			vendorServices(db, subject.id),
+			activeVendorDeals(db, subject.id),
 			openMove(db, subject),
 		]);
-	const confirmed = `${credited} credited ${credited === 1 ? "referral" : "referrals"}`;
-	const pending = `${to_confirm} ${to_confirm === 1 ? "deal" : "deals"} to confirm.`;
-	const next =
-		move ??
-		(to_confirm
-			? "Review deal origins in the full map."
-			: "Review the vendor relationship in the full map.");
-	const reason = services
-		? `${pending} ${services}. ${next}`
-		: `${pending} ${next}`;
+	const headline = credited
+		? `${credited} credited ${credited === 1 ? "referral" : "referrals"}`
+		: "No referrals yet";
+	const possible = to_confirm
+		? `Did they refer ${to_confirm} ${to_confirm === 1 ? "deal" : "deals"}?`
+		: "";
+	const reason = [
+		active ? `On ${active} active ${active === 1 ? "deal" : "deals"}.` : "",
+		possible,
+		move,
+	]
+		.filter(Boolean)
+		.join(" ");
 	return decision(
 		subject,
 		{
@@ -276,7 +267,7 @@ async function vendorDecision(
 			credit: { credited, to_confirm },
 			contact,
 		},
-		confirmed,
+		headline,
 		reason,
 	);
 }
@@ -290,7 +281,7 @@ async function leadDecision(db: Transaction<DB>, subject: PartySubject) {
 	const route = await readLeadRoute(db, subject.id);
 	const headline = holder
 		? `${holder === "joe" ? "Joe" : "Dell"} holds this lead`
-		: "Lead has no holder";
+		: "Unclaimed";
 	const next =
 		move ??
 		(!route

@@ -48,7 +48,7 @@ function Branch({ node }: { node: LineageNode }) {
 
 /** Who this source led to, and the deals each of them sent. */
 export function Lineage({ lineage: { root, credited_deals } }: Pick<RefBody, "lineage">) {
-  if (root.deals.length + root.children.length === 0) return <p>No deal has {root.party.name} as its saved origin.</p>;
+  if (root.deals.length + root.children.length === 0) return <p>No deals from {root.party.name} yet.</p>;
   return (
     <>
       <p className="rmap-counts">{counted(credited_deals, "deal")} in all, each counted once</p>

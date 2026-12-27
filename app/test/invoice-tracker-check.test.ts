@@ -238,6 +238,15 @@ test("awaiting is a normal closed-deal state; commission amounts remain separate
   assert.equal(invoiceSummary(rows).awaiting, 1);
   assert.equal(invoiceSummary(rows).paid, 1);
 });
+test("awaiting excludes a deal without a closing date even when its commission is known", () => {
+  const data = payload();
+  const undated = required(data.entries.find((row) => !row.commission_id));
+  Object.assign(undated, { closed_on: null, deal_commission: "4250.50" });
+  assert.equal(invoiceSummary(required(projectInvoices(data, { today }))).awaiting, 0);
+  Object.assign(undated, { closed_on: "2025-12-31" });
+  assert.equal(invoiceSummary(required(projectInvoices(data, { today }))).awaiting, 1);
+});
+
 test("a deal commission suggests an unrecorded invoice amount without counting it as owed", () => {
   const data = payload();
   const imported = required(data.entries.find((row) => !row.commission_id));
@@ -475,9 +484,9 @@ test("each viewer sees the same deal take on both installments, including zero a
   const id = dealId(first);
   data.entries = [first, { ...first, commission_id: "second", gross_amount: "123.45" }];
   for (const [actor, take, label] of [
-    ["joe", "4125.00", "Your take $4,125.00 (deal)"],
-    ["dell", "2500.00", "Your take $2,500.00 (deal)"],
-    ["joe", "0.00", "Your take $0.00 (deal)"],
+    ["joe", "4125.00", "Your take $4,125.00"],
+    ["dell", "2500.00", "Your take $2,500.00"],
+    ["joe", "0.00", "Your take $0.00"],
     ["dell", null, "Split pending"],
   ] as const) {
     data.actor = actor;

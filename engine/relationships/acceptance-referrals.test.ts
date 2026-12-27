@@ -669,13 +669,13 @@ test("3.7 a vendor off the system says so instead of a last contact, and nothing
 	const receipt = await saved("off-system", await offSystem(true));
 	const after = await listed(SOURCE);
 	assert.equal(after.off_system, true);
-	assert.match(after.sentence, /Off the system/);
+	assert.match(after.sentence, /In touch in person/);
 	assert.doesNotMatch(after.sentence, CONTACT_WORDING);
 	const { body } = await decide();
 	assert.equal(body.off_system_version, receipt.version);
 	assert.equal(body.source.off_system, true);
 	assert.equal(body.brief.off_system, true);
-	assert.match(await words(), /Off the system/);
+	assert.match(await words(), /In touch in person/);
 	assert.doesNotMatch(await words(), CONTACT_WORDING);
 	assert.equal(await count("next_step"), 0);
 	assert.deepEqual(
@@ -717,6 +717,8 @@ test("3.8 leaving out a firm counts the seats it alone could fill apart from one
 			firm: { id: F1, name: "F1 Example" },
 			seats_dependent: 3,
 			seats_lost_if_excluded: 3,
+			deals_dependent: 3,
+			deals_lost_if_excluded: 3,
 		},
 	]);
 	assert.equal(whole.total, 1);

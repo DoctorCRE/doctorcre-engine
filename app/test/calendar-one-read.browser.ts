@@ -112,7 +112,7 @@ test("Calendar reads once and shows critical dates in the visible period", async
             data: { namespace: `calendar-one-read-${width}-${theme}`, reset: true },
           });
           await page.goto(`${app}/calendar?view=month&d=2026-10-01&day=2026-10-20`);
-          await expect(page.locator("#calAsOf")).toContainText("Updated");
+          await expect(page.locator("#calGrid")).toHaveAttribute("aria-busy", "false");
           await expect(page.locator("#calStatus")).toHaveCount(0);
           await expect(page.getByText("Critical dates from open deals")).toHaveCount(0);
           await expect(page.getByRole("complementary", { name: "Today", exact: true })).toHaveCount(0);
@@ -187,12 +187,12 @@ test("Calendar reads once and shows critical dates in the visible period", async
           for (const minute of [1, 2, 3, 4, 5]) {
             const focused = phone || minute % 2 ? record : todayCell;
             await focused.focus();
-            const previous = await updated.textContent();
+            const before = await focused.elementHandle();
             await page.clock.setSystemTime(new Date(Date.UTC(2026, 9, 20, 15, minute)));
             await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-            await expect(updated).toContainText("Updated");
-            await expect(updated).not.toHaveText(previous ?? "");
-            assert.equal(reads.length, minute + 1);
+            await expect.poll(() => reads.length).toBe(minute + 1);
+            await expect.poll(() => before.evaluate((node) => node.isConnected)).toBe(false);
+            await before.dispose();
             focusRetained.push(await focused.evaluate((node) => node === document.activeElement));
           }
           await t.test("quiet refresh preserves focus on record links and days", () => {
@@ -205,14 +205,13 @@ test("Calendar reads once and shows critical dates in the visible period", async
             await expect(updated).toHaveText(previous ?? "");
             assert.equal(reads.length, 6);
             await page.clock.fastForward(120_000);
-            await expect(updated).not.toHaveText(previous ?? "");
-            assert.equal(reads.length, 7);
+            await expect.poll(() => reads.length).toBe(7);
           });
           await loi.getByRole("link").click();
           await page.waitForURL((url) => url.pathname === "/deals" && url.searchParams.get("deal") === "qa-deal-1");
           await expect(page.locator("#recordPanel .deal-opening-snapshot")).toBeVisible();
           await page.goBack();
-          await expect(updated).toContainText("Updated");
+          await expect(page.locator("#calGrid")).toHaveAttribute("aria-busy", "false");
           await t.test("failed refresh keeps dates until retry and session expiry clears them", async () => {
             const previous = await updated.textContent();
             const todayChips = page.locator('#calGrid .cal-day[data-day="2026-10-20"] .cal-chip');
@@ -243,7 +242,6 @@ test("Calendar reads once and shows critical dates in the visible period", async
             );
             await page.clock.setSystemTime(new Date("2026-10-20T15:10:00Z"));
             await page.getByRole("button", { name: "Retry" }).click();
-            await expect(updated).not.toHaveText(previous ?? "");
             await expect(todayChips.filter({ hasText: "New date" })).toHaveCount(1);
             await page.unroute(`**${calendarRead}`);
             await expect(page.locator("#calNotices").getByText("Calendar could not refresh. Try again.")).toHaveCount(

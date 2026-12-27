@@ -16,26 +16,34 @@ const RECORDS: Readonly<Record<PartyRole, string>> = {
 };
 
 function Counts({ counts: { offered, chosen, referred, to_confirm } }: Pick<RefBody["source"], "counts">) {
+  if (!offered && !chosen && !referred && !to_confirm) return null;
   return (
-    <>
-      <dl className="rmap-figures">
+    <dl className="rmap-figures">
+      {offered > 0 && (
         <div>
           <dt>Offered</dt>
           <dd>{offered}</dd>
         </div>
+      )}
+      {chosen > 0 && (
         <div>
           <dt>Chosen</dt>
           <dd>{chosen}</dd>
         </div>
+      )}
+      {referred > 0 && (
         <div>
           <dt>Referred</dt>
-          <dd>
-            {referred} <small>{to_confirm} to confirm</small>
-          </dd>
+          <dd>{referred}</dd>
         </div>
-      </dl>
-      <p className="rmap-counts">Each count covers all recorded deals.</p>
-    </>
+      )}
+      {to_confirm > 0 && (
+        <div>
+          <dt>To confirm</dt>
+          <dd>{to_confirm}</dd>
+        </div>
+      )}
+    </dl>
   );
 }
 
@@ -112,10 +120,10 @@ export function RefDecision({
           </section>
         )}
       </section>
-      {docked && (
+      {docked && fact && (
         <aside className="rmap-evidence" id="rmapEvidence" aria-label="Evidence">
           <h2>Evidence</h2>
-          {evidence ?? <p>Choose a fact to see where it came from.</p>}
+          {evidence}
         </aside>
       )}
       {!docked && fact && (

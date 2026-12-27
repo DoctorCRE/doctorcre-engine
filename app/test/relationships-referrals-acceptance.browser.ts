@@ -1,4 +1,4 @@
-// The App browser matrix for Relationships, Phase 3: Referrals, the call brief, Coverage and Attribute origins. Controls
+// The App browser matrix for Relationships, Phase 3: Referrals, the call brief, Coverage and referral review. Controls
 // are found by role, by wording the Engine sends or the drawing fixes, and by the address contract, never by class name,
 // so the page can be built any way that passes. A chip or an answer can save at once or from its form's own button.
 import assert from "node:assert/strict";
@@ -68,7 +68,7 @@ const [firstSource = source(1)] = sources;
 
 const headline = "This source has sent practices our way.";
 const lastContact = "Last shared contact in October 2026.";
-const offTheSystem = "Off the system";
+const offTheSystem = "In touch in person";
 const conflictFact = "The other partner recorded something new here.";
 const evidenceSentence = "Example Avery sent this practice to us by phone.";
 const sourceFact: Fact = {
@@ -279,7 +279,7 @@ function refDecision(state: EngineState, query: URLSearchParams): Decision<RefBo
   const vendor = kind === "vendor";
   const actions: Action[] = [
     { command: "outcome", label: "After the call", blocked: null },
-    { command: "off-system", label: off_system ? "Put back on the system" : "Mark off the system", blocked: null },
+    { command: "off-system", label: "In touch in person", blocked: null },
   ];
   const body: RefBody = {
     source: { ...party, firms: [], owner, level, off_system, counts },
@@ -570,11 +570,11 @@ const dialogs = (page: Page) => visible(page.getByRole("dialog"));
 const evidenceButton = (page: Page) => page.getByRole("button", { name: sourceFact.text }).first();
 const retry = (scope: Page | Locator) => scope.getByRole("button", { name: /^(retry|try again)$/i });
 const text = (page: Page, value: string | RegExp) => visible(main(page).getByText(value)).first();
-const attributeOrigins = (page: Page) => control(page, /attribute origins/i).first();
+const attributeOrigins = (page: Page) => control(page, /set who referred each deal/i).first();
 const afterCall = (page: Page) =>
   control(main(page), /\bafter (the|this|your) call\b|^(record|log)\b.*\b(call|said|answer|outcome)\b/i).first();
 const systemSwitch = (page: Page) => {
-  const name = /\b(off|on) the system\b|\boff[- ]system\b/i;
+  const name = "In touch in person";
   return visible(
     main(page)
       .getByRole("button", { name })
@@ -1140,14 +1140,14 @@ for (const { label, outcome } of [...thankLine.chips, ...replyLine.chips])
 
 const lastContactWording = /\blast (shared |recorded )?contact\b|\bno (shared )?contact on record\b/i;
 
-matrix("Off the system replaces the last contact, and can be undone", async (app) => {
+matrix("In touch in person replaces the last contact, and can be undone", async (app) => {
   const { page, state } = app;
   const command = { party_id: firstSource.party.id, version: versionOf("a") };
   await openSource(app);
   await expect(text(page, lastContact)).toBeVisible();
   await switchSystem(app);
   assert.deepEqual(sentBody(state, "off-system"), { ...command, off_system: true });
-  await expect(visible(account(page).getByText(/off the system/i)).first()).toBeVisible();
+  await expect(visible(account(page).getByText(/in touch in person/i)).first()).toBeVisible();
   await settles(async () => assert.doesNotMatch(await wordsOf(account(page)), lastContactWording), WAIT);
 
   await switchSystem(app);
@@ -1164,7 +1164,7 @@ matrix("A client who sends practices has no off-system switch", async (app) => {
   assert.equal(lastRead(state, "decision")?.searchParams.get("context"), "client");
 });
 
-matrix("Attribute origins: skipping answers nothing, and the deal returns", async (app) => {
+matrix("Referral review: skipping answers nothing, and the deal returns", async (app) => {
   const { page, state } = app;
   const [first, second] = origins;
   await app.open(list);
@@ -1185,7 +1185,7 @@ matrix("Attribute origins: skipping answers nothing, and the deal returns", asyn
   assert.deepEqual(state.writes, []);
 });
 
-matrix("Attribute origins: Don’t know answers a deal without resolving it", async (app) => {
+matrix("Referral review: Don’t know answers a deal without resolving it", async (app) => {
   const { page, state } = app;
   const [first, second] = origins;
   await app.open(list);
@@ -1207,7 +1207,7 @@ matrix("Attribute origins: Don’t know answers a deal without resolving it", as
   assert.equal(state.writes.length, 1);
 });
 
-matrix("Attribute origins: a suggested source is confirmed as the referrer", async (app) => {
+matrix("Referral review: a suggested source is confirmed as the referrer", async (app) => {
   const { page, state } = app;
   const [{ deal, origin }] = origins;
   await app.open(list);
@@ -1368,7 +1368,7 @@ matrix("Failure: a conflict after a call keeps the chip and shows the new fact",
   await expect(visible(page.getByText(replyLine.text)).first()).toBeVisible();
 });
 
-matrix("Failure: a conflict in Attribute origins keeps the answer and shows the new fact", async (app) => {
+matrix("Failure: a conflict in referral review keeps the answer and shows the new fact", async (app) => {
   const { page, state } = app;
   const [first] = origins;
   state.conflict = (state) => {
@@ -1423,7 +1423,7 @@ matrix("Empty: Coverage with no open seats is not an error and offers one next m
   assert.deepEqual(state.writes, []);
 });
 
-matrix("Empty: Attribute origins with nothing left says so", async (app) => {
+matrix("Empty: Referral review with nothing left says so", async (app) => {
   const { page, state } = app;
   state.origins = [];
   await app.open(list);

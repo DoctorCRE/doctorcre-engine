@@ -524,7 +524,15 @@ export const coverageBookQuery = z.strictObject({
 export const coverageBook = z.object({
   view: z.literal("team"),
   mode: z.literal("coverage"),
-  firms: z.array(z.object({ firm: named, seats_dependent: count, seats_lost_if_excluded: count })),
+  firms: z.array(
+    z.object({
+      firm: named,
+      seats_dependent: count,
+      seats_lost_if_excluded: count,
+      deals_dependent: count.optional(),
+      deals_lost_if_excluded: count.optional(),
+    }),
+  ),
   impact: z.object({
     lost: count,
     already_empty: count,

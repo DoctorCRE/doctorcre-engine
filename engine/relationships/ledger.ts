@@ -43,7 +43,7 @@ type RankedSource = Source & {
 
 const contactSentence = (off_system: boolean, on: string | null | undefined) =>
 	off_system
-		? "Off the system"
+		? "In touch in person"
 		: on
 			? `Last contact ${dayText(on)}`
 			: "No contact on record";
@@ -212,7 +212,12 @@ export async function readRefDecision(
 		headline: counts.referred
 			? `${name} referred ${deals(counts.referred)}`
 			: `No referral on record from ${name}`,
-		reason: `${deals(counts.to_confirm)} to confirm. ${contactSentence(off_system, contact?.on)}.`,
+		reason: [
+			counts.to_confirm ? `${deals(counts.to_confirm)} to confirm.` : "",
+			`${contactSentence(off_system, contact?.on)}.`,
+		]
+			.filter(Boolean)
+			.join(" "),
 		limit: null,
 		facts: contact && !off_system ? [contactFact(contact)] : [],
 		actions: actionsFor(source),

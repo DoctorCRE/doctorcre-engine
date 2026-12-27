@@ -1945,16 +1945,16 @@ test("Overview shows your take on a closed deal before its first installment", a
     },
   );
   const details = await openDetails(page);
-  await expect(details.getByText("Your take $4,125.00 (deal)", { exact: true })).toBeVisible();
+  await expect(details.getByText("Your take $4,125.00", { exact: true })).toBeVisible();
   take = "4300.00";
   await details.getByRole("button", { name: "Refresh deal" }).click();
-  await expect(details.getByText("Your take $4,300.00 (deal)", { exact: true })).toBeVisible();
+  await expect(details.getByText("Your take $4,300.00", { exact: true })).toBeVisible();
   await details.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("tab", { name: "Plan" }).click();
   take = "4500.00";
   await page.getByRole("tab", { name: "Overview" }).click();
   await openDetails(page);
-  await expect(details.getByText("Your take $4,500.00 (deal)", { exact: true })).toBeVisible();
+  await expect(details.getByText("Your take $4,500.00", { exact: true })).toBeVisible();
 });
 
 test("Overview records an installment and shows the Engine's pending split", async (t) => {
@@ -2028,7 +2028,7 @@ test("Overview records an installment and shows the Engine's pending split", asy
   take = "4125.00";
   await page.reload();
   await openDetails(page);
-  await expect(page.getByText("Your take $4,125.00 (deal)", { exact: true })).toBeVisible();
+  await expect(page.getByText("Your take $4,125.00", { exact: true })).toBeVisible();
   assert.equal(attempts.length, 1);
   const { idempotency_key, ...body } = attempts[0] ?? {};
   assert.match(String(idempotency_key), /^[a-f0-9-]{36}$/);

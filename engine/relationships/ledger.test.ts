@@ -746,7 +746,7 @@ test("the latest referral leads, undated sources follow by name, and pages keep 
 		);
 });
 
-test("off the system replaces the last contact, and clearing it brings the date back", async () => {
+test("in-person contact replaces the last contact, and clearing it brings the date back", async () => {
 	const avery = await party(
 		"Avery",
 		{ role: "vendor", level: 2, off: true },
@@ -756,12 +756,12 @@ test("off the system replaces the last contact, and clearing it brings the date 
 	await met(avery, "2026-07-04T18:00Z");
 	assert.partialDeepStrictEqual(await rowOf(avery), {
 		off_system: true,
-		sentence: "Off the system",
+		sentence: "In touch in person",
 	});
 	for (const context of ["vendor", "client"] as const) {
 		const answer = await decide(avery, { context });
 		assert.equal(answer.body.source.off_system, true);
-		assert.equal(answer.reason, "0 deals to confirm. Off the system.");
+		assert.equal(answer.reason, "In touch in person.");
 		assert.equal(answer.headline, "No referral on record from Avery");
 		assert.deepEqual(answer.facts, []);
 		assert.deepEqual(
@@ -782,7 +782,7 @@ test("off the system replaces the last contact, and clearing it brings the date 
 		sentence: "Last contact Aug 3, 2026",
 	});
 	const answer = await decide(avery);
-	assert.equal(answer.reason, "0 deals to confirm. Last contact Aug 3, 2026.");
+	assert.equal(answer.reason, "Last contact Aug 3, 2026.");
 	assert.partialDeepStrictEqual(answer.facts, [{ on: "2026-08-03" }]);
 	assert.partialDeepStrictEqual(answer.body.contact, {
 		on: "2026-08-03",

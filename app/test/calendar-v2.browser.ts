@@ -104,7 +104,7 @@ async function openCalendar(
     data: { namespace: `calendar-v2-${++seeds}`, reset: true },
   });
   await page.goto(`${app}${path}`);
-  await expect(page.locator("#calAsOf")).toContainText("Updated");
+  await expect(page.locator("#calGrid")).toHaveAttribute("aria-busy", "false");
 }
 
 async function closeCalendar(page: Page) {
@@ -533,7 +533,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       criticalDates: { ...dates, critical_dates: [{ ...january[0], due_on: "2033-12-03", kind: "Example lease end" }] },
     });
     const pane = page.locator("#calPaneHost #dayPanel");
-    await expect(pane.getByText("No events scheduled.")).toBeVisible();
+    await expect(pane.getByText("Nothing scheduled", { exact: false })).toBeVisible();
     await expect(pane.getByRole("region", { name: "Coming up" })).toHaveCount(0, { timeout: 2000 });
   });
 
@@ -825,7 +825,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
         await openCalendar(page, server, "/calendar?view=week", { now: "2026-12-04T18:00:00Z" });
         await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
         const grid = page.locator("#calGrid");
-        const rail = grid.getByRole("rowheader", { name: "7 AM to 7 PM Central" });
+        const rail = grid.getByRole("rowheader", { name: "7 AM to 7 PM" });
         const hour = rail.getByText("9 AM", { exact: true });
         const today = cellOf(page, "2026-12-04");
         const [frame, railBox, labels, selected] = await Promise.all([

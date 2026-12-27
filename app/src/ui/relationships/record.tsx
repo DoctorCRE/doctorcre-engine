@@ -35,7 +35,7 @@ const seatStates = {
 };
 
 function ContactLine({ contact, fact }: { contact: ContactEvidence | null; fact: string | undefined }) {
-  if (!contact) return <p>Last contact unknown</p>;
+  if (!contact) return <p>No contact yet</p>;
   return (
     <p>
       <span>{fact ?? `Last contact: ${partners[contact.partner]} · ${contact.kind}`}</span>{" "}
@@ -180,21 +180,9 @@ function RecordDetails({
   return (
     <>
       <p className="relationships-record-headline">{answer.headline}</p>
-      <p>{answer.reason}</p>
+      {answer.reason && <p>{answer.reason}</p>}
       {answer.limit && <p>{answer.limit}</p>}
-      {body.context === "vendor" && (
-        <ul className="relationships-record-counts" aria-label="Deal referral credit">
-          <li>
-            {body.credit.credited} confirmed {body.credit.credited === 1 ? "referral" : "referrals"}
-          </li>
-          <li>
-            {body.credit.to_confirm} {body.credit.to_confirm === 1 ? "deal" : "deals"} to confirm
-          </li>
-        </ul>
-      )}
-      {body.context === "lead" && (
-        <p>{body.holder ? `${partners[body.holder]} holds the relationship` : "Relationship holder unknown"}</p>
-      )}
+      {body.context === "lead" && <p>{body.holder ? `${partners[body.holder]} holds the relationship` : "No owner"}</p>}
       {body.context === "lead" && <LeadRoute route={body.route} />}
       {body.context !== "deal" && <ContactLine contact={body.contact} fact={contactFact?.text} />}
       {facts.length > 0 && (

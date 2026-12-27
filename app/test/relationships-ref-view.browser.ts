@@ -319,7 +319,7 @@ type Setup = {
   failures?: boolean;
 };
 
-/** What the page hands to Coverage or Attribute origins, printed by a stand-in. Each has its own checks. */
+/** What the page hands to Coverage or Set who referred each deal, printed by a stand-in. Each has its own checks. */
 const standIn = `export default function StandIn(props) {
   globalThis.given = props;
   if (!("excluded" in props)) return ["Origins", Object.keys(props).sort().join(), props.off].filter(Boolean).join(" | ");
@@ -397,7 +397,7 @@ const sourceLink = (page: Page, name: RegExp) => rail(page).getByRole("link", { 
 const dialogs = (page: Page) => page.getByRole("dialog");
 const brief = (page: Page) => page.getByRole("region", { name: "Before the call" });
 const chip = (page: Page, name: string) => brief(page).getByRole("button", { name, exact: true });
-const offSystem = (page: Page) => brief(page).getByRole("checkbox", { name: /Off the system/ });
+const offSystem = (page: Page) => brief(page).getByRole("checkbox", { name: /In touch in person/ });
 const lineageOf = (page: Page) => page.getByRole("region", { name: "Where their referrals led" });
 const outcomes = (page: Page) => page.getByRole("region", { name: "Saved after calls" });
 const given = (page: Page, text: string) => page.locator("#rmapPanel").getByText(text);
@@ -455,11 +455,11 @@ for (const width of [1440, 728, 390])
       await expect(page.locator("#networkSummary")).toHaveText("4 sources");
       await expect(rail(page).getByRole("heading")).toHaveText(["Vendors 2", "Clients 1", "Leads 1"]);
       await expect(sourceLink(page, /Avery/)).toHaveText(
-        "Avery ExampleOwner Dell · EstablishedOffered 4 · Chosen 2 · Referred 1, 3 to confirmLast referral Dec 4, 2026 · Last contact in Nov 2026",
+        "Avery ExampleOwner Dell · EstablishedOffered 4 · Chosen 2 · Referred 1 · 3 to confirmLast referral Dec 4, 2026 · Last contact in Nov 2026",
       );
-      await expect(sourceLink(page, /Blake/)).toContainText("Off the system");
+      await expect(sourceLink(page, /Blake/)).toContainText("In touch in person");
       await expect(sourceLink(page, /Blake/)).not.toContainText("Last contact");
-      await expect(rail(page).getByRole("button", { name: "Attribute origins 7" })).toBeVisible();
+      await expect(rail(page).getByRole("button", { name: "Set who referred each deal 7" })).toBeVisible();
       await fits(page);
       if (phone) await touchable(rail(page).locator("a, button"));
       await capture("list");
@@ -472,7 +472,7 @@ for (const width of [1440, 728, 390])
       else await expect(headline(page)).toBeFocused();
       await expect(rail(page)).toHaveCount(wide ? 1 : 0);
       await expect(page.locator(".rmap-subject")).toHaveText("Avery ExampleVendorExample LendingOwner DellEstablished");
-      await expect(page.locator(".rmap-figures")).toHaveText("Offered4Chosen2Referred1 3 to confirm");
+      await expect(page.locator(".rmap-figures")).toHaveText("Offered4Chosen2Referred1To confirm3");
       await expect(brief(page).locator(".rmap-brief > li")).toHaveCount(3);
       await expect(brief(page)).toContainText("Last contact: email from them, 12 contacts on record");
 
@@ -568,7 +568,7 @@ for (const width of [1440, 390])
     await expect(offSystem(page)).toBeChecked();
     await expect(offSystem(page)).toBeFocused();
     await expect(page.locator("#rmapDecision")).not.toContainText("Last contact:");
-    await expect(brief(page).getByText("Off the system", { exact: true }).first()).toBeVisible();
+    await expect(brief(page).getByText("In touch in person", { exact: true }).first()).toBeVisible();
     await fits(page);
     await page.screenshot({ path: `${shots}/off-system-${width}.png` });
     await offSystem(page).click();
@@ -669,16 +669,16 @@ for (const width of [1440, 728, 390])
   });
 
 for (const width of [1440, 728, 390])
-  test(`Attribute origins opens over the sources and refreshes the page at ${width}px`, async (t) => {
+  test(`Set who referred each deal opens over the sources and refreshes the page at ${width}px`, async (t) => {
     const { page, engine } = await open(t, onAvery, { width });
     if (width !== 1440) await page.getByRole("button", { name: "Sources" }).click();
-    await page.getByRole("button", { name: "Attribute origins 7" }).click();
+    await page.getByRole("button", { name: "Set who referred each deal 7" }).click();
     await expect(given(page, "Origins | api,off,onClose,refresh")).toBeAttached();
     engine.state.left = 6;
     engine.state.turn += 1;
     engine.state.thanked = true;
     await page.evaluate("given.refresh()");
-    await expect(page.getByRole("button", { name: "Attribute origins 6" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Set who referred each deal 6" })).toBeVisible();
     await expect(chip(page, "Thanked")).toHaveCount(0);
     await page.evaluate("given.onClose()");
     await expect(given(page, "Origins |")).toHaveCount(0);
@@ -737,7 +737,7 @@ for (const width of [1440, 728, 390])
     await expect(offSystem(page)).toBeDisabled();
     await expect(brief(page)).toContainText(reason);
     if (width !== 1440) await page.getByRole("button", { name: "Sources" }).click();
-    await page.getByRole("button", { name: "Attribute origins 7" }).click();
+    await page.getByRole("button", { name: "Set who referred each deal 7" }).click();
     await expect(given(page, `Origins | api,off,onClose,refresh | ${reason}`)).toBeAttached();
     await page.evaluate("given.onClose()");
     await page.locator("#sourceSearch").fill("vision");
@@ -803,9 +803,9 @@ for (const refused of [
 test("a source with nothing on record is not an error, and an empty list offers one next move", async (t) => {
   const { page } = await open(t, at(vision, "lead"), { width: 390 });
   await expect(brief(page)).toContainText("Nothing on record to bring up.");
-  await expect(lineageOf(page)).toContainText("No deal has Example Vision as its saved origin.");
+  await expect(lineageOf(page)).toContainText("No deals from Example Vision yet.");
   await expect(outcomes(page)).toHaveCount(0);
-  await expect(page.locator(".rmap-figures")).toHaveText("Offered0Chosen0Referred0 0 to confirm");
+  await expect(page.locator(".rmap-figures")).toHaveCount(0);
   await expect(page.getByRole("alert")).toHaveCount(0);
   await fits(page);
   await page.getByRole("button", { name: "Sources" }).click();
@@ -1052,7 +1052,7 @@ async function unreadable(page: Page, element: Locator) {
 test("the count in the Sources drawer and the date on a chosen fact stay readable in dark", async (t) => {
   const { page } = await open(t, onAvery, { width: 728, theme: "dark" });
   await page.getByRole("button", { name: "Sources" }).click();
-  const count = page.getByRole("button", { name: "Attribute origins 7" });
+  const count = page.getByRole("button", { name: "Set who referred each deal 7" });
   await expect(count).toBeVisible();
   assert.deepEqual(await unreadable(page, count), []);
   await page.keyboard.press("Escape");
