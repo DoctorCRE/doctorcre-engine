@@ -234,6 +234,8 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   #dealPane { display: none; }
   #prospectsLane .work-card--tile { margin-inline: var(--space-4); }
   #prospectRecords > .column-add { min-block-size: 44px; padding-inline: var(--space-4); }
+  html:has(.prospect-add) { scroll-padding-block-end: calc(var(--layout-bottom) + var(--space-2)); }
+  .prospect-add.field { padding-inline: var(--space-4); }
 }
 
 @media (max-width: 420px) {
@@ -634,7 +636,11 @@ details[open] > summary > .disclosure-chevron { transform: rotate(90deg); }
 .deal-updates { margin-bottom:var(--space-4); }
 .deal-updates .deal-note p { line-height:var(--line-height-body); }
 
-@media (max-width: 760px) { .prospect-add input { flex-basis: 5rem; } }
+@media (max-width: 650px) {
+  .prospect-add > input { flex-basis: 100%; }
+  /* Focusing Name must also reveal the Note and Save rows below it. */
+  .prospect-add > input:first-child { scroll-margin-block-end: calc(2 * (var(--touch) + var(--space-1))); }
+}
 
 #panelEmailFollowups { overflow-wrap: anywhere; }
 
