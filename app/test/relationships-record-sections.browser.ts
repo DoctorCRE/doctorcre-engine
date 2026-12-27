@@ -132,7 +132,7 @@ function decision(context: RecordBody["context"], origin = unanswered): Decision
   return {
     view: recordViews[context],
     subject,
-    headline: `Example ${context} relationship`,
+    headline: context === "vendor" ? "No referrals yet" : `Example ${context} relationship`,
     reason: "There is a conversation on file.",
     limit: null,
     facts: [fact],
@@ -270,8 +270,8 @@ test("all four record answers fit three widths in both themes", async (t) => {
           await map.focus();
           assert.equal(await map.evaluate((link) => link.matches(":focus-visible")), true);
           if (context === "vendor") {
-            await expect(panel.getByText("0 confirmed referrals")).toBeVisible();
-            await expect(panel.getByText("3 deals to confirm", { exact: true })).toBeVisible();
+            await expect(panel.getByText("No referrals yet", { exact: true })).toHaveCount(1);
+            await expect(panel.getByText("0 confirmed referrals")).toHaveCount(0);
           }
           if (context === "deal") {
             await expect(page.locator('[aria-labelledby="dcc-contacts-heading"] + .dcc-panel')).toHaveAttribute(

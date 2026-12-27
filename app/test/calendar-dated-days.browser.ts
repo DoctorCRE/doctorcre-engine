@@ -96,7 +96,7 @@ test("Calendar shows commitments and excludes reminders in every view and its da
         });
         for (const view of ["month", "week", "list"]) {
           await page.goto(`${app}/calendar?view=${view}&d=${today}`);
-          await expect(page.locator("#calAsOf")).toContainText("Updated");
+          await expect(page.locator("#calGrid")).toHaveAttribute("aria-busy", "false");
           await expect(page.locator("#calCount")).toHaveText(view === "month" ? "5 events" : "4 events");
           if (view === "list") {
             const agenda = page.locator(`#calAgenda .cal-agenda-group[data-day="${today}"]`);
@@ -134,7 +134,7 @@ test("Calendar shows commitments and excludes reminders in every view and its da
 
         if (width > 1024) {
           await page.goto(`${app}/calendar?view=month&d=2026-10-23&day=2026-10-23`);
-          await expect(page.locator("#dayPanelBody")).toContainText("No events scheduled.");
+          await expect(page.locator("#dayPanelBody")).toContainText("Nothing scheduled");
         }
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       } finally {

@@ -104,7 +104,7 @@ async function openCalendar(
     data: { namespace: `calendar-v2-${++seeds}`, reset: true },
   });
   await page.goto(`${app}${path}`);
-  await expect(page.locator("#calAsOf")).toContainText("Updated");
+  await expect(page.locator("#calGrid")).toHaveAttribute("aria-busy", "false");
 }
 
 async function closeCalendar(page: Page) {
@@ -533,7 +533,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       criticalDates: { ...dates, critical_dates: [{ ...january[0], due_on: "2033-12-03", kind: "Example lease end" }] },
     });
     const pane = page.locator("#calPaneHost #dayPanel");
-    await expect(pane.getByText("No events scheduled.")).toBeVisible();
+    await expect(pane.getByText("Nothing scheduled", { exact: false })).toBeVisible();
     await expect(pane.getByRole("region", { name: "Coming up" })).toHaveCount(0, { timeout: 2000 });
   });
 

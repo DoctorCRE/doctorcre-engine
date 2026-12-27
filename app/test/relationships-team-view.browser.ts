@@ -361,10 +361,8 @@ for (const width of [1440, 728, 390])
       const phone = width === 390;
       const capture = (name: string) => page.screenshot({ path: `${shots}/${name}-${width}-${theme}.png` });
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-      await expect(
-        seatLink(page, /second office Lender · Example Bay Client not asked Due Dec 30, 2026/),
-      ).toBeVisible();
-      await expect(seatLink(page, /Vet lease Contractor · market unknown.*No due date · Dell/)).toBeVisible();
+      await expect(seatLink(page, /second office Lender · Example Bay Due Dec 30, 2026/)).toBeVisible();
+      await expect(seatLink(page, /Vet lease Contractor · no market set.*No due date · Dell/)).toBeVisible();
       await expect(page.locator("#networkSummary")).toHaveText("3 seats");
       await fits(page);
       if (phone) assert.ok(((await page.locator("#seatSearch").boundingBox())?.width ?? 0) > 300, "search has room");
@@ -839,7 +837,7 @@ for (const width of [1440, 390])
     await fits(page);
   });
 
-test("a seat with an imported place outside our markets labels it while keeping market unknown intact", async (t) => {
+test("a seat with an imported place outside our markets labels it while keeping no market set intact", async (t) => {
   const outsideDeal = party(3, "Example Outside Deal");
   const outsideSeat = row(outsideDeal, "lender", {
     market: null,
@@ -851,9 +849,9 @@ test("a seat with an imported place outside our markets labels it while keeping 
   const engine = example([outsideSeat]);
   const { page } = await open(t, "view=team", { engine });
   await expect(seatLink(page, /Example Outside Deal/)).toContainText("Springfield · outside our markets");
-  await expect(seatLink(page, /Example Vet lease/)).toContainText("market unknown");
+  await expect(seatLink(page, /Example Vet lease/)).toContainText("no market set");
   await seatLink(page, /Example Outside Deal/).click();
   await expect(page.locator(".rmap-subject")).toContainText("Springfield · outside our markets");
   await seatLink(page, /Example Vet lease/).click();
-  await expect(page.locator(".rmap-subject")).toContainText("market unknown");
+  await expect(page.locator(".rmap-subject")).toContainText("no market set");
 });

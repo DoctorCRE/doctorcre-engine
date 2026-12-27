@@ -143,10 +143,11 @@ test("a dual-role party gets distinct client and vendor answers and full-map vie
 	assert.deepEqual(clientDecision.body.referred_by, providerName);
 	assert.equal(vendorDecision.body.level, 2);
 	assert.equal(vendorDecision.body.owner, "dell");
-	assert.match(vendorDecision.headline, /0 credited referrals/);
-	assert.match(vendorDecision.reason, /0 deals to confirm/);
-	assert.match(vendorDecision.reason, /Lender on 1 active deal\./);
-	assert.match(vendorDecision.reason, /Review the relationship/);
+	assert.equal(vendorDecision.headline, "No referrals yet");
+	assert.equal(
+		vendorDecision.reason,
+		"On 1 active deal. Review the relationship",
+	);
 	assert.notEqual(clientDecision.version, vendorDecision.version);
 });
 
@@ -252,7 +253,7 @@ test("record decisions consume origin and seat readers and keep the origin comma
 	});
 	assert.equal(vendorAnswer.body.context, "vendor");
 	assert.deepEqual(vendorAnswer.body.credit, { credited: 0, to_confirm: 3 });
-	assert.match(vendorAnswer.reason, /3 deals to confirm/);
+	assert.match(vendorAnswer.reason, /Did they refer 3 deals\?/);
 
 	const dealAnswer = await decision({
 		kind: "deal",

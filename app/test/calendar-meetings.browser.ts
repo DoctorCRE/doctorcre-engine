@@ -206,7 +206,7 @@ test("Calendar shows both partners' meetings and tours on their Central day with
           await expect(panel.locator(".cal-agenda-time")).toHaveText(["11:30 PM"]);
           await closeOnPhone();
           await openDay("2026-10-22");
-          await expect(panel).toContainText("No events scheduled.");
+          await expect(panel).toContainText("Nothing scheduled");
           await expect(page.locator("#dayPanel .v2-pane-title")).toHaveText(/Oct 22/);
           await closeOnPhone();
           await openDay("2026-10-23");
@@ -275,7 +275,7 @@ test("Calendar shows both partners' meetings and tours on their Central day with
   for (const width of [320, 390])
     for (const [sync, expected] of [
       [fresh, "Outlook synced 12 min ago · through Nov 2"],
-      [behind, "Dell's Outlook behind (last synced Oct 20) · Joe's Outlook behind (last synced Oct 20) · Updated"],
+      [behind, "Dell's Outlook behind (last synced Oct 20) · Joe's Outlook behind (last synced Oct 20)"],
     ] as const) {
       await t.test(`a ${width}px phone shows the whole as-of line when Outlook is ${sync.name}`, async () => {
         const page = await browser.newPage({
@@ -361,7 +361,7 @@ test("Calendar shows both partners' meetings and tours on their Central day with
             );
             assert.ok(lines < 1.1, "the count stays on one line");
           }
-          await expect(page.locator("#appStatusLine #calAsOf")).toContainText("Updated");
+          await expect(page.locator("#appStatusLine #calAsOf")).toBeEmpty();
           const header = await page
             .locator("#pageTitle, #calPeriod, #calCount, #calPaneToggle, #calNewMeeting")
             .evaluateAll((nodes) =>

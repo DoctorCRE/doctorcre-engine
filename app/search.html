@@ -29,7 +29,14 @@
       <div id="searchResults" class="search-results" aria-busy="false"></div>
       <aside class="v2-pane search-pane" id="searchPane" aria-label="Selected result" hidden></aside>
     </div>
-    <section class="search-views" data-search="views" hidden aria-label="Saved views"><span class="small" id="savedViewNote">Saved on this device</span><span id="savedViewList"></span><label class="sr-only" for="saveViewName">Name for this view</label><input class="v2-field" id="saveViewName" type="text" maxlength="60" autocomplete="off" placeholder="Name this view"><button class="v2-btn v2-btn--secondary" type="button" id="saveViewButton">Save this view</button><button class="v2-btn v2-btn--quiet" type="button" id="resetViewsButton">Reset</button></section>
+    <details class="search-views" data-search="views" hidden>
+      <summary class="v2-btn v2-btn--secondary">Save search</summary>
+      <span id="savedViewList"></span>
+      <label class="sr-only" for="saveViewName">Search name</label>
+      <input class="v2-field" id="saveViewName" type="text" maxlength="60" autocomplete="off" placeholder="Search name">
+      <button class="v2-btn v2-btn--secondary" type="button" id="saveViewButton">Save</button>
+      <button class="v2-btn v2-btn--quiet" type="button" id="resetViewsButton">Reset</button>
+    </details>
     <dialog class="v2-sheet search-pane" id="searchSheet" aria-label="Selected result"></dialog>
   </main>
   <script type="module" src="/js/ui-search-page.generated.js"></script>

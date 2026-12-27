@@ -68,7 +68,7 @@ const [firstSource = source(1)] = sources;
 
 const headline = "This source has sent practices our way.";
 const lastContact = "Last shared contact in October 2026.";
-const offTheSystem = "Off the system";
+const offTheSystem = "In touch in person";
 const conflictFact = "The other partner recorded something new here.";
 const evidenceSentence = "Example Avery sent this practice to us by phone.";
 const sourceFact: Fact = {

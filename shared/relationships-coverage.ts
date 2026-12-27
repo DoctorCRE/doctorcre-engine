@@ -37,6 +37,8 @@ const coverageFirmRow = z.object({
 	firm: named,
 	seats_dependent: count,
 	seats_lost_if_excluded: count,
+	deals_dependent: count.optional(),
+	deals_lost_if_excluded: count.optional(),
 }) satisfies z.ZodType<CoverageFirmRow>;
 const coverageImpact = z.object({
 	lost: count,

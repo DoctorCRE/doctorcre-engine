@@ -61,7 +61,8 @@ type InvoiceTrackerClient = Partial<InstallmentEditClient> & {
 type PopoverHandle = ReturnType<typeof popover>;
 
 const ownerLabel = (owner: string | null | undefined): string => partnerName(owner) || "Unassigned";
-const missingAmounts = (count: number): string => (count ? ` · ${count} without a recorded amount` : "");
+const missingAmounts = (count: number): string =>
+  count ? ` · ${count} ${count === 1 ? "has" : "have"} no amount` : "";
 const statusLabel = (row: ProjectedInvoice): string =>
   row.status === "paid" ? "Paid" : row.status === "awaiting" ? "Awaiting invoice" : row.overdue ? "Overdue" : "Unpaid";
 function ageText(row: ProjectedInvoice): string {
@@ -409,7 +410,7 @@ export function mountInvoiceTracker({
   function renderSummary(owned: ProjectedInvoice[]): void {
     const totals = invoiceSummary(owned);
     const knownTotal = totals.unpaid === 0 || totals.unpaid > totals.unknown;
-    requireEl("invoiceOwedLabel").textContent = totals.unknown ? "Recorded unpaid balance" : "Owed by days open";
+    requireEl("invoiceOwedLabel").textContent = totals.unknown ? "Unpaid" : "Owed by days open";
     requireEl("invoiceOwed").replaceChildren(...money(knownTotal ? invoiceMoney(totals.owed) : "—"));
     const overdue = owned.filter((row) => row.overdue).length;
     requireEl("invoiceUnpaid").replaceChildren(

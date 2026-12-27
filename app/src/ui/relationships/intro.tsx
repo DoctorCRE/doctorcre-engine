@@ -189,10 +189,10 @@ export function IntroDecision({
       {choosing && (
         <WhoElseSheet people={people} excluded={excluded} onExclude={onExclude} onClose={() => setChoosing(false)} />
       )}
-      {docked && (
+      {docked && fact && (
         <aside className="rmap-evidence" id="rmapEvidence" aria-label="Evidence">
           <h2>Evidence</h2>
-          {evidence ?? <p>Choose a fact to see where it came from.</p>}
+          {evidence}
         </aside>
       )}
       {!docked && fact && (

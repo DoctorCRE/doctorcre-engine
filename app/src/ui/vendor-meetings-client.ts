@@ -1,5 +1,11 @@
 import { STEP_REPEAT_CADENCES } from "../../../shared/deals.ts";
-import type { MeetingContact, MeetingOffice, MeetingPage } from "../../../shared/directory.ts";
+import {
+  type MeetingContact,
+  type MeetingOffice,
+  type MeetingPage,
+  PARTNERS,
+  type Partner,
+} from "../../../shared/directory.ts";
 import { MEETING_STATUSES, type MeetingPlanning, type PlanningPerson } from "../../../shared/vendor-meetings.ts";
 
 const missingLabels: Record<string, string> = {
@@ -8,8 +14,8 @@ const missingLabels: Record<string, string> = {
   category: "Vendor category is not recorded",
   workable_vendor: "Vendor is marked Parked or Avoid",
   in_market: "Vendor is outside the market",
-  meeting_reason: "A meeting reason is needed",
-  verified_office: "A verified office is needed",
+  meeting_reason: "Add a reason to meet",
+  verified_office: "Add their office",
   contact_permission: "Contact permission needs review",
 };
 export const researchReason = (key: string) => missingLabels[key] ?? `Needs research: ${key}`;
@@ -97,7 +103,10 @@ function person(value: unknown): value is PlanningPerson {
 export function parseMeetingPage(
   value: unknown,
   limit: number,
-): Omit<MeetingPage, "items"> & { items: PlanningPerson[] } {
+): Omit<MeetingPage, "items" | "calendar"> & {
+  items: PlanningPerson[];
+  calendar: MeetingPage["calendar"] & { disconnected_partners: Partner[] };
+} {
   if (
     !object(value) ||
     value.schema !== ("vendor-meetings.v1" satisfies MeetingPage["schema"]) ||
@@ -120,6 +129,12 @@ export function parseMeetingPage(
   const state = value.calendar.state;
   if (state !== "ready" && state !== "empty" && state !== "partial" && state !== "unavailable")
     throw new Error("Invalid calendar state");
+  const disconnected = value.calendar.disconnected_partners;
+  if (
+    disconnected !== undefined &&
+    (!Array.isArray(disconnected) || !disconnected.every((value) => PARTNERS.some((partner) => partner === value)))
+  )
+    throw new Error("Invalid disconnected calendars");
   return {
     schema: value.schema,
     view: value.view,
@@ -127,6 +142,12 @@ export function parseMeetingPage(
     items: value.items,
     has_more: value.has_more,
     next_cursor: value.next_cursor,
-    calendar: { state, ...(Array.isArray(value.calendar.notes) ? { notes: value.calendar.notes } : {}) },
+    calendar: {
+      state,
+      disconnected_partners: PARTNERS.filter(
+        (partner) => Array.isArray(disconnected) && disconnected.includes(partner),
+      ),
+      ...(Array.isArray(value.calendar.notes) ? { notes: value.calendar.notes } : {}),
+    },
   };
 }

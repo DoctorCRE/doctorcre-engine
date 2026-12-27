@@ -683,28 +683,15 @@ const OFF: MeetingsRead = { status: "off", entries: [], notes: [], outlook: [] }
 const centralDay = new Intl.DateTimeFormat("en-US", { timeZone: BUSINESS_TIME_ZONE, month: "short", day: "numeric" });
 const syncedDay = (at: string) => centralDay.format(new Date(at));
 
-function syncedAgo(ms: number): string {
-  const minutes = Math.floor(ms / 60_000);
-  if (minutes < 1) return "just now";
-  return minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} hr ago`;
-}
-
-/**
- * Calendar's as-of line. A partner whose Outlook is behind leads it, so a phone that cuts the line short
- * still says so; otherwise it ends with the oldest sync and the nearest reach.
- */
-export function calendarAsOf(updated: string, syncs: readonly OutlookSync[], now: number): string {
+export function calendarAsOf(syncs: readonly OutlookSync[], now: number): string {
   const behind = syncs.flatMap(({ name, observed_at, stale }) => {
     if (!observed_at) return [`${name}'s Outlook not synced`];
     return stale ? [`${name}'s Outlook behind (last synced ${syncedDay(observed_at)})`] : [];
   });
-  if (behind.length || !syncs.length) return [...behind, updated].join(" · ");
+  if (behind.length) return behind.join(" · ");
   const oldest = Math.min(...syncs.map((sync) => Date.parse(sync.observed_at ?? "")));
-  const reaches = syncs.map((sync) => sync.window_end);
-  const nearest = reaches.every(isInstant) ? reaches.reduce((a, b) => (Date.parse(a) <= Date.parse(b) ? a : b)) : null;
-  // The stored agenda's window_end is exclusive (Central midnight after its last day), so name the day before it.
-  const reach = nearest ? ` · through ${centralDay.format(Date.parse(nearest) - 1)}` : "";
-  return `${updated} · Outlook synced ${syncedAgo(now - oldest)}${reach}`;
+  const elapsed = now - oldest;
+  return elapsed > 3_600_000 ? `Outlook synced ${Math.floor(elapsed / 3_600_000)} hr ago` : "";
 }
 
 /** The visible period as the meetings read's inclusive range. */

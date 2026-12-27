@@ -21,6 +21,8 @@ export type CoverageFirmRow = {
 	seats_dependent: number;
 	/** Of those, the seats with no eligible name anywhere else. */
 	seats_lost_if_excluded: number;
+	deals_dependent?: number | undefined;
+	deals_lost_if_excluded?: number | undefined;
 };
 export const coverageStatuses = ["lost", "already_empty"] as const;
 /** What leaving these people and firms out does to every open seat. Nothing is saved. */

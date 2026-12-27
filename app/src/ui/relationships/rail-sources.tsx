@@ -15,7 +15,14 @@ const LEVELS = ["Prospective", "Building", "Established", "Core"];
 export const standingOf = ({ owner, level }: Pick<SourceRow, "owner" | "level">) =>
   [owner ? `Owner ${PARTNERS[owner]}` : "No owner", LEVELS[level ?? -1]].filter((part) => part !== undefined);
 const countsLine = ({ offered, chosen, referred, to_confirm }: SourceCounts) =>
-  `Offered ${offered} · Chosen ${chosen} · Referred ${referred}, ${to_confirm} to confirm`;
+  [
+    offered && `Offered ${offered}`,
+    chosen && `Chosen ${chosen}`,
+    referred && `Referred ${referred}`,
+    to_confirm && `${to_confirm} to confirm`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 export const sourceKey = ({ id }: Pick<Named, "id">, kind: SourceKind) => `source-${kind}-${id}`;
 
 const SOURCE_KIND = { id: "sourceKind", label: "Kind", every: "All kinds", names: KINDS };
@@ -69,6 +76,7 @@ export const SourceRail = ({
     {(row) => {
       const { party, kind, counts, off_system, last_referral_on, sentence } = row;
       const key = sourceKey(party, kind);
+      const summary = countsLine(counts);
       return (
         <RowLink
           id={key}
@@ -78,9 +86,12 @@ export const SourceRail = ({
           onOpen={(event) => onOpen(event, row)}
         >
           <span>{standingOf(row).join(" · ")}</span>
-          <span>{countsLine(counts)}</span>
+          {summary && <span>{summary}</span>}
           <span>
-            {[last_referral_on && `Last referral ${day(last_referral_on)}`, off_system ? "Off the system" : sentence]
+            {[
+              last_referral_on && `Last referral ${day(last_referral_on)}`,
+              off_system ? "In touch in person" : sentence,
+            ]
               .filter(Boolean)
               .join(" · ")}
           </span>

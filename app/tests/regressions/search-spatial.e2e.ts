@@ -68,7 +68,7 @@ async function prepare(app: App, browser: Browser, state: State) {
 
 async function openSearch(app: App, browser: Browser, state: State) {
   await app.open(state.path);
-  await expect(browser.locator("#savedViewNote")).toHaveText("Saved on this device");
+  await expect(browser.locator("details[data-search=views] > summary")).toHaveText("Save search");
   if (state.answer) await expect(browser.locator(".search-row").first()).toBeVisible();
   if (state.refuse) await expect(browser.locator('#searchState[data-state="refused"] a')).toBeVisible();
   if (state.recents) await expect(browser.locator("#recentSearches .chip").first()).toBeVisible();

@@ -2,7 +2,7 @@ import { openDoc } from "../doc-companion.ts";
 import { dom } from "../dom.ts";
 import { mountLiveRefresh as subscribeLive } from "../live-channel.ts";
 import { icon, pane, popover, type RecordDetail, sheet, tag } from "../primitives/index.ts";
-import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from "./auto-refresh.ts";
+import { mountAutoRefresh, mountLiveRefresh } from "./auto-refresh.ts";
 import { resolveDealroomBoot } from "./boot-mode.ts";
 import { BUSINESS_TIME_ZONE, businessDay } from "./business-date.ts";
 import {
@@ -431,7 +431,7 @@ function paintWeek(layout: { title: string; days: CalendarCell[] }): void {
   });
   const rail = el(
     "div",
-    { class: "cal-week-rail", role: "rowheader", "aria-label": "7 AM to 7 PM Central" },
+    { class: "cal-week-rail", role: "rowheader", "aria-label": "7 AM to 7 PM" },
     el("span", { class: "cal-week-all-day" }, "All day"),
     el("span", { class: "cal-week-hours" }, hours),
   );
@@ -700,11 +700,7 @@ function dayRecord(day: string, { upcoming = false }: { upcoming?: boolean } = {
       body.append(
         fragment(
           status ? el("p", { class: "cal-pane-status" }, status) : "",
-          rows.length
-            ? dayEntries(rows)
-            : status || meetingsIncomplete()
-              ? ""
-              : el("p", { class: "cal-pane-status" }, "No events scheduled."),
+          rows.length ? dayEntries(rows) : "",
           next.length ? comingUp(next) : "",
         ),
       ),
@@ -1133,7 +1129,7 @@ function render(): void {
   paintNotices(phase);
   paintState(phase);
   requireEl("calAsOf").textContent = ["ready", "partial"].includes(view.result.status)
-    ? calendarAsOf(updatedLabel(view.updatedAt), view.meetings.outlook, Date.now())
+    ? calendarAsOf(view.meetings.outlook, Date.now())
     : "";
   const grid = requireEl("calGrid");
   grid.setAttribute(
@@ -1559,7 +1555,6 @@ async function load(): Promise<boolean | undefined> {
   view.result = result;
   const selected = pageDocContext?.snapshot().selected;
   if (selected?.kind === "deal" && result.status === "ready") refreshSelectedDeal(selected.id);
-  if (["ready", "partial"].includes(result.status) && !meetingsFailed) view.updatedAt = new Date().toISOString();
   render();
   announce(meetingsFailed ? "Calendar could not refresh. Try again." : STATE_COPY[calendarPhase(result)] || "");
   return result.status === "ready" && !meetingsFailed;

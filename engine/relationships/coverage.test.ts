@@ -168,10 +168,15 @@ test("the firm whose absence loses the most seats comes first, then the one most
 	]);
 	await seed(`insert into party_role (party_id,role) values
 		('${casey}','lender'), ('${drew}','attorney')`);
-	assert.deepEqual(rowsOf(await book()), [
+	const ranked = await book();
+	assert.deepEqual(rowsOf(ranked), [
 		[second, 4, 0],
 		[first, 3, 0],
 	]);
+	assert.partialDeepStrictEqual(ranked.firms[0], {
+		deals_dependent: 3,
+		deals_lost_if_excluded: 0,
+	});
 });
 
 test("an id leaves the same firm out in either case", async (t) => {

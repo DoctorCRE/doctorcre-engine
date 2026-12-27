@@ -45,6 +45,7 @@ import {
 	nextVendorLastDeal,
 	nextVendorWork,
 	rateNextTrackRecord,
+	readVendorHistory,
 	type TrackRecordFacts,
 } from "./track-record.ts";
 
@@ -565,6 +566,7 @@ export async function readNextVendor(
 	stamp: Stamp,
 	viewerId: string | undefined,
 	crossRoles = false,
+	historyPage: number | null = null,
 ) {
 	const contract = version === V3 ? V2 : version;
 	const requestedUuid = UUID.test(id) ? id : null;
@@ -693,6 +695,13 @@ export async function readNextVendor(
 				id: requestedUuid ?? record.id,
 				party_id: record.id,
 				outreach,
+				...(historyPage && {
+					conversation_history: await readVendorHistory(
+						db,
+						record.id,
+						historyPage,
+					),
+				}),
 			},
 			stamp.observedAt.valueOf(),
 		),

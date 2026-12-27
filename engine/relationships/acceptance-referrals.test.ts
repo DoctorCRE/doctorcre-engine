@@ -717,6 +717,8 @@ test("3.8 leaving out a firm counts the seats it alone could fill apart from one
 			firm: { id: F1, name: "F1 Example" },
 			seats_dependent: 3,
 			seats_lost_if_excluded: 3,
+			deals_dependent: 3,
+			deals_lost_if_excluded: 3,
 		},
 	]);
 	assert.equal(whole.total, 1);

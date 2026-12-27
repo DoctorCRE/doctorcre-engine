@@ -10,13 +10,7 @@ const STATES: Readonly<Record<IntroState, string>> = {
   someone_to_ask: "Someone to ask",
   none: "No way in yet",
 };
-export const firmLine = ({ people, known_firms, uncertain }: FirmSummary) =>
-  [
-    `${counted(people, "person", "people")} across ${counted(known_firms, "known firm")}`,
-    uncertain > 0 && `${uncertain} with firm uncertain`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+export const firmLine = ({ people }: FirmSummary) => `${counted(people, "person", "people")} can introduce you`;
 export const targetKey = ({ id }: Pick<Named, "id">, kind: PartySubject["context"]) => `target-${kind}-${id}`;
 
 const TARGET_KIND = { id: "targetKind", label: "Kind", every: "All kinds", names: ROLES };

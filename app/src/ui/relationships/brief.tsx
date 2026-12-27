@@ -38,7 +38,7 @@ type Known = { id: string; version: string; body: RefBody };
 /** What a partner may have saved first. */
 const savedRows = ({ body: { outcomes, source } }: Known): Rows => ({
   "Latest outcome": outcomes[0] ? `${sentenceOf(outcomes[0])}, ${day(outcomes[0].happened_on)}` : "None saved",
-  "Off the system": source.off_system ? "Yes" : "No",
+  "In touch in person": source.off_system ? "Yes" : "No",
 });
 
 /**
@@ -130,7 +130,7 @@ export function CallBrief({
         Before the call
       </h3>
       {brief.off_system ? (
-        <p>Off the system</p>
+        <p>In touch in person</p>
       ) : contact ? (
         <Facts facts={[contactFact(contact)]} place="contact" {...facts} />
       ) : (
@@ -169,10 +169,7 @@ export function CallBrief({
               )
             }
           />
-          <span>
-            Off the system
-            <small>We keep in touch outside recorded calls and email.</small>
-          </span>
+          <span>In touch in person</span>
         </label>
       )}
       <p role="status" className="rmap-counts">

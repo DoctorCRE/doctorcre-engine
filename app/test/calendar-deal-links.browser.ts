@@ -119,7 +119,7 @@ test("Calendar opens each owning deal and Back restores the selected period and 
             data: { namespace: `deal-links-${width}-${theme}`, reset: true },
           });
           await page.goto(`https://doctorcre-app-staging.joe-bookout-carr-us.workers.dev${calendarPath}`);
-          await expect(page.locator("#calAsOf")).toContainText("Updated");
+          await expect(page.locator("#calGrid")).toHaveAttribute("aria-busy", "false");
           await openDay();
           await expect(page.locator("#dayPanelBody .cal-day-entry")).toHaveCount(3);
           const links = page.locator("#dayPanelBody a");
@@ -179,7 +179,7 @@ test("Calendar opens each owning deal and Back restores the selected period and 
             assert.deepEqual([...new Set(roomReads.slice(before))], [id], `only ${id} was opened`);
             await page.goBack();
             await expect(page).toHaveURL(calendarUrl);
-            await expect(page.locator("#calAsOf")).toContainText("Updated");
+            await expect(page.locator("#calGrid")).toHaveAttribute("aria-busy", "false");
             await expect(page.locator("#calPeriod")).toHaveText(period);
             if (width < 1024) await (id === undatedId ? page.locator("#calUndated").click() : openDay());
             await expect(page.locator("#dayPanel .v2-pane-title")).toContainText(

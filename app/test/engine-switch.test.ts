@@ -712,8 +712,8 @@ for (const [path, engine] of [
     "/api/engine/vendors?contract=vendor-directory.v1&sort=territory",
   ],
   [
-    `/api/v1/business/vendors/${recordId}?contract=vendor-directory.v2`,
-    `/api/engine/vendors/${recordId}?contract=vendor-directory.v2`,
+    `/api/v1/business/vendors/${recordId}?contract=vendor-directory.v2&history_page=1`,
+    `/api/engine/vendors/${recordId}?contract=vendor-directory.v2&history_page=1`,
   ],
   ["/api/v1/business/vendors/summary?owner=dell", "/api/engine/vendors/summary?owner=dell"],
 ] as const) {

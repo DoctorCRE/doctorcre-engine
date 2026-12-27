@@ -1563,6 +1563,22 @@ const chipCounts = (kinds: readonly string[]) =>
 const chipIds = (kinds: readonly string[]) =>
   scopeChips(displaySearchGroups(groupedSearch, kinds), kinds).map(({ id }) => id);
 
+test("Search shows only the city when the company repeats the result name, and folds save controls", async (t) => {
+  const [person] = groupedSearch.parties;
+  const page = await mountSearchPage(t, {
+    results: () => ({ ...groupedSearch, parties: [{ ...person, companies: [{ ...practice, name: person?.name }] }] }),
+  });
+  await page.search("Avery");
+  assert.equal(page.document.querySelector(".search-row .search-meta")?.textContent, "Sampleton");
+  const save = required(page.document.querySelector<HTMLDetailsElement>('details[data-search="views"]'));
+  assert.equal(save.open, false);
+  assert.equal(save.querySelector("summary")?.textContent, "Save search");
+  required(save.querySelector("summary")).click();
+  required(save.querySelector<HTMLInputElement>("#saveViewName")).value = "Example search";
+  required(save.querySelector<HTMLButtonElement>("#saveViewButton")).click();
+  assert.equal(save.querySelector("[data-view]")?.textContent, "Example search");
+});
+
 test("turning any chip off and back on from All returns to All, even past a passing Linked deals chip", () => {
   assert.ok(chipIds(toggleSearchScope([], "deals", chipIds)).includes("deals_via_link"));
   for (const id of chipIds([])) {

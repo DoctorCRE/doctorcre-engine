@@ -100,13 +100,18 @@ function firmRow(
 	});
 	const elsewhere = notExcluded({ people: [], firms: [firm.id] });
 	const dependent = seats
-		.map(({ names }) => names.filter(available))
-		.filter((names) => !names.every(elsewhere));
+		.map(({ seat: { deal }, names }) => ({
+			deal,
+			names: names.filter(available),
+		}))
+		.filter(({ names }) => !names.every(elsewhere));
+	const lost = dependent.filter(({ names }) => !names.some(elsewhere));
 	return {
 		firm,
 		seats_dependent: dependent.length,
-		seats_lost_if_excluded: dependent.filter((names) => !names.some(elsewhere))
-			.length,
+		seats_lost_if_excluded: lost.length,
+		deals_dependent: new Set(dependent.map(({ deal }) => deal.id)).size,
+		deals_lost_if_excluded: new Set(lost.map(({ deal }) => deal.id)).size,
 	};
 }
 

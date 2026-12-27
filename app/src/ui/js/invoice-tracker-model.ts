@@ -69,7 +69,7 @@ function splitLabel(payload: ValidInvoicePayload, row: InvoicePayloadEntry): str
   const dealId = row.deal_id;
   if (!dealId) return "";
   const take = payload.your_take_by_deal?.[dealId];
-  if (take != null) return `Your take ${invoiceMoney(take)} (deal)`;
+  if (take != null) return `Your take ${invoiceMoney(take)}`;
   const pending = take === null || payload.invoice_status_by_deal?.[dealId]?.allocation === "pending";
   return row.commission_id && pending ? "Split pending" : "";
 }
@@ -140,11 +140,6 @@ function projectInvoiceRow(payload: ValidInvoicePayload, row: InvoicePayloadEntr
   };
 }
 
-function awaitingPriority(row: ProjectedInvoice): number {
-  if (row.status !== "awaiting") return 0;
-  return row.closed_on || row.dealCommission !== null ? 1 : 2;
-}
-
 // One projection decides status, invoice age and Home attention. Client-benefit
 // values are deliberately outside this contract, including unknown amounts.
 export function projectInvoices(
@@ -155,12 +150,13 @@ export function projectInvoices(
   return payload.entries
     .filter((row) => scope !== "mine" || row.owner === payload.actor)
     .map((row) => projectInvoiceRow(payload, row, today))
+    .filter((row) => row.status !== "awaiting" || row.closed_on !== null)
     .sort(
       (a, b) =>
         Number(b.overdue) - Number(a.overdue) ||
         Number(b.status === "unpaid") - Number(a.status === "unpaid") ||
         (b.age ?? -1) - (a.age ?? -1) ||
-        awaitingPriority(a) - awaitingPriority(b) ||
+        Number(a.status === "awaiting") - Number(b.status === "awaiting") ||
         (a.status === "awaiting" && b.status === "awaiting"
           ? (b.closed_on ?? "").localeCompare(a.closed_on ?? "")
           : 0) ||

@@ -381,3 +381,99 @@ test("approved client needs show the deal, client, description and source fields
     "3",
   ]);
 });
+
+test("vendor history expands each real thread once with sender, direction and local time", () => {
+  const { context, render } = setup();
+  const latest = {
+    id: filedId,
+    kind: "email",
+    when,
+    summary: "Re: Sample subject",
+    detail: null,
+    sender: "Example Partner",
+    direction: "Sent",
+    open_ids: [filedId],
+  } as const;
+  const first = {
+    ...latest,
+    id: emailId,
+    when: "2026-10-03T16:00:00Z",
+    sender: "Example Sender",
+    direction: "Received",
+    open_ids: [emailId],
+  } as const;
+  const unrelated = { ...first, id: callId, open_ids: [callId] } as const;
+  const record = {
+    ...vendor,
+    conversation_history: { groups: [{ entries: [latest, first] }, { entries: [unrelated] }], next_page: null },
+  } satisfies VendorSectionRecord;
+  const node = render(conversationsHtml(context, record));
+  assert.equal(node.querySelectorAll("details").length, 2);
+  assert.match(node.querySelector("summary")?.textContent ?? "", /2 messages/);
+  assert.match(node.textContent, /Sent · Example Partner · Oct 4, 2026, 11:00 AM/);
+  assert.match(node.textContent, /Received · Example Sender · Oct 3, 2026, 11:00 AM/);
+  assert.deepEqual(
+    hrefs(node, "a"),
+    [filedId, emailId, callId].map((id) => `/vendors?owner=joe&email=${id}`),
+  );
+});
+
+test("loading older conversations keeps the open thread visible and retries the same page after a failed read", async () => {
+  const { context, render } = setup();
+  const entry = {
+    id: filedId,
+    when,
+    kind: "email",
+    summary: "Newer exchange",
+    detail: null,
+    sender: "Example Sender",
+    direction: "Received",
+    open_ids: [filedId],
+  } as const;
+  const paths: string[] = [];
+  const fetchRead = async (path: string) => {
+    paths.push(path);
+    if (paths.length === 1) return new Response(null, { status: 503 });
+    return Response.json({
+      record: {
+        conversation_history: {
+          groups: [{ entries: [{ ...entry, id: emailId, summary: "Older exchange", open_ids: [emailId] }] }],
+          next_page: null,
+        },
+      },
+    });
+  };
+  const node = render(
+    conversationsHtml(
+      { ...context, fetchRead },
+      {
+        ...vendor,
+        conversation_history: { groups: [{ entries: [entry] }], next_page: 2 },
+      },
+    ),
+  );
+  const more = required(node.querySelector("button"));
+  const notice = required(node.querySelector('[role="status"]'));
+  const visible = required(node.querySelector("details"));
+  visible.open = true;
+  const load = async () => {
+    const changed = Promise.withResolvers<void>();
+    const observer = new context.window.MutationObserver(() => {
+      if (notice.textContent) changed.resolve();
+    });
+    observer.observe(notice, { childList: true });
+    more.click();
+    await changed.promise;
+    observer.disconnect();
+  };
+  await load();
+  assert.match(notice.textContent ?? "", /Try again/);
+  assert.equal(node.querySelectorAll("summary").length, 1);
+  await load();
+  assert.equal(paths.length, 2);
+  assert.equal(paths[0], paths[1]);
+  assert.match(paths[1] ?? "", /history_page=2/);
+  assert.equal(node.querySelectorAll("summary").length, 2);
+  assert.equal(visible.open, true);
+  assert.equal(node.querySelector("button"), null);
+});
