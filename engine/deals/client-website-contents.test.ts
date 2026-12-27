@@ -451,16 +451,20 @@ test("a live portal release supplies the deal's published properties and photos 
 			},
 		],
 	});
-	const other = await contents(otherDeal);
-	assert.deepEqual(other.website, {
-		slug: otherSlug,
-		revision: 1,
-		published_at: published,
+	assert.deepEqual(await contents(otherDeal), {
+		website: { slug: otherSlug, revision: 1, published_at: published },
+		properties: [
+			{
+				property_id: second,
+				name: "Other Deal Place",
+				address: "3 Example Way",
+				size_sf: null,
+				rate: null,
+				photo_url: null,
+				position: 1,
+			},
+		],
 	});
-	assert.deepEqual(
-		other.properties.map(({ name }: { name: string }) => name),
-		["Other Deal Place"],
-	);
 	const shown = await read(deal, { path: photo });
 	assert.equal(shown.status, 200);
 	assert.equal(await shown.text(), "example photo bytes");
