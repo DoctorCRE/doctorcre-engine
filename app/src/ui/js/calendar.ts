@@ -45,7 +45,7 @@ import { formatCalendarDate, weekdayName } from "./visual-system.ts";
 
 type MeetingsState = {
   range: { from: string; to: string } | null;
-  status: string;
+  status: Awaited<ReturnType<typeof readMeetings>>["status"] | "loading";
   entries: CalendarEntry[];
   notes: string[];
   outlook: OutlookSync[];
@@ -167,6 +167,9 @@ const KINDS: readonly { type: EntryKind; label: string; many: string }[] = [
 ];
 const typeLabel = (entry: CalendarEntry): string => KINDS.find((kind) => kind.type === entry.type)?.label ?? "";
 const eventCount = (count: number): string => `${count} ${count === 1 ? "event" : "events"}`;
+const meetingsIncomplete = (): boolean => view.meetings.status === "loading" || view.meetings.status === "unavailable";
+const dayEventCount = (count: number, empty = "0 events"): string =>
+  count ? eventCount(count) : meetingsIncomplete() ? "" : empty;
 const dayRows = (day: string): CalendarEntry[] => view.byDay.get(day) || [];
 const weekdayOf = (day: string): string => WEEKDAYS[new Date(day).getUTCDay()] ?? "";
 const dayHeading = (day: string): string => `${weekdayOf(day)}, ${shortDay(day, view.today)}`;
@@ -275,9 +278,7 @@ function dayCell(cell: CalendarCell, weekRules: string[] | null = null) {
   const more = weekRules ? 0 : rows.length - shown.length;
   const selected = cell.day === selectedDay();
   const readable = formatCalendarDate(cell.day);
-  const label = [readable, isToday ? "today" : "", rows.length ? eventCount(rows.length) : "no events"]
-    .filter(Boolean)
-    .join(", ");
+  const label = [readable, isToday ? "today" : "", dayEventCount(rows.length, "no events")].filter(Boolean).join(", ");
   return el(
     "div",
     {
@@ -513,7 +514,9 @@ function paintAgenda(days: readonly CalendarCell[]): void {
                   ),
                 ),
               )
-            : el("p", { class: "cal-agenda-empty" }, "No events."),
+            : meetingsIncomplete()
+              ? ""
+              : el("p", { class: "cal-agenda-empty" }, "No events."),
         ),
       ),
     ),
@@ -534,7 +537,13 @@ function paintList(layout: { title: string; days: CalendarCell[] }): void {
             type: "button",
             "data-select-day": day,
             "aria-pressed": String(day === focusedDay),
-            "aria-label": `${formatCalendarDate(day)}${day === view.today ? ", today" : ""}, ${eventCount(dayRows(day).length)}`,
+            "aria-label": [
+              formatCalendarDate(day),
+              day === view.today ? "today" : "",
+              dayEventCount(dayRows(day).length),
+            ]
+              .filter(Boolean)
+              .join(", "),
           },
           el("span", { class: "cal-day-weekday" }, weekdayOf(day)),
           el("span", { class: "cal-day-num", "data-today": day === view.today ? "true" : null }, Number(day.slice(8))),
@@ -676,13 +685,13 @@ function dayRecord(day: string, { upcoming = false }: { upcoming?: boolean } = {
   const status =
     phase === "unauthorized" || phase === "unavailable"
       ? "Calendar unavailable."
-      : phase === "loading" || phase === "reading"
+      : phase === "loading" || phase === "reading" || view.meetings.status === "loading"
         ? "Reading Calendar…"
         : phase === "partial"
           ? "Day may be incomplete. Refresh."
           : "";
   return {
-    eyebrow: [rows.length ? eventCount(rows.length) : "Nothing scheduled", day === view.today ? "Today" : ""]
+    eyebrow: [dayEventCount(rows.length, "Nothing scheduled"), day === view.today ? "Today" : ""]
       .filter(Boolean)
       .join(" · "),
     title: formatCalendarDate(day) ?? day,
@@ -691,7 +700,11 @@ function dayRecord(day: string, { upcoming = false }: { upcoming?: boolean } = {
       body.append(
         fragment(
           status ? el("p", { class: "cal-pane-status" }, status) : "",
-          rows.length ? dayEntries(rows) : status ? "" : el("p", { class: "cal-pane-status" }, "No events scheduled."),
+          rows.length
+            ? dayEntries(rows)
+            : status || meetingsIncomplete()
+              ? ""
+              : el("p", { class: "cal-pane-status" }, "No events scheduled."),
           next.length ? comingUp(next) : "",
         ),
       ),
@@ -833,8 +846,8 @@ function withActions<T extends HTMLElement>(
   container.querySelector(".v2-pane-band > button:last-child")?.setAttribute("aria-label", "Close day");
   const eyebrow = container.querySelector(".v2-pane-eyebrow");
   if (eyebrow && !entry && day === view.today) {
-    const countText = dayRows(day).length ? eventCount(dayRows(day).length) : "Nothing scheduled";
-    eyebrow.replaceChildren(countText, " · ", el("span", { class: "cal-today-mark" }, "Today"));
+    const countText = dayEventCount(dayRows(day).length, "Nothing scheduled");
+    eyebrow.replaceChildren(countText ? `${countText} · ` : "", el("span", { class: "cal-today-mark" }, "Today"));
   }
   const body = container.querySelector(".v2-pane-body");
   if (body) body.id = "dayPanelBody";
@@ -1042,7 +1055,7 @@ const STATE_COPY: Readonly<Record<string, string | undefined>> = {
 };
 
 function paintState(phase: ReturnType<typeof calendarPhase>): void {
-  const message = STATE_COPY[phase];
+  const message = STATE_COPY[phase] ?? (view.meetings.status === "loading" ? STATE_COPY.loading : undefined);
   const block = requireEl("calState");
   block.hidden = !message;
   const signIn =
@@ -1112,7 +1125,8 @@ function render(): void {
   if (view.focusEntry && !dayRows(selectedDay()).some((row) => row.key === view.focusEntry)) focusEvent(null);
   const periodRows = layout.days.flatMap((cell) => (cell.inMonth ? dayRows(cell.day) : []));
   requireEl("calPeriod").textContent = layout.title;
-  const total = ["ready", "partial", "empty"].includes(phase) ? eventCount(periodRows.length) : "";
+  const total =
+    !meetingsIncomplete() && ["ready", "partial", "empty"].includes(phase) ? eventCount(periodRows.length) : "";
   const countEl = requireEl("calCount");
   if (countEl.textContent !== total) countEl.textContent = total;
   paintBand();
@@ -1122,7 +1136,10 @@ function render(): void {
     ? calendarAsOf(updatedLabel(view.updatedAt), view.meetings.outlook, Date.now())
     : "";
   const grid = requireEl("calGrid");
-  grid.setAttribute("aria-busy", String(phase === "loading" || phase === "reading"));
+  grid.setAttribute(
+    "aria-busy",
+    String(phase === "loading" || phase === "reading" || view.meetings.status === "loading"),
+  );
   const failed = phase === "unauthorized" || phase === "unavailable";
   const phoneMonthAgenda = PHONE.matches && state.view === "month";
   grid.hidden = list || failed;
@@ -1171,7 +1188,8 @@ function announceDay(day: string): void {
     return;
   }
   const incomplete = calendarPhase(view.result) === "partial" ? " This day may be incomplete." : "";
-  announce(`${formatCalendarDate(day)}: ${eventCount(dayRows(day).length)}.${incomplete}`);
+  const count = dayEventCount(dayRows(day).length);
+  announce(`${formatCalendarDate(day)}${count ? `: ${count}` : ""}.${incomplete}`);
 }
 
 function refreshSelectedDeal(dealId: string): void {
@@ -1489,7 +1507,7 @@ async function loadMeetings(): Promise<void> {
   const range = visibleRange(calendarLayout(view.state).days);
   if (!client || calendarPhase(view.result) === "unauthorized" || sameRange(view.meetings.range, range)) return;
   const sequence = ++view.meetingSequence;
-  view.meetings = { ...view.meetings, range, entries: [], notes: [] };
+  view.meetings = { ...view.meetings, range, status: "loading", entries: [], notes: [] };
   const read = await readMeetings(client, range);
   if (sequence !== view.meetingSequence) return;
   view.meetings = { ...read, range };
@@ -1505,7 +1523,8 @@ async function load(): Promise<boolean | undefined> {
   const meetingSequence = ++view.meetingSequence;
   const shownMeetings =
     sameRange(view.meetings.range, range) && ["ready", "partial"].includes(view.meetings.status) ? view.meetings : null;
-  if (!sameRange(view.meetings.range, range)) view.meetings = { ...view.meetings, range, entries: [], notes: [] };
+  if (!sameRange(view.meetings.range, range))
+    view.meetings = { ...view.meetings, range, status: "loading", entries: [], notes: [] };
   if (!showingResults) {
     view.result = { status: "loading", entries: [], undated: [], failed: [], dealCount: 0, readCount: 0 };
     render();

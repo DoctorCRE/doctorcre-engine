@@ -161,9 +161,14 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
 
   await t.test("The cross-year Calendar week clears Search on narrow phones", async (t) => {
     for (const theme of ["light", "dark"] as const) {
-      const page = await browser.newPage({ colorScheme: theme, viewport: { width: 390, height: 844 } });
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
       t.after(() => closeCalendar(page));
+      await page.addInitScript(
+        (theme) => localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme })),
+        theme,
+      );
       await openCalendar(page, server, "/calendar?view=week&d=2026-12-27");
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       const period = page.locator(".cal-period");
       await expect(period).toHaveText("Dec 27, 2026 – Jan 2, 2027");
       await expect(page.locator(".app-shell-search")).toBeVisible();
