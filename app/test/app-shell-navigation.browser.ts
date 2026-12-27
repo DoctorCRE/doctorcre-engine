@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
+import { startWorkerFixture } from "../scripts/fixture-http.ts";
 import { createQaServer } from "../scripts/qa-fixture-server.ts";
 import { animationsSettled, chromium } from "./browser-harness.ts";
 
@@ -15,6 +17,60 @@ const desktopDestinations = [
   "Marketing",
 ];
 const phoneMoreDestinations = [...desktopDestinations, "Territory Radar"];
+
+test("manual campaign enrollment has a native disclosure marker", async (t) => {
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: {
+      ENGINE_ROUTING: { get: async () => "on" },
+      PARTNER_APP: {
+        async fetch(request: Request) {
+          switch (new URL(request.url).pathname) {
+            case "/auth/session":
+              return Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic-csrf" });
+            case "/api/engine/lead-management/outreach/control":
+              return Response.json({ control: null });
+            case "/api/engine/lead-management/sequences":
+              return Response.json({ sequences: [] });
+            default:
+              return new Response(null, { status: 404 });
+          }
+        },
+      },
+    },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [width, height, touch, colorScheme] of [
+    [390, 844, true, "dark"],
+    [820, 1180, true, "light"],
+    [1440, 900, false, "dark"],
+  ] as const) {
+    await t.test(`${width}px ${colorScheme}`, async (t) => {
+      const page = await browser.newPage({
+        viewport: { width, height },
+        hasTouch: touch,
+        isMobile: touch,
+        colorScheme,
+      });
+      t.after(() => page.close());
+      await page.goto(`${server.origin}/leads?mode=live&tab=campaigns`);
+      const summary = page.locator(".lead-management-manual > summary");
+      await summary.waitFor({ timeout: 5000 });
+      const disclosure = await summary.evaluate((node) => ({
+        display: getComputedStyle(node).display,
+        marker: getComputedStyle(node).listStyleType,
+        height: node.getBoundingClientRect().height,
+      }));
+      assert.equal(disclosure.display, "list-item");
+      assert.equal(disclosure.marker, "disclosure-closed");
+      if (touch) assert.ok(disclosure.height >= 44);
+      await summary.press("Enter");
+      assert.equal(await summary.evaluate((node) => getComputedStyle(node).listStyleType), "disclosure-open");
+    });
+  }
+});
 
 test("the fixture shell carries the same navigation and account actions across layouts", async (t) => {
   const server = await (await createQaServer()).start();

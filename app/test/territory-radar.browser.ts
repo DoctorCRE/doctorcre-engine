@@ -118,19 +118,30 @@ test("Radar matches fit the feed and reading pane in Chromium", async (t) => {
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  for (const { width, touch } of [
-    { width: 320, touch: true },
-    { width: 390, touch: true },
-    { width: 1440, touch: false },
-    { width: 1440, touch: true },
-  ]) {
-    await t.test(`${width}px with ${touch ? "touch" : "mouse"}`, async (t) => {
-      const page = await browser.newPage({ viewport: { width, height: 920 }, hasTouch: touch });
+  for (const { width, touch, colorScheme } of [
+    { width: 320, touch: true, colorScheme: "light" },
+    { width: 390, touch: true, colorScheme: "dark" },
+    { width: 820, touch: true, colorScheme: "light" },
+    { width: 1440, touch: false, colorScheme: "light" },
+    { width: 1440, touch: true, colorScheme: "dark" },
+  ] as const) {
+    await t.test(`${width}px ${colorScheme} with ${touch ? "touch" : "mouse"}`, async (t) => {
+      const page = await browser.newPage({ viewport: { width, height: 920 }, hasTouch: touch, colorScheme });
       t.after(() => page.close());
       const pageResponse = await page.goto(`${server.origin}/territory-radar?mode=live&view=all`);
       assert.equal(pageResponse?.status(), 200);
       const row = page.locator(".radar-rows > li").first();
-      await row.getByText("2 possible matches").click();
+      const matches = row.locator("summary").filter({ hasText: "2 possible matches" });
+      await matches.waitFor();
+      const disclosure = await matches.evaluate((node) => ({
+        display: getComputedStyle(node).display,
+        marker: getComputedStyle(node).listStyleType,
+        height: node.getBoundingClientRect().height,
+      }));
+      assert.equal(disclosure.display, "list-item");
+      assert.equal(disclosure.marker, "disclosure-closed");
+      if (touch) assert.ok(disclosure.height >= 44);
+      await matches.click();
       const regions = [row];
       for (const region of regions) {
         await expect(region.getByRole("link", { name: "Example Dental Search" })).toHaveAttribute(

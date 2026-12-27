@@ -945,7 +945,8 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   .app-layout-topbar {
     position: sticky;
     inset-block-start: 0;
-    z-index: 2;
+    /* The layout's isolation keeps the shell controls above the pinned page header. */
+    z-index: calc(var(--z-sticky) + 1);
     background-color: var(--bg-sheet);
     /* Room for the pinned search, add and account buttons at the trailing edge. */
     --topbar-reserve: 136px;

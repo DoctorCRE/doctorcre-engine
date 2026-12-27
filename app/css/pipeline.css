@@ -636,6 +636,14 @@ details[open] > summary > .disclosure-chevron { transform: rotate(90deg); }
 .deal-updates { margin-bottom:var(--space-4); }
 .deal-updates .deal-note p { line-height:var(--line-height-body); }
 
+@media (min-width: 761px) and (not ((hover: none) and (pointer: coarse) and (max-width: 1023px))) {
+  /* The column needs enough scroll range when the form is its last item. */
+  .kanban-column:has(.prospect-add) {
+    --prospect-form-room: calc(8 * (var(--touch) + var(--space-1)) + var(--space-2));
+    padding-block-end: var(--prospect-form-room);
+  }
+  .kanban-column .prospect-add > input:first-child { scroll-margin-block-end: var(--prospect-form-room); }
+}
 @media (max-width: 650px) {
   .prospect-add > input { flex-basis: 100%; }
   /* Focusing Name must also reveal the Note and Save rows below it. */
