@@ -2008,8 +2008,9 @@ test("the client requirements Market menu shows its arrow", async (t) => {
           primitive.className = "v2-field";
           document.body.append(primitive);
           const read = (node: Element) => {
-            const { backgroundImage, backgroundRepeat, backgroundPosition, backgroundSize } = getComputedStyle(node);
-            return { backgroundImage, backgroundRepeat, backgroundPosition, backgroundSize };
+            const style = getComputedStyle(node);
+            const { backgroundImage, backgroundRepeat, backgroundPosition, backgroundSize, paddingInlineEnd } = style;
+            return { backgroundImage, backgroundRepeat, backgroundPosition, backgroundSize, paddingInlineEnd };
           };
           const styles = { shown: read(select), primitive: read(primitive) };
           primitive.remove();

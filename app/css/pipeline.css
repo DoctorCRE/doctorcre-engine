@@ -558,6 +558,7 @@ body.workspace-open #appLayout #appStatusLine:has(#boardAsOf):not(:has(#boardSta
 @media(max-width:650px) { .detail-controls { grid-template-columns: 1fr; } }
 
 .deal-detail select, .deal-detail input, .deal-detail textarea { min-width: var(--touch); min-height: var(--touch); color: var(--fg-1); background-color: var(--bg-raised); border: 1px solid var(--ring); border-radius: var(--radius-2); padding: 0 var(--space-2); font: inherit; }
+.deal-detail select.v2-field { padding-inline-end: var(--space-6); }
 .deal-detail :is(select, input, textarea)::placeholder { color: var(--fg-3); }
 .deal-detail :is(select, input, textarea):hover { border-color: var(--fg-3); }
 .deal-detail textarea { padding-block: var(--space-2); }
