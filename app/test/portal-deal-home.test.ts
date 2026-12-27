@@ -5,7 +5,12 @@ import { messagesSection } from "../src/portal/messages.ts";
 
 const deal = "00000000-0000-4000-8000-0000000000d1";
 const other = "00000000-0000-4000-8000-0000000000d2";
-const viewer = (preview = false, deals = [{ id: deal, name: "New clinic" }]) => ({
+const viewer = (
+  preview = false,
+  deals: { id: string; name: string; partner_first_name?: string | null }[] = [
+    { id: deal, name: "New clinic", partner_first_name: "Joe" },
+  ],
+) => ({
   name: "Example Contact",
   preview,
   app_origin: preview ? "https://app.example.test" : null,
@@ -29,26 +34,31 @@ test("SH-6 the deal home leads with one next step and its 44 px action", () => {
   );
   assert.match(html, /Pick &lt;two&gt; tour dates/);
   assert.match(html, /Due Tuesday, Dec 8/);
-  assert.match(html, /class="portal-primary" href="\/deals\/[^"]+\/messages">Message your broker/);
+  assert.match(html, /class="portal-primary" href="\/deals\/[^"]+\/messages">Message Joe/);
   assert.match(html, /LOI expires<.*>Tuesday, Dec 15/);
   assert.match(html, /Updated Tuesday, Dec 1/);
   assert.match(html, /Messages<.*\s+<span class="portal-badge">2 new/);
-  assert.doesNotMatch(html, /Broker Preview/);
+  assert.doesNotMatch(html, /Partner Preview/);
   assert.doesNotMatch(html, /Your deals/, "one deal shows no switcher");
 });
 
-test("SH-6 with no client task the home says it is waiting on the broker", () => {
-  const html = homeSection({
-    viewer: viewer(),
-    deal: { id: deal, name: "New clinic" },
-    next_step: null,
-    phase_label: null,
-    dates: [],
-    updated_at: null,
-    unread: 0,
-  });
-  assert.match(html, /Waiting on your broker/);
-  assert.doesNotMatch(html, /Updated|Upcoming dates|portal-primary/);
+test("an empty deal home shows the selected deal partner or neutral copy", () => {
+  for (const [partner, waiting, progress] of [
+    ["Joe", "Waiting on Joe", "Joe will share progress here."],
+    ["Dell", "Waiting on Dell", "Dell will share progress here."],
+    [null, "Waiting on an update", "Progress will be shared here."],
+  ] as const) {
+    const current = { id: deal, name: "New clinic", partner_first_name: partner };
+    const html = homeSection({
+      viewer: viewer(false, [{ id: other, name: "Second clinic", partner_first_name: "Joe" }, current]),
+      deal: current,
+      next_step: null,
+      phase_label: null,
+    });
+    assert.ok(html.includes(waiting));
+    assert.ok(html.includes(progress));
+    assert.doesNotMatch(html, /Updated|Upcoming dates|portal-primary|broker/i);
+  }
 });
 
 test("SH-6 several deals show a named switcher", () => {
@@ -63,7 +73,7 @@ test("SH-6 several deals show a named switcher", () => {
   assert.match(portalNavigation(data.viewer, deal), /aria-current="page">New clinic/);
   assert.match(html, /<nav class="portal-deal-switcher" aria-label="Your deals">/);
   assert.match(html, /href="\/deals\/[^"]+">New clinic · North market/);
-  assert.match(homeSection({ viewer: viewer(false, []) }), /Waiting on your broker/);
+  assert.match(homeSection({ viewer: viewer(false, []) }), /Waiting on an update/);
 });
 
 test("PV-4 a preview shows the banner and keeps every link inside the preview", () => {
@@ -75,7 +85,7 @@ test("PV-4 a preview shows the banner and keeps every link inside the preview", 
     unread: 0,
   };
   const html = portalNavigation(page.viewer, deal) + homeSection(page);
-  assert.match(html, /Broker Preview — Viewing as Example Contact/);
+  assert.match(html, /Partner Preview · Viewing as Example Contact/);
   assert.match(html, /href="https:\/\/app\.example\.test\/deals\?deal=[^"]+&amp;tab=client-portal">Back to the App/);
   assert.match(html, /href="\/preview\/deals\/[^"]+\/messages"/);
   assert.doesNotMatch(html, /href="\/deals\//);
@@ -103,6 +113,7 @@ test("MS-2 and MS-7 the thread keeps line breaks, escapes markup and marks new r
   assert.match(html, /<strong>Example Broker<\/strong> · <strong>New<\/strong>/);
   assert.equal(html.match(/<strong>New<\/strong>/g)?.length, 1, "only the broker's unseen reply is new");
   assert.match(html, /<form action="\/deals\/[^"]+\/messages" method="post" data-portal-message>/);
+  assert.match(html, /<label for="portal-message-body">Message Joe<\/label>/);
   assert.match(html, /name="idempotency_key" value="[^"]+"/);
   assert.match(html, /name="csrf" value="a{64}"/);
 });
@@ -115,7 +126,17 @@ test("PV-4 a preview thread has no composer", () => {
     composer: null,
   });
   assert.match(html, /Preview is read only/);
+  assert.match(html, /<strong>Message Joe<\/strong>/);
   assert.doesNotMatch(html, /<form|<textarea/);
+});
+
+test("an unassigned deal uses a neutral message label", () => {
+  const html = messagesSection({
+    viewer: viewer(false, [{ id: deal, name: "New clinic", partner_first_name: null }]),
+    deal: { id: deal, name: "New clinic" },
+    composer: { csrf: "a".repeat(64), idempotency_key: other },
+  });
+  assert.match(html, /<label for="portal-message-body">Send a message<\/label>/);
 });
 
 test("the dashboard links to each shared section with the contact's own counts and next tour", () => {

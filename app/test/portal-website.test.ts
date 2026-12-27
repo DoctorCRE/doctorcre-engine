@@ -58,7 +58,7 @@ test("the portal shell renders one header, escaped text and only scoped website 
   assert.equal(document.querySelector(".portal-brand")?.getAttribute("href"), "/preview");
   assert.match(
     document.querySelector("aside")?.textContent ?? "",
-    /Broker Preview — Viewing as <script>Contact<\/script>/,
+    /Partner Preview · Viewing as <script>Contact<\/script>/,
   );
   assert.equal(document.querySelectorAll("script:not([src]), em").length, 0);
   assert.equal(document.querySelectorAll(".portal-preview-banner").length, 1);

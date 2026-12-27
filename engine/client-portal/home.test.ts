@@ -82,18 +82,21 @@ test("CP4 deal home shows only what a partner shared, live or pinned", async (t)
 		randomUUID(),
 		randomUUID(),
 	];
+	const dell = randomUUID();
 	await db.query(await readSchema("partner-auth.sql"));
 	await db.query(`
 		begin;
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
-			('${owner}', 'person', 'Example Broker'), ('${contact}', 'person', 'Example Contact');
-		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'partner_a', true);
+			('${owner}', 'person', 'Example Broker'), ('${contact}', 'person', 'Example Contact'),
+			('${dell}', 'person', 'Example Second Partner');
+		insert into app_user (id, slug, is_account_partner) values
+			('${owner}', 'joe', true), ('${dell}', 'dell', true);
 		insert into role (slug, label) values ('client_contact', 'Client contact');
 		insert into phase (slug, label) values ('touring', 'Touring'), ('closed', 'Closed');
 		insert into document_kind (slug, label) values ('fixture', 'Example file');
 		insert into deal (id, name, owner_user_id) values
-			('${dealA}', 'New clinic', '${owner}'), ('${dealB}', 'Second clinic', '${owner}');
+			('${dealA}', 'New clinic', '${owner}'), ('${dealB}', 'Second clinic', '${dell}');
 		insert into deal_party (deal_id, party_id, role) values
 			('${dealA}', '${contact}', 'client_contact'), ('${dealB}', '${contact}', 'client_contact');
 		insert into party_email (id, party_id, address, label) values ('${email}', '${contact}', 'contact@example.test', 'work');
@@ -129,6 +132,12 @@ test("CP4 deal home shows only what a partner shared, live or pinned", async (t)
 		assert.equal(response.status, 200);
 		return page(response);
 	};
+	const firstDeal = {
+		id: dealA,
+		name: "New clinic",
+		has_website: false,
+		partner_first_name: "Joe",
+	};
 
 	await t.test(
 		"SH-1 and SH-2 a new enrollment sees an empty deal home",
@@ -147,7 +156,7 @@ test("CP4 deal home shows only what a partner shared, live or pinned", async (t)
 				{ ...body, viewer: undefined },
 				{
 					viewer: undefined,
-					deal: { id: dealA, name: "New clinic", has_website: false },
+					deal: firstDeal,
 					next_step: null,
 					phase_label: null,
 					dates: [],
@@ -160,7 +169,7 @@ test("CP4 deal home shows only what a partner shared, live or pinned", async (t)
 				name: "Example Contact",
 				preview: false,
 				app_origin: null,
-				deals: [{ id: dealA, name: "New clinic", has_website: false }],
+				deals: [firstDeal],
 			});
 		},
 	);
@@ -204,7 +213,7 @@ test("CP4 deal home shows only what a partner shared, live or pinned", async (t)
 					return Reflect.apply(query, this, args);
 				},
 			);
-			const deal = { id: dealA, name: "New clinic", has_website: false };
+			const deal = firstDeal;
 			const csrf = await keyedDigest(env.PORTAL_SESSION_SECRET, "csrf", token);
 			const identityCounts: number[] = [];
 			for (const preview of [false, true]) {
@@ -341,12 +350,15 @@ test("CP4 deal home shows only what a partner shared, live or pinned", async (t)
 			);
 			const landing = await check("/");
 			assert.equal(landing.status, 200);
-			assert.deepEqual(
-				(await page(landing)).viewer.deals.map(
-					({ name }: { name: string }) => name,
-				),
-				["New clinic", "Second clinic"],
-			);
+			assert.deepEqual((await page(landing)).viewer.deals, [
+				firstDeal,
+				{
+					id: dealB,
+					name: "Second clinic",
+					has_website: false,
+					partner_first_name: "Dell",
+				},
+			]);
 			const next = await check(`/?next=${dealB}`);
 			assert.equal(next.headers.get("location"), `/deals/${dealB}`);
 			const unknown = await check(`/?next=${randomUUID()}`);

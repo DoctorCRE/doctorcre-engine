@@ -18,7 +18,7 @@ export async function portalViewer({
 }: PortalRouteContext): Promise<PortalViewer> {
 	const deals = await db
 		.selectFrom("portal_deals")
-		.select(["deal_id", "name"])
+		.select(["deal_id", "name", "partner_first_name"])
 		.select(
 			sql<boolean>`exists (select from portal_websites where deal_id = portal_deals.deal_id)`.as(
 				"has_website",
@@ -32,8 +32,11 @@ export async function portalViewer({
 		name: viewerName ?? "",
 		preview,
 		app_origin: preview ? env.PARTNER_APP_ORIGIN : null,
-		deals: deals.flatMap(({ deal_id, name, has_website }) =>
-			deal_id ? [{ id: deal_id, name: name ?? "", has_website }] : [],
+		deals: deals.flatMap(
+			({ deal_id, name, has_website, partner_first_name }) =>
+				deal_id
+					? [{ id: deal_id, name: name ?? "", has_website, partner_first_name }]
+					: [],
 		),
 	};
 }

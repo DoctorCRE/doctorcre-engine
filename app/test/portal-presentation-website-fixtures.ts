@@ -78,7 +78,7 @@ export function portalWebsitePage(preview: boolean) {
       name: "Example Contact",
       preview,
       app_origin: preview ? "https://app.example.test" : null,
-      deals: [{ id: deal, name: dealName, has_website: true }],
+      deals: [{ id: deal, name: dealName, has_website: true, partner_first_name: preview ? "Dell" : "Joe" }],
     },
     deal_id: deal,
     release_id: release,

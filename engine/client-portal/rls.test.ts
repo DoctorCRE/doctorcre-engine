@@ -10,6 +10,34 @@ const digest = (value: string) =>
 	createHash("sha256").update(value).digest("hex");
 const denied = { code: "42501" };
 
+test("the partner-name migration replaces the existing deal view in place", async (t) => {
+	const { db, setup, cleanup } = copyTest();
+	t.after(cleanup);
+	await setup();
+	const view = () =>
+		db.query(`
+		select pg_get_viewdef(oid) as definition, relowner, relacl, reloptions
+		from pg_class where oid = 'next.portal_deals'::regclass`);
+	const fresh = (await view()).rows;
+	await db.query(`
+		drop view portal_deals;
+		revoke select (owner_user_id) on deal from portal_projection_owner;
+		revoke select (id, slug, is_account_partner) on app_user from portal_projection_owner;
+		create view portal_deals with (security_barrier = true) as
+		select e.deal_id, d.name
+		from portal_enrollment e join deal d on d.id = e.deal_id
+		where e.revoked_at is null and e.party_id = portal_session_party();
+		grant select on portal_deals to client_portal, client_portal_preview;
+		alter view portal_deals owner to portal_projection_owner;
+		create view dependent_deal_read as select deal_id, name from portal_deals;`);
+	const migration = await readSchema("add-portal-partner-name.sql");
+	for (let run = 0; run < 2; run++) {
+		await db.query(migration);
+		assert.deepEqual((await view()).rows, fresh);
+		await db.query("select deal_id, name from dependent_deal_read");
+	}
+});
+
 function loginUrl(connectionString: string) {
 	const url = new URL(connectionString);
 	url.username = "engine_client_portal";
@@ -19,6 +47,8 @@ function loginUrl(connectionString: string) {
 
 async function seed(db: pg.Client) {
 	const owner = randomUUID();
+	const dell = randomUUID();
+	const staff = randomUUID();
 	const [contactA, contactB, contactC] = [
 		randomUUID(),
 		randomUUID(),
@@ -63,10 +93,13 @@ async function seed(db: pg.Client) {
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${owner}', 'person', 'Example Broker'),
+			('${dell}', 'person', 'Example Second Partner'),
+			('${staff}', 'person', 'Example Staff'),
 			('${contactA}', 'person', 'Example Contact A'),
 			('${contactB}', 'person', 'Example Contact B'),
 			('${contactC}', 'person', 'Example Contact C');
-		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'partner_a', true);
+		insert into app_user (id, slug, is_account_partner) values
+			('${owner}', 'joe', true), ('${dell}', 'dell', true), ('${staff}', 'staff', false);
 		insert into doctorcre_auth."user" (id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")
 			values ('fixture-auth-user', '${owner}', 'Example Broker', 'broker@example.test', true, now(), now());
 		insert into doctorcre_auth.account (id, "userId", "providerId", "accountId", "createdAt", "updatedAt")
@@ -80,8 +113,8 @@ async function seed(db: pg.Client) {
 		insert into document_kind (slug, label) values ('fixture', 'Example file');
 
 		insert into deal (id, name, owner_user_id) values
-			('${dealA}', 'Example Deal A', '${owner}'), ('${dealB}', 'Example Deal B', '${owner}'),
-			('${dealC}', 'Example Deal C', '${owner}'), ('${dealD}', 'Example Deal D', '${owner}');
+			('${dealA}', 'Example Deal A', '${owner}'), ('${dealB}', 'Example Deal B', '${dell}'),
+			('${dealC}', 'Example Deal C', '${staff}'), ('${dealD}', 'Example Deal D', '${owner}');
 		insert into deal_phase_change (deal_id, happened_at, phase) values
 			('${dealC}', now() - interval '30 days', 'closed'),
 			('${dealD}', now() - interval '120 days', 'closed');
@@ -312,16 +345,30 @@ test("the portal database boundary isolates deals, sessions, and writes", async 
 	await t.test(
 		"V-DB-04 sessions read only their deal and released files with unfiltered SQL",
 		async () => {
+			const dealA = {
+				deal_id: f.dealA,
+				name: "Example Deal A",
+				partner_first_name: "Joe",
+			};
+			const dealB = {
+				deal_id: f.dealB,
+				name: "Example Deal B",
+				partner_first_name: "Dell",
+			};
+			const dealC = {
+				deal_id: f.dealC,
+				name: "Example Deal C",
+				partner_first_name: null,
+			};
 			for (const [session, deals, shared] of [
-				[f.sessionA, [f.dealA, f.dealC], ["Shared A", "Shared C"]],
-				[f.sessionC, [f.dealB], ["Shared B"]],
+				[f.sessionA, [dealA, dealC], ["Shared A", "Shared C"]],
+				[f.sessionC, [dealB], ["Shared B"]],
 			] as const) {
 				await asPortal(session, async () => {
 					assert.deepEqual(
-						(await client.query("select * from portal_deals")).rows
-							.map((row) => row.deal_id)
-							.sort(),
-						[...deals].sort(),
+						(await client.query("select * from portal_deals order by name"))
+							.rows,
+						deals,
 					);
 					assert.deepEqual(
 						(await client.query("select * from portal_documents")).rows
@@ -336,13 +383,23 @@ test("the portal database boundary isolates deals, sessions, and writes", async 
 						for (const row of rows) {
 							if ("deal_id" in row)
 								assert.ok(
-									deals.some((id) => id === row.deal_id),
+									deals.some(({ deal_id }) => deal_id === row.deal_id),
 									relname,
 								);
 						}
 					}
 				});
 			}
+			await asPortal(
+				f.sessionPreview,
+				async () => {
+					assert.deepEqual(
+						(await client.query("select * from portal_deals")).rows,
+						[dealA],
+					);
+				},
+				"client_portal_preview",
+			);
 		},
 	);
 
@@ -490,7 +547,7 @@ test("the portal database boundary isolates deals, sessions, and writes", async 
 			`,
 					[key, f.dealA, body],
 				);
-				assert.deepEqual(rows, [{ messages: 1, updates: 2, audit_bodies: 0 }]);
+				assert.deepEqual(rows, [{ messages: 1, updates: 4, audit_bodies: 0 }]);
 
 				await db.query(
 					"update portal_upload set state = 'accepted', document_id = $1 where attempt = $2",

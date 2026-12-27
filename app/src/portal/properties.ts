@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { closedNotice, dayLabel, esc } from "./home.ts";
+import type { PortalViewer } from "../../../shared/portal-viewer.ts";
+import { closedNotice, dayLabel, esc, messageLabel } from "./home.ts";
 
 const text = z.string().nullable();
 const reactions = z.enum(["love", "maybe", "pass"]);
@@ -40,11 +41,12 @@ const dataSchema = z.object({
 });
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
 
-export function propertiesSection(data: unknown) {
+export function propertiesSection(data: unknown, viewer: PortalViewer) {
   const result = dataSchema.safeParse(data);
   if (!result.success) return "";
   const { deal, preview, writable, csrf, properties } = result.data;
   const prefix = preview ? "/preview" : "";
+  const partner = viewer.deals.find(({ id }) => id === deal)?.partner_first_name;
   return `<h1>Shortlist</h1>${closedNotice(writable, preview)}<section class="shortlist">
     ${
       properties.length
@@ -61,7 +63,7 @@ export function propertiesSection(data: unknown) {
         <div class="space-cost"><h3>Estimated monthly space cost</h3>
         ${
           property.estimated_monthly_cost === null
-            ? `<p><a href="${prefix}/deals/${deal}/messages">Ask your broker</a></p>`
+            ? `<p><a href="${prefix}/deals/${deal}/messages">${esc(partner ? `Ask ${partner}` : messageLabel())}</a></p>`
             : `<p><strong>${dollars.format(BigInt(property.estimated_monthly_cost))}</strong> per month</p>
           <p class="muted">Includes base rent and estimated operating expenses${date ? ` · As of <time datetime="${esc(date)}">${dayLabel(date)}</time>` : ""}</p>`
         }
