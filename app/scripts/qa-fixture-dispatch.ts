@@ -553,7 +553,12 @@ export function createQaDispatcher({
       "/api/engine/calendar/critical-dates": { schema_version: "calendar-critical-dates.v1", critical_dates: [] },
       "/api/engine/weekly-reviews": { items: [] },
       "/api/engine/deals/home-context": { deals: [] },
-      "/api/engine/calendar/meetings": { ok: true, schema_version: "calendar-meetings.v1", meetings: [] },
+      "/api/engine/calendar/meetings": {
+        ok: true,
+        schema_version: "calendar-meetings.v1",
+        meetings: [],
+        tours: { state: "empty", reason: null, items: [] },
+      },
       "/api/engine/lead-management/outreach/daily-batch": {
         schema_version: "lead-daily-outreach.v1",
         date: businessDay(),
