@@ -463,8 +463,9 @@ for (const width of [1440, 390]) {
     const fees = main.getByRole("region", { name: "Fee milestones" });
     await expect(fees.getByRole("listitem")).toHaveText([
       "Example Riverview OrthoOverdue · $12,500.50 · Thu, Dec 10, 2026",
-      "Example Quiet DealUnpaid · 87 days open, no due date · Amount not recorded",
+      "Example Quiet DealUnpaid 87 days · Amount not recorded",
     ]);
+    await expect(main.getByText("Week of Dec 14", { exact: true })).toBeVisible();
     await expect(fees.getByRole("link", { name: "Example Riverview Ortho" })).toHaveAttribute(
       "href",
       `/deals?deal=${endedDeal}&mode=live`,
@@ -479,7 +480,7 @@ for (const width of [1440, 390]) {
     assert.equal(
       await page.evaluate(() => navigator.clipboard.readText()),
       `Partner snapshot
-Week of Mon, Dec 14, 2026 · As of Dec 14, 10:00 AM Central
+Week of Dec 14
 
 Upcoming critical dates
 
@@ -494,7 +495,7 @@ Overdue · $12,500.50 · Thu, Dec 10, 2026
 ${link(endedDeal)}
 
 Example Quiet Deal
-Unpaid · 87 days open, no due date · Amount not recorded
+Unpaid 87 days · Amount not recorded
 ${link(quietDeal)}
 
 Active deals (3)
@@ -572,7 +573,7 @@ test("Partner snapshot failures and an older Engine leave the review and call wo
   assert.equal(
     await page.evaluate(() => navigator.clipboard.readText()),
     `Partner snapshot
-Week of Mon, Dec 14, 2026 · As of Dec 14, 10:00 AM Central
+Week of Dec 14
 
 Upcoming critical dates
 
@@ -648,7 +649,7 @@ test("Weekly call keeps parked and ended deals in Monday review and shows deal f
       next_date: "2026-12-18",
       ball: "dell",
       blocker: { kind: "held", until: "2026-12-22" },
-      next_decision: { kind: "counter_offer", ball: "dell" },
+      next_decision: { kind: "file_to_deal", ball: "dell" },
     },
   );
   await openMonday(page, fake, hub());
@@ -669,9 +670,9 @@ test("Weekly call keeps parked and ended deals in Monday review and shows deal f
   await expect(reviewItems.getByRole("link", { name: "Example Northside Clinic" })).toHaveCount(0);
   await expect(callRow.getByText(/Confirm counter terms/)).toHaveCount(1);
   await expect(callRow.getByText("Changed: 1 offer changed", { exact: true })).toBeVisible();
-  await expect(callRow.getByText("Ball: Dell", { exact: true })).toBeVisible();
+  await expect(callRow.getByText("Waiting on Dell", { exact: true })).toBeVisible();
   await expect(callRow.getByText(/Blocker: Held until/)).toBeVisible();
-  await expect(callRow.getByText("Decision waiting: counter offer", { exact: true })).toBeVisible();
+  await expect(callRow.getByText("Your call: file an email", { exact: true })).toBeVisible();
 
   await expect(reviewItems.getByRole("link", { name: "Example Oakridge Dental" })).toBeVisible();
   await expect(reviewItems.getByRole("link", { name: "Example Riverview Ortho" })).toBeVisible();

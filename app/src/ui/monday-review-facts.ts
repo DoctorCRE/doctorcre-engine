@@ -1,3 +1,4 @@
+import type { DOC_SCOREBOARD_SUGGESTION_KINDS } from "../../../shared/doc-scoreboard.ts";
 import { decodeRecordInsight, type RecordInsight } from "../../../shared/record-insight.ts";
 
 export type ReviewFacts = {
@@ -22,6 +23,20 @@ const record = (value: unknown): value is Record<string, unknown> =>
 const text = (value: unknown) => (typeof value === "string" ? value : null);
 const count = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0);
 const words = (value: string) => value.replaceAll("_", " ");
+const decisionLabels = new Map(
+  Object.entries({
+    next_step: "next step",
+    next_step_done: "complete a step",
+    phase_move: "move to another stage",
+    new_lead: "add a lead",
+    lead_stage_move: "move a lead to another stage",
+    file_to_deal: "file an email",
+    possible_new_deal: "start a deal",
+    email_lead: "add a lead from email",
+    log_call: "log a call",
+    workflow_step: "playbook step",
+  } satisfies Record<(typeof DOC_SCOREBOARD_SUGGESTION_KINDS)[number], string>),
+);
 
 export function parseReviewFacts(row: Record<string, unknown>): ReviewFacts {
   const { since_review, blocker, next_decision, handoff } = row;
@@ -57,30 +72,33 @@ export function parseReviewFacts(row: Record<string, unknown>): ReviewFacts {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-function comparisonLine(since: NonNullable<ReviewFacts["since"]>) {
+function comparisonLine(since: NonNullable<ReviewFacts["since"]>, decision: string | null) {
   const changes = [
     since.activities && plural(since.activities, "touch", "touches"),
     since.phaseMoves && plural(since.phaseMoves, "phase move", "phase moves"),
   ]
     .filter(Boolean)
     .join(", ");
-  return since.status === "changed"
-    ? `Changed: ${since.highlights.join(" · ") || changes || "Needs review"}`
-    : `Since ${since.reviewedBefore ? "the last review" : "last Monday"}: ${changes || "no changes"}`;
+  if (since.status === "changed") {
+    const detail = since.highlights.join(" · ") || changes;
+    return detail ? `Changed: ${detail}` : decision ? null : "Changed: Needs review";
+  }
+  return `Since ${since.reviewedBefore ? "the last review" : "last Monday"}: ${changes || "no changes"}`;
 }
 
 export function reviewFactLines(facts: ReviewFacts, labels: Labels): string[] {
   const { since, ball, blocker, decision, handoff } = facts;
+  const reason = blocker?.reason?.trim();
   const blocked =
     blocker?.kind === "held"
-      ? `Held${blocker.until ? ` until ${labels.date(blocker.until) ?? blocker.until}` : ""}`
-      : blocker && `Parked${blocker.reason ? `: ${words(blocker.reason)}` : ""}`;
+      ? `Blocker: Held${blocker.until ? ` until ${labels.date(blocker.until) ?? blocker.until}` : ""}`
+      : blocker && `Parked${reason && reason !== "other" ? ` (${words(reason)})` : ""}`;
   const due = handoff?.due && labels.date(handoff.due);
   return [
-    since && comparisonLine(since),
-    ball && `Ball: ${labels.person(ball)}`,
-    blocked && `Blocker: ${blocked}`,
-    decision && `Decision waiting: ${words(decision)}`,
+    since && comparisonLine(since, decision),
+    ball && `Waiting on ${labels.person(ball)}`,
+    blocked,
+    decision && `Your call: ${decisionLabels.get(decision) ?? "review a suggestion"}`,
     handoff && `Handed over by ${labels.person(handoff.from)}: ${handoff.what}${due ? ` · Due ${due}` : ""}`,
   ].filter((line): line is string => typeof line === "string" && line !== "");
 }

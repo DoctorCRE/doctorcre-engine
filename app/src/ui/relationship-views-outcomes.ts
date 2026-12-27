@@ -1,8 +1,13 @@
 import type { RelationshipOutcomes } from "../../../shared/relationship-outcomes.ts";
 import type { dom } from "./dom.ts";
 
-const coverageRoles = new Set<unknown>(["lender", "counsel", "contractor"]);
-const coverageList = new Intl.ListFormat("en-US", { type: "conjunction" });
+const coverageLabels = [
+  ["lender", "lender"],
+  ["counsel", "attorney"],
+  ["contractor", "contractor"],
+] as const;
+const coverageRoles = new Set<unknown>(coverageLabels.map(([role]) => role));
+const coverageList = new Intl.ListFormat("en-US", { type: "disjunction" });
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -45,6 +50,36 @@ function isReport(value: unknown): value is RelationshipOutcomes {
   );
 }
 
+function coverageLines(gaps: RelationshipOutcomes["gaps"]) {
+  const groups = new Map<string, Set<string>>();
+  for (const { market, missing } of gaps) {
+    const labels = coverageLabels.filter(([role]) => missing.includes(role)).map(([, label]) => label);
+    const roles = coverageList.format(labels).replace(", or ", " or ");
+    const markets = groups.get(roles) ?? new Set<string>();
+    markets.add(market);
+    groups.set(roles, markets);
+  }
+  return Array.from(groups, ([roles, markets]) => `No ${roles} yet: ${Array.from(markets).join(", ")}`);
+}
+
+function referralDetails({
+  introductions,
+  meetings,
+  engagements,
+  wins,
+  collected_receipts,
+}: RelationshipOutcomes["referrals"][number]) {
+  return [
+    `${introductions} ${introductions === 1 ? "introduction" : "introductions"}`,
+    typeof meetings === "number" && `Meetings ${meetings}`,
+    typeof engagements === "number" && `Engagements ${engagements}`,
+    typeof wins === "number" && `Linked deal wins ${wins}`,
+    typeof collected_receipts === "number" && `Collected deal receipts ${dollars.format(collected_receipts)}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 export function renderRelationshipOutcomes({ el }: Pick<ReturnType<typeof dom>, "el">, value: unknown, open = false) {
   if (!isReport(value)) return null;
   return el(
@@ -62,9 +97,7 @@ export function renderRelationshipOutcomes({ el }: Pick<ReturnType<typeof dom>, 
           ? el(
               "ul",
               null,
-              value.gaps.map(({ vertical, market, missing }) =>
-                el("li", null, `${vertical} · ${market} · Missing ${coverageList.format(missing)}`),
-              ),
+              coverageLines(value.gaps).map((line) => el("li", null, line)),
             )
           : el("p", null, "No coverage gaps."),
       ),
@@ -76,12 +109,12 @@ export function renderRelationshipOutcomes({ el }: Pick<ReturnType<typeof dom>, 
           ? el(
               "ul",
               null,
-              value.referrals.map(({ direction, introductions, meetings, engagements, wins, collected_receipts }) =>
+              value.referrals.map((referral) =>
                 el(
                   "li",
                   null,
-                  el("strong", null, direction === "inbound" ? "Help received" : "Help given"),
-                  ` · ${introductions} ${introductions === 1 ? "introduction" : "introductions"} · Meetings ${meetings} · Engagements ${engagements} · Linked deal wins ${wins} · Collected deal receipts ${typeof collected_receipts === "number" ? dollars.format(collected_receipts) : collected_receipts}`,
+                  el("strong", null, referral.direction === "inbound" ? "Help received" : "Help given"),
+                  ` · ${referralDetails(referral)}`,
                 ),
               ),
             )

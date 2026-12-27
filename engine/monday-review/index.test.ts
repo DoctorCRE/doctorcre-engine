@@ -787,11 +787,7 @@ test("a review item says what changed since the previous review, who has the bal
 			activities: 3,
 			phase_moves: 1,
 			status: "changed",
-			highlights: [
-				"Moved to Research",
-				"2 emails, 1 meeting",
-				"1 proposal changed",
-			],
+			highlights: ["Moved to Research", "2 emails, 1 meeting"],
 		},
 		"each partner counts the meeting and their own mailbox, never the other's",
 	);
@@ -821,6 +817,65 @@ test("a review item says what changed since the previous review, who has the bal
 		reason: "client_paused",
 		note: null,
 	});
+});
+
+test("weekly review uses board labels for stage moves and keeps decision-only deals in focus", async (t) => {
+	const [prospecting, negotiating, deciding] = Array.from(
+		{ length: 3 },
+		randomUUID,
+	);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into phase (slug, label) values ('negotiation', 'Negotiation');
+		insert into deal (id, name, owner_user_id, created_at) values
+			('${prospecting}', 'Example Prospecting Deal', '${joeId}', '2026-11-20'),
+			('${negotiating}', 'Example Negotiating Deal', '${joeId}', '2026-11-20'),
+			('${deciding}', 'Example Decision Deal', '${joeId}', '2026-11-20');
+		insert into deal_party (deal_id, party_id, role) values
+			('${prospecting}', '${localClient}', 'client'),
+			('${negotiating}', '${localClient}', 'client'),
+			('${deciding}', '${localClient}', 'client');
+		alter table deal_phase_change disable trigger stamp_change;
+		insert into deal_phase_change (deal_id, phase, happened_at, changed_at, changed_by_user_id) values
+			('${prospecting}', 'pending', '2026-12-09', '2026-12-09', '${joeId}'),
+			('${negotiating}', 'negotiation', '2026-12-09', '2026-12-09', '${joeId}'),
+			('${deciding}', 'pending', '2026-11-20', '2026-11-20', '${joeId}');
+		alter table deal_phase_change enable trigger stamp_change;
+		set local engine.job = 'workflow_suggestions';
+		alter table proposal disable trigger stamp_change;
+		insert into proposal (kind, evidence, proposed_by_job, deal_id, what, owner_party_id,
+			todo_key, created_at, changed_at, changed_by_job)
+			values ('workflow_step', 'Example evidence', 'workflow_suggestions', '${deciding}',
+				'Check the package', '${joeId}', 'representation', '2026-11-20', '2026-11-20', 'workflow_suggestions');
+		set constraints all immediate;
+		alter table proposal enable trigger stamp_change;
+		commit;`);
+	const rows = await items(joe, reviewWeek);
+	await t.test("moves use the names on the board", () => {
+		const highlights = [prospecting, negotiating].map((id) => {
+			const since = rows.find((item) => item.deal_id === id)?.since_review;
+			assert.ok(isArguments(since));
+			assert.equal(since.phase_moves, 1);
+			return since.highlights;
+		});
+		assert.deepEqual(highlights, [
+			["Moved to Prospects"],
+			["Moved to Negotiating"],
+		]);
+	});
+	await t.test(
+		"a pending decision is a fact and adds no change highlight",
+		() => {
+			const item = rows.find((row) => row.deal_id === deciding);
+			assert.deepEqual(item?.next_decision, {
+				kind: "workflow_step",
+				ball: "joe",
+			});
+			const since = item?.since_review;
+			assert.ok(isArguments(since));
+			assert.equal(since.status, "changed");
+			assert.deepEqual(since.highlights, []);
+		},
+	);
 });
 
 test("Monday highlights filed notes, new and finished steps, and offer changes inside the review window", async () => {
