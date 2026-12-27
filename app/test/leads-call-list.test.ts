@@ -2,8 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { LeadTargetSuggestion } from "../../shared/leads.ts";
 import { recordInsightExamples } from "../../shared/record-insight.ts";
-import { callOpenerLaunch, projectCallList } from "../src/ui/js/leads-call-list.ts";
+import { callOpenerLaunch, projectCallList, recordInsightProofLine } from "../src/ui/js/leads-call-list.ts";
 import { lead } from "./leads-workspace-fixture.ts";
+
+test("call proof shows the dated fact without its wire prefix", () => {
+  assert.match(recordInsightProofLine(recordInsightExamples.local_context), /^Dental permit filed · /);
+});
 
 function suggestion(row: ReturnType<typeof lead>, reason_summary = "Next step due 2026-12-10"): LeadTargetSuggestion {
   return {

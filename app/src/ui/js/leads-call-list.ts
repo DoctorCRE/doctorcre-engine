@@ -168,12 +168,11 @@ function wholePostMetricsText(metrics: NonNullable<InsightPost["whole_post_metri
     .join(" · ");
 }
 
-function postCitations(el: El, post: InsightPost, sourceId: string): Child[] {
+function postCitations(el: El, post: InsightPost): Child[] {
   const platform = insightPlatforms[post.platform];
   const distribution = post.distribution === "paid" ? "Paid" : post.distribution === "organic" ? "Organic" : "";
   const channel = [distribution, platform].filter(Boolean).join(" ");
   const items: Child[] = [`${channel} · Published ${formatInsightDate(post.published_on)}`];
-  if (post.post_id !== sourceId) items.push(`Post ID · ${post.post_id}`);
   const postUrl = publicInsightUrl(post.source_url);
   if (postUrl) items.push(insightSourceLink(el, "Open post", postUrl));
   if (post.whole_post_metrics) items.push(wholePostMetricsText(post.whole_post_metrics));
@@ -188,7 +187,9 @@ export function recordInsightProofLine(insight: RecordInsight) {
   const platform = post && insightPlatforms[post.platform];
   const distribution = post?.distribution === "paid" ? "Paid" : post?.distribution === "organic" ? "Organic" : "";
   const channel = [distribution, platform].filter(Boolean).join(" ");
-  return [insight.headline, dateLabel, insight.kind === "inquiry" ? channel : platform].filter(Boolean).join(" · ");
+  return [insight.headline.replace(/^Local context · /, ""), dateLabel, insight.kind === "inquiry" ? channel : platform]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export function insightSourceLink(el: El, label: string, href: string) {
@@ -205,10 +206,10 @@ export function insightSourceLink(el: El, label: string, href: string) {
 }
 
 function callCitations(el: El, insight: RecordInsight): Child[] {
-  const { kind, evidence, source_id } = insight;
+  const { kind, evidence } = insight;
   switch (kind) {
     case "inquiry":
-      return [`Offer · ${evidence.offer.label}`, ...(evidence.post ? postCitations(el, evidence.post, source_id) : [])];
+      return [`Offer · ${evidence.offer.label}`, ...(evidence.post ? postCitations(el, evidence.post) : [])];
     case "warm_reply":
       return [
         evidence.last_sent_step === undefined
@@ -216,16 +217,13 @@ function callCitations(el: El, insight: RecordInsight): Child[] {
           : `${evidence.sequence_name} · Step ${evidence.last_sent_step}`,
       ];
     case "post_origin":
-      return postCitations(el, evidence, source_id);
+      return postCitations(el, evidence);
     case "public_research":
     case "local_context": {
       const sourceUrl = publicInsightUrl(evidence.source_url);
       return [
         "radar_item_id" in evidence && evidence.radar_stage.replaceAll("_", " "),
         sourceUrl ? insightSourceLink(el, evidence.source_label, sourceUrl) : evidence.source_label,
-        "registry_source_id" in evidence
-          ? `Registry source ID · ${evidence.registry_source_id}`
-          : `Radar item ID · ${evidence.radar_item_id}`,
         "radar_item_id" in evidence && insightSourceLink(el, "All Signals", recordInsightRadarHref(evidence)),
       ];
     }
@@ -242,9 +240,7 @@ function callEvidence(el: El, leadId: string, insight: RecordInsight) {
     el(
       "ul",
       null,
-      [insight.link_reason, `Source ID · ${insight.source_id}`, ...callCitations(el, insight)]
-        .filter(Boolean)
-        .map((citation) => el("li", null, citation)),
+      [insight.link_reason, ...callCitations(el, insight)].filter(Boolean).map((citation) => el("li", null, citation)),
     ),
   );
 }

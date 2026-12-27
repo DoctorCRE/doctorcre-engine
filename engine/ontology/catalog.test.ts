@@ -32,6 +32,19 @@ before(async () => {
 	await beforeBrokerageSplits(db);
 	await beforePartyReferrals(db);
 	await db.query(`
+		alter table next.lead_email_source drop constraint lead_email_source_prospect_identity,
+			add constraint lead_email_source_prospect_identity check ((
+		jsonb_typeof(prospect) = 'object'
+		and jsonb_typeof(prospect->'name') = 'string' and prospect->>'name' ~ '\\S'
+		and (
+			(jsonb_typeof(prospect->'email') = 'string'
+				and pg_input_is_valid(prospect->>'email', pg_typeof(null::email_address)::text))
+			or (jsonb_typeof(prospect->'phone') = 'string'
+				and pg_input_is_valid(prospect->>'phone', pg_typeof(null::phone_number)::text))
+			or (jsonb_typeof(prospect->'street_address') = 'string' and prospect->>'street_address' ~ '\\S'
+				and jsonb_typeof(prospect->'city') = 'string' and prospect->>'city' ~ '\\S')
+		)
+	) is true);
 		alter table next.activity drop constraint activity_kind_check,
 			add constraint activity_kind_check check (kind in ('email', 'call', 'meeting', 'note'));
 		alter table next.proposal drop constraint proposal_activity_kind_check,

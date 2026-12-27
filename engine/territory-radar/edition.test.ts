@@ -226,6 +226,13 @@ test("a week with signals needs a grounded story, and only a quiet week prints a
 	assert.equal(groundEdition(edition({ lead_story: story(["a"]) }), []), null);
 });
 
+test("the edition keeps a CON case number at the end of a 200-character headline", () => {
+	const title =
+		"Example Imaging asks to expand imaging access and equip the new facility with modern diagnostic equipment, additional exam rooms, and patient intake space… (Certificate of Need application AL2099-712)";
+	assert.equal(title.length, 200);
+	assert.equal(radarHeadline(title), title);
+});
+
 test("the fallback paper cleans filing numbering, cites the reported stage and source, and names a grounded next step", () => {
 	const snapshot: RadarSnapshot = {
 		schema_version: "territory-radar-snapshot.v1",
@@ -244,6 +251,7 @@ test("the fallback paper cleans filing numbering, cites the reported stage and s
 				corridor: "bay",
 				previous_stage: null,
 				stage: "filed",
+				source_name: "Alabama SHPDA CON announcements and CONRB meetings",
 				summary:
 					"A double-lane pad is planned. The site plan shows a bypass lane.",
 			}),
@@ -263,7 +271,18 @@ test("the fallback paper cleans filing numbering, cites the reported stage and s
 				corridor: "bay",
 				label: "Panama City · Panama City Beach",
 				group: "core",
-				items: [card("d1", { title: "Example Corridor retail pad" })],
+				items: [
+					card("d1", { title: "Example Corridor retail pad" }),
+					card("d2", {
+						title: "Example volunteers reporting unauthorized construction to",
+					}),
+					card("d3", {
+						title:
+							"ERP Permit Determination/Exemption: FPID No. 999999-1-11-01 SR 909 (Example St) 3R from Sample Dr to US 900",
+					}),
+					card("d4", { title: "Example clinic site plan" }),
+					card("d5", { title: "Example community center" }),
+				],
 				more: 4,
 			},
 		],
@@ -283,7 +302,7 @@ test("the fallback paper cleans filing numbering, cites the reported stage and s
 	assert.deepEqual(paper.lead_story?.item_ids, ["lead"]);
 	assert.equal(
 		paper.lead_story?.writeup,
-		"Plans show a four-story tower. It sits beside the emergency department on Example Rd. near the garage. Staff parking moves north. Reported stage: Approved, previously Filed, per Example County.",
+		"Plans show a four-story tower. It sits beside the emergency department on Example Rd. near the garage. Staff parking moves north. Approved, per Example County (previously filed).",
 		"the lead runs four sentences and the stage change reads neutrally",
 	);
 	assert.equal(
@@ -299,17 +318,17 @@ test("the fallback paper cleans filing numbering, cites the reported stage and s
 		[
 			[
 				"Sunshine Drive-Thru Coffee",
-				"A double-lane pad is planned. Reported stage: Filed, per Example County.",
+				"A double-lane pad is planned. Filed with the Alabama health planning agency.",
 				"A hearing date on the public agenda comes next.",
 			],
 			[
 				"Example Commons retail pad",
-				"Reported stage: Withdrawn or denied, previously Approved, per Example City Council.",
+				"Withdrawn or denied, per Example City Council (previously approved).",
 				"A revised application would put the site back on the record.",
 			],
 			[
 				"Example Clinic expansion",
-				"Plans show a four-story tower beside the emergency department. Reported stage: Approved, previously Filed, per Example County.",
+				"Plans show a four-story tower beside the emergency department. Approved, per Example County (previously filed).",
 				"Building permits are the next public step after an approval.",
 			],
 		],
@@ -317,15 +336,12 @@ test("the fallback paper cleans filing numbering, cites the reported stage and s
 	);
 	for (const story of [paper.lead_story, ...paper.briefs])
 		assert.doesNotMatch(story?.writeup ?? "", /\bup from\b/);
-	assert.match(
-		paper.corridor_dispatches[0]?.writeup ?? "",
-		/^On the record this week: Example Corridor retail pad \(approved\)\. 2 more signals wait in All Signals\.$/,
+	assert.equal(
+		paper.corridor_dispatches[0]?.writeup,
+		"Example Corridor retail pad\nExample St road work, from Sample Dr to US 900\nExample clinic site plan",
 	);
 	assert.match(paper.rumor_mill[0]?.writeup ?? "", /Unconfirmed talk/);
-	assert.equal(
-		paper.editors_note,
-		"Radar tracked 4 stories across 2 corridors this week, led by Harbor Regional Hospital tower in Pensacola · Escambia. 1 unconfirmed whisper rounds out the Rumor Mill.",
-	);
+	assert.equal(paper.editors_note, "4 stories this week.");
 	assert.equal(radarHeadline("Sec. 12-3"), "Sec. 12-3");
 	assert.equal(
 		radarHeadline(
@@ -812,5 +828,5 @@ test("generic agenda links and code clauses never lead the paper while real deve
 		paper.corridor_dispatches.map(({ corridor }) => corridor),
 		[],
 	);
-	assert.match(paper.editors_note, /Radar tracked 1 story across 1 corridor/);
+	assert.equal(paper.editors_note, "1 story this week.");
 });

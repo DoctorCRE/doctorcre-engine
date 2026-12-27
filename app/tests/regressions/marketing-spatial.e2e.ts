@@ -760,3 +760,39 @@ test(
       }
   },
 );
+
+test("the weekly newsletter links to its public source and omits empty offers", spatial, async ({ app, browser }) => {
+  const source = "https://example.portal.civicclerk.com/event/101/overview";
+  await stubMarketing(app, browser);
+  await browser.route(/\/api\/engine\/marketing\/queue\/plan(?:\?|$)/, (route) =>
+    route.fulfill({
+      json: {
+        week_start: marketingWeek,
+        company_voice_available: false,
+        deferred_client_stories: 4,
+        drafts: [
+          {
+            audience: "Practice owners following local development",
+            angle: "Example clinic site plan",
+            format: "reader_brief",
+            voice: "Joe",
+            approval_mode: "explicit_required",
+            recipient_scope: "opted_in",
+            social_account_id: null,
+            claim: "An application has been filed.",
+            offer: { label: "", copy: "" },
+            body: "Example clinic site plan\n\nAn application has been filed.",
+            sources: [{ title: "Example clinic site plan", url: source }],
+          },
+        ],
+      },
+    }),
+  );
+  await openMarketing(app, browser, `week=${marketingWeek}`);
+  const plan = browser.locator(".marketing-plan");
+  await plan.getByText("Weekly content plan", { exact: true }).click();
+  await expect(plan.getByText("Email newsletter", { exact: false })).toBeVisible();
+  await expect(plan.getByRole("link", { name: "Read more" })).toHaveAttribute("href", source);
+  await expect(plan.getByText("Offer ·", { exact: false })).toHaveCount(0);
+  await expect(plan.getByText("client stories deferred", { exact: false })).toHaveCount(0);
+});

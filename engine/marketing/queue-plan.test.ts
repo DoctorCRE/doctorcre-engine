@@ -21,6 +21,7 @@ const story = "A real client's move";
 const radar = "Public site plan filed for an example clinic";
 const rumor = "Unconfirmed clinic opening";
 const resting = "Example renewal notice deadline";
+const permit = "https://example.portal.civicclerk.com/event/101/overview";
 
 async function addEvidence(
 	number: number,
@@ -115,12 +116,16 @@ before(async () => {
 			external_id, corridor, jurisdiction, category, stage, signal_tier, confidence, relevance, title,
 			summary, source_url, source_name, detected_at, updated_at)
 		select entry.id, repeat(entry.key, 64), repeat(entry.key, 64), 'civicclerk-escambiacofl',
-			'${id(9)}', '${id(9)}', entry.key, 'pensacola', 'Example County', 'medical', entry.stage, 1,
-			entry.confidence, 90, entry.title, entry.title, entry.url, 'Example County records', now(), now()
+			'${id(9)}', '${id(9)}', entry.external_id, 'pensacola', 'Example County', entry.category, entry.stage, 1,
+			entry.confidence, entry.relevance, entry.title, 'Example Clerk, County Plans Examiner', entry.url, 'Example County records', now(), now()
 		from (values
-			('${id(10)}'::uuid, 'a', 'filed', 'official', '${radar}', 'https://records.example.test/permit'),
-			('${id(11)}'::uuid, 'b', 'rumored', 'rumor', '${rumor}', 'https://records.example.test/rumor')
-		) as entry(id, key, stage, confidence, title, url);
+			('${id(10)}'::uuid, 'a', '101:202#3', 'medical', 'filed', 'official', 90, '${radar}', 'https://example.api.civicclerk.com/v1/Meetings/GetMeetingFileStream(fileId=202,plainText=false)'),
+			('${id(11)}'::uuid, 'b', 'b', 'medical', 'rumored', 'rumor', 90, '${rumor}', 'https://records.example.test/rumor'),
+			('${id(40)}'::uuid, 'c', 'c', 'medical', 'filed', 'official', 99, 'Application for a Certificate of Need for Dumpster Service', 'https://records.example.test/waste'),
+			('${id(41)}'::uuid, 'd', 'd', 'medical', 'filed', 'official', 98, 'Liquor license application filed at the Example Hospital Café', 'https://records.example.test/alcohol'),
+			('${id(42)}'::uuid, 'e', 'e', 'land_sale', 'land_sold', 'official', 97, 'Land sale at 123 Example Road', 'https://records.example.test/land'),
+			('${id(43)}'::uuid, 'f', 'f', 'medical', 'filed', 'official', 85, 'Example Dialysis Center expansion filed', 'https://records.example.test/dialysis')
+		) as entry(id, key, external_id, category, stage, confidence, relevance, title, url);
 		set local engine.job = '';
 		set local engine.user_id = '${id(1)}';
 	`);
@@ -218,16 +223,16 @@ test("the week has review drafts by audience with claims, offers and source evid
 	}
 	const brief = drafts[2] ?? assert.fail("Missing reader brief");
 	assert.equal(brief.audience, "Practice owners following local development");
-	assert.deepEqual(
-		new Set(brief.sources.map(({ title }) => title)),
-		new Set([siting, radar]),
-	);
+	assert.equal(brief.angle, radar);
+	assert.equal(brief.claim, "An application has been filed.");
+	assert.equal(brief.body, `${radar}\n\nAn application has been filed.`);
+	assert.deepEqual(brief.sources, [{ title: radar, url: permit }]);
 	assert.equal(brief.recipient_scope, "opted_in");
 	assert.equal(drafts[0]?.offer.label, "Lease timeline audit");
 	assert.equal(drafts[0]?.social_account_id, id(4));
 	assert.equal(drafts[1]?.offer.label, "Own-versus-lease model");
 	assert.equal(drafts[1]?.recipient_scope, "event_organizer");
-	assert.equal(drafts[2]?.offer.label, "Read the source");
+	assert.deepEqual(brief.offer, { label: "", copy: "" });
 	const after = await db.query("select count(*)::int as posts from post");
 	assert.deepEqual(after.rows, before.rows);
 });

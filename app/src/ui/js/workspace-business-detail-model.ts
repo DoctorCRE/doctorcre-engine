@@ -235,7 +235,7 @@ const HOW_FOUND = new Map<string, string>([
   ["existing_relationship", "Existing relationship"],
   ["event", "Event"],
   ["not_recorded", "Not recorded"],
-  ["old_system", "Old system"],
+  ["old_system", "Not recorded"],
   ["agent", "Assistant"],
 ]);
 
@@ -254,7 +254,7 @@ function clientField(key: string, value: unknown): unknown {
     key === "acquisition_detail" &&
     /^Existing active Salesforce opportunity imported; original acquisition source unavailable\.?$/i.test(value.trim())
   ) {
-    return "Imported from Salesforce. Original source not recorded.";
+    return NOT_RECORDED;
   }
   if (key === "phone" || key === "cell") {
     const parts = /^(?:\+?1[ .-]?)?(?:\(([2-9]\d{2})\)|([2-9]\d{2}))[ .-]?([2-9]\d{2})[ .-]?(\d{4})( x\d+)?$/.exec(

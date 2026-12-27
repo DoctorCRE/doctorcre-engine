@@ -234,8 +234,7 @@ export function FeedView({
           <ul className="radar-rows" aria-label="Signals, newest first">
             {items.map((item) => {
               const signal = signalFromItem(item);
-              const place = [item.location_text, item.jurisdiction].filter(Boolean).join(", ");
-              const detected = formatCentralDate(item.detected_at);
+              const detected = formatCentralDate(item.detected_at, "short");
               return (
                 <li key={item.id}>
                   <button
@@ -251,9 +250,8 @@ export function FeedView({
                       {[
                         corridorLabel(item.corridor),
                         RADAR_CATEGORY_LABELS[item.category],
-                        place,
-                        item.source_name,
-                        detected && `Detected ${detected}`,
+                        item.location_text || item.source_name,
+                        detected,
                       ]
                         .filter(Boolean)
                         .join(" · ")}

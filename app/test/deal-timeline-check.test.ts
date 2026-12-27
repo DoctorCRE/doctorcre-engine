@@ -884,6 +884,64 @@ test("old deal history keeps the named side of an owner change", () => {
   );
 });
 
+test("old deal history omits old_system labels while keeping Author unavailable for missing actors", () => {
+  const entries = view.importedHistoryEntries([
+    {
+      id: "old-sys",
+      verb: "set-next-action",
+      field: null,
+      imported: true,
+      actor: "old_system",
+      new_value: { next_action: "Call tenant", set_by: "old_system" },
+      recorded_at: "2025-01-06T00:00:00Z",
+    },
+    {
+      id: "no-actor",
+      verb: "set-next-action",
+      field: null,
+      imported: true,
+      actor: null,
+      new_value: { next_action: "Check timing" },
+      recorded_at: "2025-01-07T00:00:00Z",
+    },
+  ]);
+  const oldEntry = required(entries.find((entry) => entry.id === "old-sys"));
+  const missingEntry = required(entries.find((entry) => entry.id === "no-actor"));
+  assert.equal(oldEntry.actor, "");
+  assert.equal(oldEntry.facts, "Next step: Call tenant");
+  assert.equal(missingEntry.actor, "Author unavailable");
+
+  const doc = new JSDOM(
+    view.renderImportedDealHistory([
+      {
+        id: "old-sys",
+        verb: "set-next-action",
+        field: null,
+        imported: true,
+        actor: "old_system",
+        new_value: { next_action: "Call tenant", set_by: "old_system" },
+        recorded_at: "2025-01-06T00:00:00Z",
+      },
+      {
+        id: "no-actor",
+        verb: "set-next-action",
+        field: null,
+        imported: true,
+        actor: null,
+        new_value: { next_action: "Check timing" },
+        recorded_at: "2025-01-07T00:00:00Z",
+      },
+    ]),
+  ).window.document;
+  const rows = [...doc.querySelectorAll("li")];
+  assert.equal(rows.length, 2);
+  const missingRow = required(rows[0]);
+  const oldRow = required(rows[1]);
+  assert.equal(missingRow.querySelector("b")?.textContent, "Author unavailable");
+  assert.equal(oldRow.querySelector("b"), null);
+  assert.doesNotMatch(oldRow.textContent ?? "", /Author unavailable|Set by:/);
+});
+
 test("a partner machine sign-in names the partner as an owner and reads as the automation as an author", () => {
   const partners: [string, string][] = [
     ["dell-local", "Dell"],
@@ -1083,7 +1141,7 @@ test("one activity list keeps each thing once and leaves next steps on Overview"
   assert.equal(required(folded).who, "Pat Example");
   assert.equal(required(items.find((item) => item.id === "file")).who, "Mail filing");
   assert.equal(required(items.find((item) => item.id === "move")).title, "Moved to Legal");
-  assert.equal(required(items.find((item) => item.id === "move")).who, "Written by the assistant");
+  assert.equal(required(items.find((item) => item.id === "move")).who, "Written by Doc");
   assert.equal(required(items[0]).id, "move");
   assert.deepEqual(
     items

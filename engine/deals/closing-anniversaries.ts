@@ -40,6 +40,14 @@ function chicagoToday() {
 	return new Date(`${chicagoDate.format(new Date())}T00:00:00Z`);
 }
 
+// Loan-referral fee (LRF) deals are bank referral fees rather than client space transactions.
+const LOAN_REFERRAL_NAME =
+	/\b(?:lrf|loan[- ]referral(?:\s+fee)?|bank[- ]referral(?:\s+fee)?)\b/i;
+
+function isLoanReferralDeal(dealName: string): boolean {
+	return LOAN_REFERRAL_NAME.test(dealName);
+}
+
 async function closedWonDeals(db: Transaction<NextDB>) {
 	const deals = await nextBoardQuery(
 		db,
@@ -60,7 +68,10 @@ async function closedWonDeals(db: Transaction<NextDB>) {
 		.where("closed_on", "is not", null)
 		.execute();
 	return deals.flatMap(({ client_id, client_name, closed_on, ...deal }) =>
-		client_id && client_name !== null && isCalendarDate(closed_on)
+		client_id &&
+		client_name !== null &&
+		isCalendarDate(closed_on) &&
+		!isLoanReferralDeal(deal.deal_name)
 			? [{ ...deal, client_id, client_name, closed_on }]
 			: [],
 	);
@@ -181,7 +192,12 @@ export const closingAnniversaries = new Hono<DatabaseEnv>()
 			return (await closedWonCare(db))
 				.flatMap((deal) => {
 					const { client_id, client_name, closed_on } = deal;
-					if (!client_id || client_name === null || !isCalendarDate(closed_on))
+					if (
+						!client_id ||
+						client_name === null ||
+						!isCalendarDate(closed_on) ||
+						isLoanReferralDeal(deal.deal_name)
+					)
 						return [];
 					const next = anniversaryFrom(closed_on, today);
 					const days =

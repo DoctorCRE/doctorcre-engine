@@ -46,17 +46,6 @@ const VIEWS = [
 type View = (typeof VIEWS)[number]["view"];
 export type RadarHosts = { header: HTMLElement | null; tabs: HTMLElement | null };
 
-const runClock = new Intl.DateTimeFormat("en-US", {
-  timeZone: "America/Chicago",
-  weekday: "short",
-  hour: "numeric",
-  minute: "2-digit",
-});
-const runTime = (value: string | null) => {
-  const date = value ? new Date(value) : null;
-  return date && !Number.isNaN(date.getTime()) ? runClock.format(date).replace(",", "") : null;
-};
-
 const SAVED: Record<RadarPartnerState | "cleared", string> = {
   watching: "Watching this signal.",
   pinned: "Signal pinned.",
@@ -116,30 +105,18 @@ function FreshnessPill({
 }) {
   const [open, setOpen] = useState(false);
   const missing = collector?.missing ?? false;
-  if (!sources && !missing) return null;
   const failed = sources?.failed_last_run ?? 0;
   const notRun = sources ? Math.max(0, sources.enabled - sources.ok_last_run - failed) : 0;
-  const finished = sources?.last_run_finished_at ?? collector?.last_run_finished_at ?? null;
-  const label = [
-    sources ? `${sources.ok_last_run}/${sources.enabled} sources healthy` : null,
-    failed > 0 ? `${failed} failed` : null,
-    notRun > 0 ? `${notRun} not run` : null,
-    missing ? "Sunday harvest missed" : null,
-    runTime(finished),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const countsNote = sources
-    ? notRun > 0
-      ? `Territory Radar reads ${sources.enabled} public sources every Sunday evening; ${sources.ok_last_run} succeeded, ${failed} failed, and ${notRun} ${notRun === 1 ? "has" : "have"} not run yet. `
-      : `Territory Radar reads ${sources.enabled} public sources every Sunday evening; ${sources.ok_last_run} succeeded and ${failed} failed in the last run. `
-    : "";
+  const missed = failed + notRun;
+  if (!missed && !missing) return null;
+  const label = missing ? "Sunday harvest missed" : `${missed} ${missed === 1 ? "source" : "sources"} missed this week`;
   return (
     <div className="radar-freshness">
       <button
         type="button"
         className="v2-tag radar-freshness-pill"
-        data-status={failed > 0 || notRun > 0 || missing ? "warn" : "ok"}
+        data-status="warn"
+        disabled={issues.length === 0}
         aria-expanded={open}
         aria-controls="radar-freshness-note"
         onClick={() => setOpen(!open)}
@@ -147,15 +124,8 @@ function FreshnessPill({
         <span className="v2-status-glyph" aria-hidden="true" />
         {label}
       </button>
-      {open && (
+      {open && issues.length > 0 && (
         <div id="radar-freshness-note" className="radar-freshness-note">
-          <p>
-            {countsNote}
-            When one source fails, signals from every healthy source still publish normally.
-            {missing
-              ? " The Sunday harvest did not report on schedule, so this week's newest signals may be missing."
-              : ""}
-          </p>
           <SourceIssues issues={issues} />
         </div>
       )}

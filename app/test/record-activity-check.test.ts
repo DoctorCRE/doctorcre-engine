@@ -112,7 +112,7 @@ for (const [dataset, ref] of authorCases)
     const state = activityState({ ...vendor, ref }, completed(ref, timeline), dataset);
     assert.deepEqual(
       rows(state).map((item) => item.actor),
-      ["Written by the assistant", "Imported from prior records", null],
+      ["Written by Doc", "", null],
     );
   });
 

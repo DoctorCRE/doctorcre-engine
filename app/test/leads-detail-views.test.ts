@@ -289,7 +289,7 @@ test("historySummary covers missing page, complete page, pagination button, load
     stage_history_page: { total: 3, has_more: true },
   });
   const completeHost = renderFragment(harness.doc, harness.views.historySummary(completeLead, "correspondence"));
-  assert.equal(completeHost.textContent, "Showing 1 of 1 captured entries.");
+  assert.equal(completeHost.textContent, "");
   assert.equal(completeHost.querySelector("button"), null);
 
   const moreStageHost = renderFragment(harness.doc, harness.views.historySummary(completeLead, "stage_history"));
@@ -552,7 +552,7 @@ test("leadNotes, linkedLeadStep, leadPlansPanel, and leadSourceEmail handle plan
 test("correspondenceRow and leadHistoryPanels render email/non-email rows, send outcomes, and empty states", () => {
   const harness = createHarness();
   const emptyHistory = harness.views.leadHistoryPanels(detailLead(1));
-  assert.equal(emptyHistory.querySelector(".correspondence .empty")?.textContent, "No captured correspondence");
+  assert.equal(emptyHistory.querySelector(".correspondence .empty")?.textContent, "No emails or calls yet");
   assert.equal(emptyHistory.querySelector(".history .empty")?.textContent, "No stage changes");
 
   const populated = detailLead(1, {

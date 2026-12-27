@@ -220,11 +220,8 @@ test("a snapshot names the sources that lost coverage, and one without them stil
   ]);
   assert.equal(parseRadarSnapshot(snapshot())?.source_issues, undefined);
   assert.equal(parseRadarSnapshot({ ...snapshot(), source_issues: [{ ...failed, last_status: "ok" }] }), null);
-  assert.equal(
-    sourceIssueText(failed),
-    "Example County Agendas (Example County): the site timed out; last good read Dec 13, 2026",
-  );
-  assert.equal(sourceIssueText(unrun), "Sample City: not run in the last harvest; no good read yet");
+  assert.equal(sourceIssueText(failed), "Example County Agendas: last read Dec 13");
+  assert.equal(sourceIssueText(unrun), "Sample City: no successful read yet");
 });
 
 test("feed and state responses parse only the published shapes", () => {

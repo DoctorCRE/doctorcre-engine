@@ -478,7 +478,8 @@ const OLD_HISTORY_ACTION = new Map(
   }),
 );
 
-const historicalActor = (slug: unknown) => timelineActor(slug) || "Author unavailable";
+const historicalActor = (slug: unknown) =>
+  knownAuthor(slug) === "" ? "" : timelineActor(slug) || "Author unavailable";
 // As a field value, a partner's machine sign-in names that partner; as an author it is the automation.
 const HISTORY_PARTNER: Readonly<Record<string, string | undefined>> = {
   ...ACTOR_LABEL,
@@ -538,7 +539,7 @@ const OLD_HISTORY_FACTS: Readonly<Record<string, readonly [string | null, Format
   lead: ["Deal owner", historicalPartner],
   owner: ["Assigned to", historicalPartner],
   assignee: ["Assigned to", historicalPartner],
-  set_by: ["Set by", historicalActor],
+  set_by: ["Set by", (value) => historicalActor(value) || undefined],
   lane: ["Board lane", words],
   next_action: ["Next step"],
   next_step: ["Next step"],
@@ -640,7 +641,7 @@ export function renderImportedDealHistory(history: unknown): string {
   return `<section aria-labelledby="old-deal-history"><h2 id="old-deal-history">Earlier history</h2><ol class="workspace-events">${rows
     .map(
       (event) =>
-        `<li><b>${esc(event.actor)}</b> <time datetime="${esc(event.when)}">${esc(sourceTime(event.when))}</time>
+        `<li>${event.actor ? `<b>${esc(event.actor)}</b> ` : ""}<time datetime="${esc(event.when)}">${esc(sourceTime(event.when))}</time>
       <div>${esc(event.action)}</div>${event.facts ? `<p class="note-original">${esc(event.facts)}</p>` : ""}</li>`,
     )
     .join("")}</ol></section>`;

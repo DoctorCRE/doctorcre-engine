@@ -74,8 +74,8 @@ async function readProposals(request: typeof fetch, signal: AbortSignal) {
 }
 
 const unreadDates: Record<LeaseDateProposal["extraction_status"], string> = {
-  produced: "Dates not found — confirm on deal",
-  no_text: "Scanned PDF — confirm on deal",
+  produced: "Dates needed",
+  no_text: "Dates needed",
   unavailable: "Not read yet",
   pending: "Not read yet",
 };
@@ -99,7 +99,6 @@ function ClosedDealLeaseDates({ proposals }: { proposals: Read<LeaseDateProposal
       <h2 id="leaseDatesHeading" className="lease-dates-heading">
         Lease dates from closed deals
       </h2>
-      <p className="anniversary-note">Filed leases whose dates aren’t confirmed yet. Confirm them on the deal.</p>
       <div className="anniversary-scroll">
         <table className="anniversary-table lease-dates-table">
           <thead>
