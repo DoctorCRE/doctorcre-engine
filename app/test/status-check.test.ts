@@ -32,7 +32,6 @@ type StatusModel = {
   writeSnapshot: (storage: SnapshotStorage | null, snapshot: Snapshot) => boolean;
   APP_READ_ID: string;
   SNAPSHOT_KEY: string;
-  PROVIDER_LINKS: readonly { href: string; id: string }[];
   SNAPSHOT_READ_KEYS: readonly string[];
 };
 function isStatusModel(value: unknown): value is StatusModel {
@@ -53,8 +52,6 @@ function isStatusModel(value: unknown): value is StatusModel {
     typeof value.APP_READ_ID === "string" &&
     "SNAPSHOT_KEY" in value &&
     typeof value.SNAPSHOT_KEY === "string" &&
-    "PROVIDER_LINKS" in value &&
-    Array.isArray(value.PROVIDER_LINKS) &&
     "SNAPSHOT_READ_KEYS" in value &&
     Array.isArray(value.SNAPSHOT_READ_KEYS)
   );
@@ -69,7 +66,6 @@ const {
   writeSnapshot,
   APP_READ_ID,
   SNAPSHOT_KEY,
-  PROVIDER_LINKS,
   SNAPSHOT_READ_KEYS,
 } = statusModel;
 
@@ -115,14 +111,14 @@ test("scenario 3: the app did not answer and a snapshot exists, timestamped and 
   assert.equal(model.headline, "The DoctorCRE app itself did not answer.");
   assert.equal(model.lastKnown, true);
   assert.match(required(model.lastKnownAsOf), /^as of \d{1,2}:\d{2} (AM|PM)$/);
-  assert.equal(model.action, "Check the provider status pages below.");
+  assert.equal(model.action, "Refresh in a moment to try again.");
 });
 
 test("scenario 4: the app did not answer and nothing is stored on this device", () => {
   const model = statusHeadline({ release: refused(), snapshot: null });
   assert.equal(model.scenario, 4);
   assert.equal(model.lastKnown, false);
-  assert.equal(model.action, "Check the provider status pages below.");
+  assert.equal(model.action, "Refresh in a moment to try again.");
 });
 
 const times: [string, string, string][] = [
@@ -222,16 +218,10 @@ test("snapshots fall back on invalid data or refused storage and report unexpect
 
 /* -------------------------------------------------------------- scope and links */
 
-test("the provider links are anchors this page never fetches", () => {
-  assert.deepEqual(
-    PROVIDER_LINKS.map((link) => link.href),
-    ["https://www.cloudflarestatus.com/", "https://neonstatus.com/", "https://www.githubstatus.com/"],
-  );
-  for (const link of PROVIDER_LINKS) {
-    assert.ok(!pageJs.includes(`fetch("${link.href}`), `${link.id} must never be fetched`);
-    assert.ok(!pageJs.includes(link.href), `${link.id} belongs in the model, not in a page fetch`);
-  }
-  assert.match(pageJs, /target: "_blank", rel: "noopener"/);
+test("external provider status links are removed from System", () => {
+  assert.equal("PROVIDER_LINKS" in statusModel, false);
+  assert.doesNotMatch(html, /providerLinks|Provider status pages/i);
+  assert.doesNotMatch(pageJs, /providerLinks|PROVIDER_LINKS|cloudflarestatus|neonstatus|githubstatus/i);
 });
 
 /* --------------------------------------------------------------- static page */

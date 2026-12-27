@@ -1,13 +1,12 @@
 import { fetchRead, mountAutoRefresh } from "./auto-refresh.ts";
 import { resolveDealroomBoot } from "./boot-mode.ts";
-import { domChildren as childNodes, domElements, paintChangedChildren } from "./navigation.ts";
+import { domElements, paintChangedChildren } from "./navigation.ts";
 import { privateSession } from "./private-session.ts";
 import { mountPrefs } from "./shell.ts";
 import {
   APP_READ_ID,
   appCheckText,
   docScoreboardRows,
-  PROVIDER_LINKS,
   REFUSAL_SENTENCE,
   readSnapshot,
   snapshotFromReads,
@@ -105,24 +104,6 @@ function renderIdentity(): void {
   requireElement("statusIdentity").textContent = commit && env ? `App build ${commit} · ${env}` : "App build unknown";
 }
 
-function renderStatic(): void {
-  requireElement("providerLinks").replaceChildren(
-    ...childNodes(
-      PROVIDER_LINKS.map((link) =>
-        el(
-          "li",
-          null,
-          el(
-            "a",
-            { class: "v2-btn v2-btn--secondary", href: link.href ?? "", target: "_blank", rel: "noopener" },
-            String(link.label ?? ""),
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
 function render(): void {
   const model = renderHeadline();
   requireElement("statusChips").textContent = appCheckText(view.release);
@@ -153,7 +134,6 @@ function renderSystemJobs(): void {
                 el("span", { class: "system-job-source" }, row.source),
               ),
               el("p", null, el("span", { class: "gap-word" }, row.detail), row.lastRun ? ` · ${row.lastRun}` : ""),
-              row.commit ? el("p", null, row.commit) : "",
             ),
           )
         : [el("li", null, "No job runs recorded yet")];
@@ -259,7 +239,6 @@ async function load({ quiet = false }: { quiet?: boolean } = {}): Promise<void> 
 
 async function boot(): Promise<void> {
   mountPrefs();
-  renderStatic();
   view.snapshot = readSnapshot(storage());
   document.getElementById("retryRead")?.addEventListener("click", () => {
     void load();

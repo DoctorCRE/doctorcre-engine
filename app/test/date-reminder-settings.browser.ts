@@ -255,17 +255,19 @@ test("loads all date kinds in plain English, validates invalid offsets, and save
   await expect(section.getByLabel("Lease end")).toHaveValue("365, 180, 90");
   await expect(section.getByLabel("LOI expiry")).toHaveValue("3, 1");
   await expect(section.getByLabel("Other critical dates")).toHaveValue("7");
-  await expect(section.getByLabel("Delivery time (Central)")).toHaveValue("08:00");
+  await expect(section.getByLabel("Send at")).toHaveValue("08:00");
   await expect(section.locator("#date-warning-push-enabled")).toHaveCount(0);
   await expect(section.getByRole("switch", { name: /phone push/i })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Morning phone summary" })).toHaveCount(0);
+  await expect(section.getByText("Days before, e.g. 90, 30, 7")).toHaveCount(4);
 
   const text = (await section.textContent()) ?? "";
   assert.doesNotMatch(text, /\b(option_notice|lease_end|loi_expiry)\b/);
   assert.doesNotMatch(text, /phone push|device push/i);
-  assert.match(text, /future warning dates only/i);
-  assert.match(text, /not sent retroactively/i);
-  assert.match(text, /Joe/);
+  assert.doesNotMatch(
+    text,
+    /Personal warning schedule|future warning dates only|not sent retroactively|Delivery time \(Central\)/i,
+  );
 
   await section.getByLabel("Option notice").fill("0, 90");
   await section.getByRole("button", { name: "Save warning settings" }).click();
@@ -280,13 +282,13 @@ test("loads all date kinds in plain English, validates invalid offsets, and save
 
   await section.getByLabel("Option notice").fill("60/120/15");
   await section.getByLabel("Other critical dates").fill("14, 3");
-  await section.getByLabel("Delivery time (Central)").fill("09:30");
+  await section.getByLabel("Send at").fill("09:30");
   await section.getByRole("button", { name: "Save warning settings" }).click();
 
   await expect(section.getByRole("status")).toContainText(/saved/i);
   await expect(section.getByLabel("Option notice")).toHaveValue("120, 60, 15");
   await expect(section.getByLabel("Other critical dates")).toHaveValue("14, 3");
-  await expect(section.getByLabel("Delivery time (Central)")).toHaveValue("09:30");
+  await expect(section.getByLabel("Send at")).toHaveValue("09:30");
 
   assert.equal(saves.length, 1);
   const firstSave = saves[0];
@@ -352,7 +354,7 @@ test("handles 409 version conflict by reloading fresh settings instead of overwr
 
   await expect(section.getByRole("status")).toContainText(/changed/i);
   await expect(section.getByLabel("Lease end")).toHaveValue("270, 120, 60");
-  await expect(section.getByLabel("Delivery time (Central)")).toHaveValue("07:15");
+  await expect(section.getByLabel("Send at")).toHaveValue("07:15");
   assert.equal(getCount, 2);
 
   await section.getByLabel("Lease end").fill("270, 90, 30");

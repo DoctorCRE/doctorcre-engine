@@ -32,24 +32,16 @@
       <a class="v2-tab" href="#commissionSplits"><span>Commission splits</span></a>
       <a class="v2-tab" href="#signIns"><span>Sign-ins</span></a>
       <a class="v2-tab" href="#claudeConnections"><span>Claude connections</span></a>
-      <a class="v2-tab" href="#docLink"><span>Doc link</span></a>
-      <a class="v2-tab" href="#standingJobs"><span>Standing jobs</span></a>
-      <a class="v2-tab" href="#docAssistant"><span>Assistant</span></a>
-      <a class="v2-tab" href="#docPreferences"><span>Doc preferences</span></a>
-      <a class="v2-tab" href="#docApprovals"><span>Doc approvals</span></a>
+      <a class="v2-tab" href="#docLinkSettings"><span>Doc</span></a>
     </nav>
     <div class="settings-panes">
       <div class="settings-pane">
         <section class="settings-group" id="app-status" aria-labelledby="appStatusTitle">
           <h2 id="appStatusTitle">App status</h2>
-          <div id="sourceHealth"></div>
           <div class="setting-row">
             <div class="setting-text">
               <span class="setting-name" id="appStatusHeadline" role="status">Updating…</span>
-              <div class="app-status-meta">
-                <span class="setting-hint" id="appStatusDetail">App build unknown</span>
-                <details class="app-release" id="appReleaseDetails"><summary>Release details</summary></details>
-              </div>
+              <span class="setting-hint" id="appStatusDetail"></span>
             </div>
             <button class="v2-btn v2-btn--secondary" type="button" id="appStatusRefresh">Refresh</button>
           </div>
@@ -60,9 +52,8 @@
           <div class="setting-row">
             <div class="setting-text">
               <label class="setting-name" for="openingPage">Open on</label>
-              <span class="setting-hint" id="openingPageHint">Applies now on this device</span>
             </div>
-            <select class="v2-field" id="openingPage" aria-describedby="openingPageHint" disabled>
+            <select class="v2-field" id="openingPage" disabled>
               <option value="/">Home</option>
               <option value="/deals">Deals</option>
               <option value="/calendar">Calendar</option>
@@ -70,33 +61,19 @@
           </div>
           <p class="caption pref-message" id="openingPageMessage" role="status"></p>
         </section>
-        <section class="settings-group" data-section="quiet_hours" id="quietHoursBlock" aria-labelledby="quietHoursTitle">
+        <section class="settings-group" id="quietHoursBlock" aria-labelledby="quietHoursTitle">
           <h2 id="quietHoursTitle">Notifications</h2>
           <div class="state-block" id="prefState" data-state="loading">
             <h3 id="prefStateTitle">Reading your preferences…</h3>
             <button class="v2-btn v2-btn--secondary" type="button" id="retryPreference" hidden>Retry</button>
           </div>
           <form class="pref-form" id="prefForm" novalidate hidden>
-            <label class="setting-row" for="deviceOptIn" hidden>
-              <span class="setting-text"><span class="setting-name" id="deviceOptInName">Device push</span><span class="setting-hint" id="deviceOptInHint">Alerts for me · Use Save preferences</span></span>
-              <input id="deviceOptIn" class="setting-switch" type="checkbox" role="switch" aria-labelledby="deviceOptInName" aria-describedby="deviceOptInHint">
-            </label>
-            <div class="setting-row" role="group" aria-labelledby="quietHoursName">
-              <span class="setting-text"><span class="setting-name" id="quietHoursName">Quiet hours</span><span class="setting-hint" id="quietHoursHint">Hold alerts, e.g. 10:00 PM–7:00 AM</span></span>
-              <span class="quiet-range">
-                <label class="sr-only" for="quietStart">Quiet hours start</label><input class="v2-field" id="quietStart" type="text" autocomplete="off" placeholder="Start" aria-describedby="quietHoursHint">
-                <span aria-hidden="true">to</span>
-                <label class="sr-only" for="quietEnd">Quiet hours end</label><input class="v2-field" id="quietEnd" type="text" autocomplete="off" placeholder="End" aria-describedby="quietHoursHint">
-              </span>
-            </div>
             <div class="setting-row" id="sweepSchedule" hidden>
-              <span class="setting-text"><label class="setting-name" for="sweepTimes">Sweep times (Central)</label><span class="setting-hint" id="sweepTimesHint">1–4 times, 24-hour, comma-separated</span></span>
+              <span class="setting-text"><label class="setting-name" for="sweepTimes">Doc checks for work at</label><span class="setting-hint" id="sweepTimesHint">8:00 AM, 12:30 PM, 4:30 PM</span></span>
               <input class="v2-field sweep-times" id="sweepTimes" type="text" size="24" autocomplete="off" aria-describedby="sweepTimesHint">
             </div>
             <div class="pref-act">
-              <p class="caption pref-summary" id="prefSummary"></p>
               <div class="pref-buttons">
-                <button class="v2-btn v2-btn--quiet" type="button" id="prefClear" hidden>Clear quiet hours</button>
                 <button class="v2-btn v2-btn--secondary" type="submit" id="prefSave">Save preferences</button>
               </div>
             </div>

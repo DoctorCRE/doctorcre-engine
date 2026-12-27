@@ -41,16 +41,9 @@ function DocLinkHealth({ link }: { link: DocLink }) {
   const offline = link.status === "mac_off";
   return (
     <div className="doc-link-health">
-      <p>
-        Doc link version ·{" "}
-        {installed
-          ? `${installed} installed${installed === protocol?.expected ? " (current)" : ""}`
-          : "Installed version unreported"}
-        {protocol && ` · Engine expects ${protocol.expected}`}
-      </p>
       {updateNeeded && (
         <p className="pref-message" role="alert">
-          <strong>Doc link update needed.</strong> On the linked Mac, run{" "}
+          <strong>Doc needs an update on your Mac.</strong> On the linked Mac, run{" "}
           <code>bash scripts/install-doc-link.sh --refresh</code> from the{" "}
           <a href={`${setupGuide}#refresh-doc-link`}>current Engine checkout</a>.
         </p>
@@ -81,8 +74,7 @@ function DocLinkHealth({ link }: { link: DocLink }) {
         </>
       ) : (
         <p>
-          {localFolder?.status === "unconfigured" ? "No synced folder configured." : "No synced folder reported."}{" "}
-          <a href={setupGuide}>Open Doc link setup</a> to choose a folder on your Mac.
+          No folder connected. <a href={setupGuide}>Open Doc link setup</a> to choose a folder on your Mac.
         </p>
       )}
     </div>
@@ -423,7 +415,8 @@ function DocGrantSettings({ request }: { request: DocLinkRequest }) {
 
 export function mountDocLinkSettings(element: Element, request: DocLinkRequest) {
   createBoundedRoot(element, "doc-link-settings").render(
-    <>
+    <section className="settings-group" aria-labelledby="docSettingsTitle">
+      <h2 id="docSettingsTitle">Doc</h2>
       <PartnerErrorBoundary area="doc-link-settings">
         <DocLinkSettings request={request} />
       </PartnerErrorBoundary>
@@ -439,6 +432,6 @@ export function mountDocLinkSettings(element: Element, request: DocLinkRequest) 
       <PartnerErrorBoundary area="doc-grant-settings">
         <DocGrantSettings request={request} />
       </PartnerErrorBoundary>
-    </>,
+    </section>,
   );
 }

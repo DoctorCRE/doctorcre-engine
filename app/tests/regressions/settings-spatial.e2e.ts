@@ -62,7 +62,7 @@ async function openSettings(app: App, browser: Browser, hash = "") {
   await expect(browser.locator("#standingJobs .setting-row").first()).toBeVisible();
   await expect(browser.locator("#dateReminderSettings .date-reminder-settings__input").first()).toBeVisible();
   await expect(browser.locator("#signIns .setting-row").first()).toBeVisible();
-  await expect(browser.locator("#quietStart")).toBeVisible();
+  await expect(browser.locator("#sweepTimes")).toBeVisible();
   await settled(browser);
 }
 
@@ -77,7 +77,7 @@ for (const [state, failing] of [
       await browser.setViewport(viewport);
       await app.open(settingsPath);
       await expect(browser.locator("#docLink .v2-btn").first()).toBeVisible();
-      await expect(browser.locator(state === "failing" ? "#retryPreference" : "#quietStart")).toBeVisible();
+      await expect(browser.locator(state === "failing" ? "#retryPreference" : "#sweepTimes")).toBeVisible();
       await settled(browser);
       const fit = await settingsFit(browser);
       const report = `${state} ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
@@ -88,7 +88,7 @@ for (const [state, failing] of [
       expect(fit.column.width, report).toBeGreaterThanOrEqual(Math.min(720, fit.region.width - 48));
       expect(Math.abs(fit.titleLeft - fit.region.left - 24), report).toBeLessThanOrEqual(2);
       expect(Math.abs(fit.column.left - fit.titleLeft), report).toBeLessThanOrEqual(2);
-      expect(fit.bandLinks, report).toBeGreaterThanOrEqual(state === "failing" ? 8 : 13);
+      expect(fit.bandLinks, report).toBeGreaterThanOrEqual(state === "failing" ? 8 : 9);
       expect(fit.hairlines, report).toEqual([]);
       expect(fit.clipped, report).toEqual([]);
       expect(fit.overflowing, report).toEqual([]);
@@ -108,7 +108,7 @@ test("All Settings section links fit in the desktop header", options, async ({ a
         overflow: (element?.scrollWidth ?? 0) - (element?.clientWidth ?? 0),
       };
     });
-    expect(nav.links).toBe(13);
+    expect(nav.links).toBe(9);
     expect(nav.overflow, `${width}x900 Settings section links`).toBeLessThanOrEqual(0);
   }
 });
@@ -123,7 +123,7 @@ test("Settings band links jump to every section in the column", options, async (
       .filter((link) => link.checkVisibility())
       .map((link) => link.getAttribute("href") ?? ""),
   );
-  expect(links.length, links.join(" ")).toBe(13);
+  expect(links.length, links.join(" ")).toBe(9);
   for (const href of [...links].reverse()) {
     await browser.locator(`.settings-nav a[href="${href}"]`).click();
     await settled(browser);
@@ -149,11 +149,11 @@ test(
     const warnings = browser.locator("#dateReminderSettings button").filter({ hasText: /^Save warning settings$/ });
     await expect.poll(() => save.getAttribute("class")).toMatch(/v2-btn--secondary/);
     await expect.poll(() => warnings.getAttribute("class")).toMatch(/v2-btn--secondary/);
-    const start = await browser.locator("#quietStart").inputValue();
-    await browser.locator("#quietStart").fill("10:00 PM");
+    const originalTimes = await browser.locator("#sweepTimes").inputValue();
+    await browser.locator("#sweepTimes").fill("9:00 AM, 1:00 PM");
     await expect.poll(() => save.getAttribute("class")).toMatch(/v2-btn--primary/);
     await expect.poll(() => warnings.getAttribute("class")).toMatch(/v2-btn--secondary/);
-    await browser.locator("#quietStart").fill(start);
+    await browser.locator("#sweepTimes").fill(originalTimes);
     await expect.poll(() => save.getAttribute("class")).toMatch(/v2-btn--secondary/);
     const leadDays = browser.locator("#dateReminderSettings .date-reminder-settings__input").first();
     const confirmedDays = await leadDays.inputValue();
@@ -182,7 +182,7 @@ for (const [theme, assist] of themes)
     expect(ring).toMatchObject({ visible: true, clipped: false, inView: true });
     expect(ring?.width ?? 0).toBeGreaterThanOrEqual(2);
     expect(ring?.ratio ?? 0).toBeGreaterThanOrEqual(3);
-    if (!phone) await browser.locator('.settings-nav a[href="#docLink"]').click();
+    if (!phone) await browser.locator('.settings-nav a[href="#docLinkSettings"]').click();
     // Open the standing-job form, empty a field so its placeholder shows, and put a field in error.
     await browser
       .locator("#standingJobs button")
@@ -197,7 +197,6 @@ for (const [theme, assist] of themes)
       .click();
     await expect(browser.locator('#dateReminderSettings [aria-invalid="true"]').first()).toBeVisible();
     await browser.locator("#dateReminderSettings .date-reminder-settings__input").last().fill("");
-    await browser.locator("#quietStart").fill("");
     await settled(browser);
     const open = await settingsContrast(browser);
     const report = (state: string, value: unknown) => `${theme} assist ${assist} ${state}: ${JSON.stringify(value)}`;
@@ -281,12 +280,12 @@ test(
       const report = `${viewport.width}x${viewport.height}: ${seen.length} controls`;
       expect(faults, report).toEqual([]);
       // The walk reached the index, the reminders, the Doc groups and the last group's controls.
-      expect(seen.length, report).toBeGreaterThanOrEqual(40);
+      expect(seen.length, report).toBeGreaterThanOrEqual(34);
       expect(seen, report).toEqual(
         expect.arrayContaining([
           "appStatusRefresh",
           "openingPage",
-          "quietStart",
+          "sweepTimes",
           "Save warning settings",
           "Add standing job",
           ...(phone ? [] : ["App status"]),
@@ -320,10 +319,10 @@ test(
       expect(touch.paneOverflow, report).toEqual([]);
       expect(touch.clipped, report).toEqual([]);
       // Every visible control was measured, the switches, fields and open form among them, and each is at least 44 by 44.
-      expect(touch.controls.length, report).toBeGreaterThanOrEqual(45);
+      expect(touch.controls.length, report).toBeGreaterThanOrEqual(40);
       expect(touch.controls, report).toEqual(
         expect.arrayContaining([
-          "quietStart",
+          "sweepTimes",
           "openingPage",
           "prefSave",
           "Warm Graphite",
@@ -339,47 +338,6 @@ test(
       expect(touch.tracks, report).toEqual(["38x22"]);
       expect(touch.unreachable, report).toEqual([]);
     }
-  },
-);
-
-test(
-  "Settings Release details keeps full 44px hit coverage when expanded on a phone",
-  options,
-  async ({ app, browser }) => {
-    if (!(await isPhone(browser))) return;
-    await stubSettings(app, browser);
-    await stubJson(app, browser, "/app-release", {
-      service: "doctorcre-app",
-      environment: "production",
-      source_commit: "0123456789abcdef0123456789abcdef01234567",
-      provider_version_tag: "v2031",
-      provider_version_created_at: "2026-12-03T11:45:00Z",
-      route_contract: { schema: "app-routes", version: 1 },
-    });
-    await browser.setViewport({ width: 390, height: 844 });
-    await openSettings(app, browser);
-    await emulateCoarsePointer(browser);
-    await settled(browser);
-    const summary = browser.locator("#app-status .app-release > summary");
-    await summary.click();
-    await expect(browser.locator("#app-status .app-release > p").first()).toBeVisible();
-    await settled(browser);
-    const coverage = await browser.evaluate(() => {
-      const node = document.querySelector("#app-status .app-release > summary");
-      if (!node) return null;
-      const box = node.getBoundingClientRect();
-      const x = box.left + box.width / 2;
-      const offsets = [4, Math.floor(box.height / 2), Math.floor(box.height - 4)];
-      return {
-        height: box.height,
-        hits: offsets.map((dy) => {
-          const hit = document.elementFromPoint(x, box.top + dy);
-          return Boolean(hit && (hit === node || node.contains(hit)));
-        }),
-      };
-    });
-    expect(coverage?.height ?? 0).toBeGreaterThanOrEqual(44);
-    expect(coverage?.hits).toEqual([true, true, true]);
   },
 );
 
@@ -425,7 +383,7 @@ test(
         return document.getElementById("dateReminderSettings")?.getBoundingClientRect().top ?? 0;
       });
       release.resolve();
-      await expect(browser.locator("#quietStart")).toBeVisible();
+      await expect(browser.locator("#sweepTimes")).toBeVisible();
       await settled(browser);
       const after = await browser.evaluate(() => {
         const observer = Reflect.get(window, "__settingsClsObserver");

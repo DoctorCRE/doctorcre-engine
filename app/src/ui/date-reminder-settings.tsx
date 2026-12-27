@@ -12,30 +12,11 @@ z.config({ jitless: true });
 
 export const WARNING_PREFERENCES_PATH = "/api/engine/preferences/contract-date-warnings";
 
-export const Q23_FUTURE_ONLY_NOTICE =
-  "Schedule changes apply to future warning dates only. Missed past warning days are not sent retroactively.";
-
 export const WARNING_GROUPS = [
-  {
-    key: "option_notice",
-    label: "Option notice",
-    hint: "Renewal, expansion, or termination notice deadlines",
-  },
-  {
-    key: "lease_end",
-    label: "Lease end",
-    hint: "Lease expiration dates",
-  },
-  {
-    key: "loi_expiry",
-    label: "LOI expiry",
-    hint: "Letter of intent expiration dates",
-  },
-  {
-    key: "other",
-    label: "Other critical dates",
-    hint: "Due diligence, closing, and all other confirmed dates",
-  },
+  { key: "option_notice", label: "Option notice" },
+  { key: "lease_end", label: "Lease end" },
+  { key: "loi_expiry", label: "LOI expiry" },
+  { key: "other", label: "Other critical dates" },
 ] as const;
 
 type WarningOffsetGroup = (typeof WARNING_GROUPS)[number]["key"];
@@ -222,7 +203,7 @@ function settingsStatus(kind: ViewState["kind"], saving: boolean, notice: string
   return saving ? "Saving…" : notice;
 }
 
-function DateReminderSettings({ request, partnerName }: DateReminderSettingsOptions) {
+function DateReminderSettings({ request }: DateReminderSettingsOptions) {
   const [view, setView] = useState<ViewState>({ kind: "loading" });
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
@@ -414,10 +395,6 @@ function DateReminderSettings({ request, partnerName }: DateReminderSettingsOpti
 
       {view.kind === "ready" && (
         <>
-          <p className="date-reminder-settings__note">
-            {partnerName ? `Personal warning schedule for ${partnerName}. ` : ""}
-            {Q23_FUTURE_ONLY_NOTICE}
-          </p>
           {effectiveLabel && (
             <p className="date-reminder-settings__meta">Current schedule active since {effectiveLabel} Central.</p>
           )}
@@ -444,7 +421,7 @@ function DateReminderSettings({ request, partnerName }: DateReminderSettingsOpti
                         {group.label}
                       </label>
                       <span className="setting-hint" id={hintId}>
-                        {group.hint}. Days before (1 to 3650, up to 10 values).
+                        Days before, e.g. 90, 30, 7
                       </span>
                       {error && (
                         <span className="date-reminder-settings__field-error" id={errorId}>
@@ -475,11 +452,8 @@ function DateReminderSettings({ request, partnerName }: DateReminderSettingsOpti
             <div className="setting-row date-reminder-settings__row">
               <div className="setting-text">
                 <label className="setting-name" htmlFor="date-warning-delivery-time">
-                  Delivery time (Central)
+                  Send at
                 </label>
-                <span className="setting-hint" id="date-warning-delivery-time-hint">
-                  Central time when daily date warnings send
-                </span>
                 {fieldErrors.delivery_time && (
                   <span className="date-reminder-settings__field-error" id="date-warning-delivery-time-error">
                     {fieldErrors.delivery_time}
@@ -496,11 +470,7 @@ function DateReminderSettings({ request, partnerName }: DateReminderSettingsOpti
                 value={view.draft.delivery_time}
                 disabled={saving}
                 aria-invalid={fieldErrors.delivery_time ? "true" : undefined}
-                aria-describedby={
-                  fieldErrors.delivery_time
-                    ? "date-warning-delivery-time-hint date-warning-delivery-time-error"
-                    : "date-warning-delivery-time-hint"
-                }
+                aria-describedby={fieldErrors.delivery_time ? "date-warning-delivery-time-error" : undefined}
                 onChange={(event) => updateDeliveryTime(event.currentTarget.value)}
               />
             </div>

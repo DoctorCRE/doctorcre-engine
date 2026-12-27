@@ -227,10 +227,10 @@ test("Opening page settings work at desktop and phone widths", async (t) => {
       await page.getByRole("button", { name: "Joe: account and settings" }).click();
       await page.getByRole("link", { name: "Settings", exact: true }).click();
       await openingPage.waitFor();
-      assert.equal(await page.locator('label[for="deviceOptIn"]').isVisible(), false);
+      assert.equal(await page.locator("#deviceOptIn").count(), 0);
       assert.equal(await page.locator('.settings-nav a[href="#phonePush"]').isVisible(), false);
-      assert.equal(await openingPage.getAttribute("aria-describedby"), "openingPageHint");
-      await page.getByText("Applies now on this device", { exact: true }).waitFor();
+      assert.equal(await openingPage.getAttribute("aria-describedby"), null);
+      assert.equal(await page.getByText("Applies now on this device", { exact: true }).count(), 0);
       assert.equal(await selected(), "Home");
       assert.deepEqual(await openingPage.locator("option").allTextContents(), ["Home", "Deals", "Calendar"]);
       await openingPage.selectOption({ label: launchPage });
@@ -343,33 +343,17 @@ test("Save preferences sits above the phone navigation at 390×844", async (t) =
       await page.goto(`${server.origin}/settings`);
       await page.locator("#prefForm:not([hidden])").waitFor();
       await page.evaluate(() => document.fonts.ready);
-      assert.equal(await page.locator("#openingPageHint").textContent(), "Applies now on this device");
+      assert.equal(await page.locator("#openingPageHint").count(), 0);
       assert.equal(await page.locator("#singleKeySettingHint").textContent(), "Use J or K alone on this device");
-      assert.equal(await page.locator('label[for="deviceOptIn"]').isVisible(), false);
-      assert.equal(await page.locator("#quietHoursHint").textContent(), "Hold alerts, e.g. 10:00 PM–7:00 AM");
-      assert.equal(await page.getByLabel("Quiet hours start").getAttribute("placeholder"), "Start");
-      assert.equal(await page.getByLabel("Quiet hours end").getAttribute("placeholder"), "End");
-      const fontSizes = await page.evaluate(() => {
-        const select = document.getElementById("openingPage");
-        const quietStart = document.getElementById("quietStart");
-        return {
-          select: select ? getComputedStyle(select).fontSize : "",
-          quietStart: quietStart ? getComputedStyle(quietStart).fontSize : "",
-        };
-      });
-      assert.equal(fontSizes.quietStart, fontSizes.select, "Quiet hours inputs match body control font size");
-      const lines = (id: string) =>
-        page
-          .locator(id)
-          .evaluate((hint) =>
-            Math.round(hint.getBoundingClientRect().height / parseFloat(getComputedStyle(hint).lineHeight)),
-          );
+      assert.equal(await page.locator("#deviceOptIn").count(), 0);
+      assert.equal(await page.locator("#quietStart").count(), 0);
+      assert.equal(await page.locator("#quietEnd").count(), 0);
+      assert.equal(await page.locator("#prefSummary").count(), 0);
       assert.equal(await page.locator('.settings-nav a[href="#phonePush"]').isVisible(), false);
       const tabBar = page.getByRole("navigation", { name: "Settings sections" });
       await tabBar.getByRole("link", { name: "Commission splits" }).waitFor();
       const tabs = await tabBar.getByRole("link").all();
       assert.equal(tabs.length, 5);
-      assert.doesNotMatch((await page.locator("#prefSummary").textContent()) ?? "", /device push/i);
       for (const tab of tabs) {
         await tab.scrollIntoViewIfNeeded();
         const reachable = await tab.evaluate((link) => {
@@ -379,13 +363,10 @@ test("Save preferences sits above the phone navigation at 390×844", async (t) =
         });
         assert.ok(reachable, `${await tab.textContent()} fits within the scrolled tab bar with a 44px touch target`);
       }
-      assert.equal(await lines("#quietHoursHint"), 1, "Quiet hours hint uses one line");
       const save = await page.getByRole("button", { name: "Save preferences" }).boundingBox();
       const nav = await page.getByRole("navigation", { name: "Phone navigation" }).boundingBox();
       assert.ok(save && nav);
       const bottom = save.y + save.height;
-      const summary = await page.locator("#prefSummary").boundingBox();
-      assert.ok(summary && summary.y + summary.height <= save.y);
       assert.ok(bottom <= nav.y - 16, `Save ends at ${bottom}, the nav starts at ${nav.y}`);
       t.diagnostic(`Save ends at ${bottom}px, the nav starts at ${nav.y}px.`);
     });
@@ -870,43 +851,36 @@ test("Settings hides all phone alert controls without calling phone-push routes 
         assert.equal(await page.locator("#phonePush").innerHTML(), "");
         assert.equal(await page.locator('.settings-nav a[href="#phonePush"]').count(), 0);
         assert.equal(await page.getByRole("link", { name: /phone alerts/i }).count(), 0);
-        assert.equal(await page.locator('label[for="deviceOptIn"]').isVisible(), false);
+        assert.equal(await page.locator("#deviceOptIn").count(), 0);
+        assert.equal(await page.locator("#quietStart").count(), 0);
+        assert.equal(await page.locator("#quietEnd").count(), 0);
+        assert.equal(await page.locator("#prefClear").count(), 0);
+        assert.equal(await page.locator("#prefSummary").count(), 0);
         assert.equal(await page.getByRole("switch", { name: "Device push" }).count(), 0);
         assert.equal(await page.locator("#date-warning-push-enabled").count(), 0);
         assert.equal(await page.getByRole("switch", { name: /phone push for date warnings/i }).count(), 0);
         assert.equal(await page.getByRole("region", { name: "Morning phone summary" }).count(), 0);
         assert.equal(await page.getByText(/unavailable until the public notification key/i).count(), 0);
         assert.equal(
-          await page
-            .locator('#prefForm [aria-labelledby="quietHoursName"]')
-            .evaluate((row) => getComputedStyle(row).borderTopWidth),
+          await page.locator("#sweepSchedule").evaluate((row) => getComputedStyle(row).borderTopWidth),
           "0px",
         );
 
         if (!configured) {
-          assert.equal(
-            await page.locator("#prefSummary").textContent(),
-            "Saved: No quiet hours set · Sweeps 08:00, 12:30 Central",
-          );
-          await page.locator("#quietStart").fill("10:00 PM");
-          await page.locator("#quietEnd").fill("7:00 AM");
-          await page.locator("#sweepTimes").fill("08:00, 13:00");
+          assert.equal(await page.locator("#sweepTimes").inputValue(), "8:00 AM, 12:30 PM");
+          await page.locator("#sweepTimes").fill("8:00 AM, 1:00 PM");
           await page.locator("#prefSave").click();
           await page.locator("#prefMessage", { hasText: "Saved" }).waitFor();
-          await page
-            .locator("#prefSummary", {
-              hasText: "Saved: Quiet hours 10:00 PM to 7:00 AM · Sweeps 08:00, 13:00 Central",
-            })
-            .waitFor();
+          assert.equal(await page.locator("#sweepTimes").inputValue(), "8:00 AM, 1:00 PM");
 
           assert.equal(savedPreferences.length, 1);
           assert.equal(savedPreferences[0]?.push_to_device, true, "existing device_opt_in is preserved silently");
-          assert.equal(savedPreferences[0]?.quiet_from, "22:00");
-          assert.equal(savedPreferences[0]?.quiet_until, "07:00");
+          assert.equal(savedPreferences[0]?.quiet_from, null);
+          assert.equal(savedPreferences[0]?.quiet_until, null);
           assert.deepEqual(savedPreferences[0]?.sweep_times, ["08:00", "13:00"]);
 
           await warningsSection.getByLabel("Option notice").fill("120, 60, 15");
-          await warningsSection.getByLabel("Delivery time (Central)").fill("09:15");
+          await warningsSection.getByLabel("Send at").fill("09:15");
           await warningsSection.getByRole("button", { name: "Save warning settings" }).click();
           await warningsSection.getByText("Contract-date warning settings saved.").waitFor();
 
@@ -915,10 +889,7 @@ test("Settings hides all phone alert controls without calling phone-push routes 
           assert.equal(savedWarnings[0]?.delivery_time, "09:15");
           assert.deepEqual(savedWarnings[0]?.offsets.option_notice, [120, 60, 15]);
         } else {
-          assert.equal(
-            await page.locator("#prefSummary").textContent(),
-            "Saved: Quiet hours 10:00 PM to 7:00 AM · Sweeps 08:00, 13:00 Central",
-          );
+          assert.equal(await page.locator("#sweepTimes").inputValue(), "8:00 AM, 1:00 PM");
         }
       },
     );

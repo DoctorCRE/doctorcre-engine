@@ -125,7 +125,7 @@ test("Settings displays Doc link version, providers, and synced folder status", 
   const section = page.getByRole("region", { name: "Doc link" });
   const refresh = section.getByRole("button", { name: "Refresh Doc status" });
   await expect(section.getByText("Doc is ready on your Mac.")).toBeVisible();
-  await expect(section.getByText(/6 installed \(current\) · Engine expects 6/)).toBeVisible();
+  await expect(section.getByText(/Doc link version|Engine expects/i)).toHaveCount(0);
   await expect(section.getByText("Claude Code · Ready")).toBeVisible();
   await expect(section.getByText("Codex · Sign in on your Mac")).toBeVisible();
   await expect(section.getByText(folder.canonical_root)).toBeVisible();
@@ -134,22 +134,21 @@ test("Settings displays Doc link version, providers, and synced folder status", 
   const { local_folder: _folder, ...healthWithoutFolder } = health;
   payload = healthWithoutFolder;
   await refresh.click();
-  await expect(section.getByText(/No synced folder reported/)).toBeVisible();
-  await expect(section.getByText(/No synced folder configured/)).toHaveCount(0);
+  await expect(section.getByText(/No folder connected\./)).toBeVisible();
+  await expect(section.getByText(/No synced folder/i)).toHaveCount(0);
 
   payload = { ...health, local_folder: { status: "unconfigured" } };
   await refresh.click();
-  await expect(section.getByText(/No synced folder configured/)).toBeVisible();
+  await expect(section.getByText(/No folder connected\./)).toBeVisible();
 
   payload = { ...health, protocol: { installed: 5, expected: 6 }, providers: [claude], local_folder: null };
   await refresh.click();
   const warning = section.getByRole("alert");
-  await expect(warning).toContainText("Doc link update needed.");
+  await expect(warning).toContainText("Doc needs an update on your Mac");
   await expect(warning).toContainText("bash scripts/install-doc-link.sh --refresh");
   await expect(warning.getByRole("link")).toHaveAttribute("href", /#refresh-doc-link$/);
-  await expect(section.getByText(/5 installed · Engine expects 6/)).toBeVisible();
   await expect(section.getByText("Codex · Not configured")).toBeVisible();
-  await expect(section.getByText(/No synced folder reported/)).toBeVisible();
+  await expect(section.getByText(/No folder connected\./)).toBeVisible();
 
   const raw = "raw fixture CLI output";
   const credential = "made-up fixture credential";
@@ -169,9 +168,9 @@ test("Settings displays Doc link version, providers, and synced folder status", 
   payload = { status: "mac_off", backend: "claude" };
   await refresh.click();
   await expect(section.getByText("Doc answers when your Mac is on.")).toBeVisible();
-  await expect(section.getByText(/Installed version unreported/)).toBeVisible();
+  await expect(section.getByText(/Doc link version|Engine expects/i)).toHaveCount(0);
   await expect(section.getByText("Claude Code · Status unreported")).toBeVisible();
-  await expect(section.getByText(/No synced folder reported/)).toBeVisible();
+  await expect(section.getByText(/No folder connected\./)).toBeVisible();
   await expect(warning).toHaveCount(0);
 });
 
@@ -279,7 +278,18 @@ test("Standing jobs saves, pauses and runs the exact schedule and chat at deskto
       await jobsSection.getByRole("button", { name: "Add standing job" }).click();
       const preset = jobsSection.getByLabel("Start with a brief");
       await preset.selectOption("decisions");
-      await expect(jobsSection.getByLabel("Instruction")).toHaveValue(/attention_summary.*source/i);
+      await expect(jobsSection.getByLabel("Instruction")).toHaveValue(
+        "Every weekday, show my five most important decisions, why each matters and who has the next move.",
+      );
+      await preset.selectOption("mail");
+      await expect(jobsSection.getByLabel("Instruction")).toHaveValue(
+        "Go through my five most important emails: who needs a reply, what to file.",
+      );
+      await preset.selectOption("handoffs");
+      await expect(jobsSection.getByLabel("Instruction")).toHaveValue(
+        "List my five most overdue items with owner and deadline.",
+      );
+      await preset.selectOption("decisions");
       await expect(jobsSection.getByLabel("Schedule")).toHaveValue("weekly");
       await expect(jobsSection.getByLabel("Monday")).toBeChecked();
       await expect(jobsSection.getByLabel("Saturday")).not.toBeChecked();
@@ -1152,6 +1162,7 @@ test("Settings opens the exact sourced conversational guidance drafts in Knowled
           {
             ...item,
             ...revision,
+            title: "House writing rule 01: Greeting",
             current: true,
             private: false,
             status: "approved",
@@ -1172,13 +1183,20 @@ test("Settings opens the exact sourced conversational guidance drafts in Knowled
       assert.deepEqual(body, { kind: "procedure", ...fields, sources: [{ locator: source.locator }] });
       return Response.json({ item_id: runId, version: 1 }, { status: 201 });
     }
-    assert.deepEqual(body, { version: 1, ...fields });
+    assert.deepEqual(body, {
+      version: 1,
+      ...fields,
+      revision: { ...revision, title: "House writing rule 01: Greeting" },
+    });
     return Response.json({ item_id: jobId, version: 2 }, { status: 201 });
   });
   const panel = page.getByRole("region", { name: "Writing voice", exact: true });
   const guidance = page.getByRole("region", { name: "Conversational voice" });
   const submit = guidance.getByRole("button", { name: "Save guidance draft" });
   await expect(panel.getByText("No House examples or profile.")).toBeVisible();
+  await expect(guidance.getByText("Tell Doc how to write for both of you.")).toBeVisible();
+  await expect(guidance.getByRole("link", { name: "Greeting", exact: true })).toBeVisible();
+  await expect(guidance.getByText(/House writing rule 01:/)).toHaveCount(0);
   assert.equal(await panel.locator(".v2-btn--primary").count(), 0);
   await guidance.getByLabel("Guidance title").fill(revision.title);
   await expect(submit).toHaveClass(/v2-btn--primary/);
@@ -1190,7 +1208,7 @@ test("Settings opens the exact sourced conversational guidance drafts in Knowled
     `/knowledge?item=${runId}&version=1`,
   );
   await expect(submit).toHaveClass(/v2-btn--secondary/);
-  await guidance.getByRole("button", { name: "Prepare withdrawal" }).click();
+  await guidance.getByRole("button", { name: "Remove rule" }).click();
   await expect(guidance.getByRole("link", { name: "Review withdrawal draft" })).toHaveAttribute(
     "href",
     `/knowledge?item=${jobId}&version=2`,

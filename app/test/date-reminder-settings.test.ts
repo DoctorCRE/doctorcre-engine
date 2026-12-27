@@ -7,7 +7,6 @@ import type {
   nextIdempotencyKey as NextIdempotencyKeyType,
   parseOffsetInput as ParseOffsetInputType,
   parseWarningPreferences as ParseWarningPreferencesType,
-  Q23_FUTURE_ONLY_NOTICE as Q23NoticeType,
   WARNING_GROUPS as WarningGroupsType,
   WARNING_PREFERENCES_PATH as WarningPathType,
 } from "../src/ui/date-reminder-settings.tsx";
@@ -33,7 +32,6 @@ new Function("require", "module", "exports", required(result.outputFiles[0]).tex
   mod.exports,
 );
 type ReminderModule = {
-  Q23_FUTURE_ONLY_NOTICE: typeof Q23NoticeType;
   WARNING_GROUPS: typeof WarningGroupsType;
   WARNING_PREFERENCES_PATH: typeof WarningPathType;
   formatOffsetInput: typeof FormatOffsetInputType;
@@ -45,7 +43,6 @@ type ReminderModule = {
 // The compiled module comes directly from src/ui/date-reminder-settings.tsx in this checkout.
 const reminderModule = mod.exports as ReminderModule;
 const {
-  Q23_FUTURE_ONLY_NOTICE,
   WARNING_GROUPS,
   WARNING_PREFERENCES_PATH,
   formatOffsetInput,
@@ -63,10 +60,8 @@ test("contract constants match Engine #1815 preferences route and plain-English 
   );
   for (const group of WARNING_GROUPS) {
     assert.ok(!group.label.includes("_"), `label must not expose slug: ${group.label}`);
-    assert.ok(!group.hint.includes("_"), `hint must not expose slug: ${group.hint}`);
   }
-  assert.match(Q23_FUTURE_ONLY_NOTICE, /future/i);
-  assert.match(Q23_FUTURE_ONLY_NOTICE, /past|missed|retroactive/i);
+  assert.equal("Q23_FUTURE_ONLY_NOTICE" in reminderModule, false);
 });
 
 test("parseOffsetInput accepts comma, slash, whitespace, and empty values and sorts descending", () => {
