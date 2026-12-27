@@ -232,7 +232,7 @@ test("Calendar shows both partners' meetings and tours on their Central day with
           await page.getByRole("button", { name: "Month", exact: true }).click();
           await page.getByRole("button", { name: "Next month" }).click();
           await expect(page.locator("#calNotices")).toHaveText("Meetings could not be loaded. Refresh to try again.");
-          await expect(page.locator("#calCount")).toHaveText("1 event");
+          await expect(page.locator("#calCount")).toBeEmpty();
           await openDay("2026-11-12");
           await expect(panel.locator(".cal-day-entry h3")).toHaveText(["LOI expiry"]);
           await closeOnPhone();
@@ -444,6 +444,83 @@ const sharedMeetings = {
   tours: { state: "empty", reason: null, items: [] },
 };
 
+test("Calendar waits for the visible period's meetings across view switches and week steps", async (t) => {
+  const outDir = await temporaryDirectory("calendar-meetings-period-");
+  t.after(() => rm(outDir, { recursive: true, force: true }));
+  await buildArtifact({ root, outDir, commit: "0".repeat(40) });
+  const server = await (await createQaServer({ buildRoot: join(outDir, "site") })).start();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+  await page.clock.install({ time: new Date("2026-10-21T15:00:00Z") });
+  const month = Promise.withResolvers<CalendarReply>();
+  const week = Promise.withResolvers<CalendarReply>();
+  const nextWeek = Promise.withResolvers<CalendarReply>();
+  const empty = { ...meetings, meetings: [], tours: { state: "empty", items: [] } };
+  t.after(() => {
+    month.resolve(empty);
+    week.resolve(empty);
+    nextWeek.resolve(empty);
+  });
+  const ranges: string[] = [];
+  await routeApp(
+    page,
+    server.origin,
+    ranges,
+    () => {
+      if (ranges.length === 1) return month.promise;
+      if (ranges.length === 2) return week.promise;
+      if (ranges.length === 3) return nextWeek.promise;
+      return empty;
+    },
+    () => ({ ...dates, critical_dates: [] }),
+  );
+  await page.request.post(`${server.origin}/api/test/seed`, {
+    data: { namespace: "calendar-meetings-period", reset: true },
+  });
+  await page.goto(`${app}/calendar?view=month&d=2026-10-01&day=2026-10-21`);
+  const count = page.locator("#calCount");
+  const grid = page.locator("#calGrid");
+  const state = page.locator("#calState");
+  const panel = page.locator("#dayPanel");
+  const emptyCopy = page.getByText(/^(?:No events\.|No events scheduled\.|Nothing scheduled(?: · Today)?)$/);
+  const expectPending = async () => {
+    await expect(count).toBeEmpty();
+    await expect(grid).toHaveAttribute("aria-busy", "true");
+    await expect(state).toHaveText("Reading Calendar…");
+    await expect(state).toBeVisible();
+    await expect(panel).toContainText("Reading Calendar…");
+    await expect(emptyCopy).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /, (?:no|0) events$/i })).toHaveCount(0);
+  };
+  await expect.poll(() => ranges.length).toBe(1);
+  await expectPending();
+  await expect(panel.locator(".v2-pane-eyebrow")).toHaveText("Today");
+  month.resolve(empty);
+  await expect(count).toHaveText("0 events");
+  await expect(panel).toContainText("Nothing scheduled");
+
+  await page.locator('#calViewSwitch [data-view="week"]').click();
+  await expect.poll(() => ranges.length).toBe(2);
+  await expectPending();
+  await page.locator('#calGrid [data-select-day="2026-10-21"]').press("ArrowRight");
+  await expect(page.locator("#calLive")).not.toContainText("0 events");
+  await page.locator('#calViewSwitch [data-view="list"]').click();
+  await expectPending();
+  week.resolve(meetings);
+  await expect(count).toHaveText("4 events");
+  await expect(page.locator("#calAgenda")).toContainText("Lease review");
+
+  await page.locator("#calNext").click();
+  await expect.poll(() => ranges.length).toBe(3);
+  await expectPending();
+  nextWeek.resolve(new Response(null, { status: 404 }));
+  await expect(grid).toHaveAttribute("aria-busy", "false");
+  await expect(count).toHaveText("0 events");
+  await expect(page.locator("#calAgenda")).toContainText("No events.");
+});
+
 test("A meeting both partners attend shows once, sync notes stay quiet, and Refresh retries a failed read", async (t) => {
   const outDir = await temporaryDirectory("calendar-meetings-shared-");
   t.after(() => rm(outDir, { recursive: true, force: true }));
@@ -459,24 +536,22 @@ test("A meeting both partners attend shows once, sync notes stay quiet, and Refr
   const ranges: string[] = [];
   const failed = () => new Response("{}", { status: 503 });
   let answer: Reply = failed;
-  let datesAnswer: Reply = failed;
-  await routeApp(
-    page,
-    server.origin,
-    ranges,
-    () => answer(),
-    () => datesAnswer(),
-  );
+  await routeApp(page, server.origin, ranges, () => answer());
   await page.request.post(`${server.origin}/api/test/seed`, {
     data: { namespace: "calendar-meetings-shared", reset: true },
   });
 
-  await page.goto(`${app}/calendar?view=week&d=2026-10-18&day=2026-10-20`);
+  await page.goto(`${app}/calendar?view=week&d=2026-10-18&day=2026-10-21`);
   await expect(page.locator("#calNotices")).toContainText("Meetings could not be loaded. Refresh to try again.");
+  await page.locator('#calViewSwitch [data-view="list"]').click();
+  await expect(page.locator("#calCount")).toBeEmpty();
+  await expect(page.getByText(/^(?:No events\.|No events scheduled\.|Nothing scheduled)$/)).toHaveCount(0);
+  await expect(page.locator("#calAgenda")).toContainText("LOI expiry");
   const opened = ranges.length;
 
   answer = () => sharedMeetings;
-  datesAnswer = () => dates;
+  await page.locator('#calViewSwitch [data-view="week"]').click();
+  await page.locator('#calGrid [data-select-day="2026-10-20"]').click();
   await page.locator("#calRefresh").click();
   await expect(page.locator("#calCount")).toHaveText("2 events");
   assert.equal(ranges.length, opened + 1, "Refresh reads the meetings again");

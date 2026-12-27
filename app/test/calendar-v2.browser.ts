@@ -159,6 +159,48 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
 
+  await t.test("The cross-year Calendar week clears Search on narrow phones", async (t) => {
+    for (const theme of ["light", "dark"] as const) {
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+      t.after(() => closeCalendar(page));
+      await page.addInitScript(
+        (theme) => localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme })),
+        theme,
+      );
+      await openCalendar(page, server, "/calendar?view=week&d=2026-12-27");
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      const period = page.locator(".cal-period");
+      await expect(period).toHaveText("Dec 27, 2026 – Jan 2, 2027");
+      await expect(page.locator(".app-shell-search")).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      for (const [width, height] of [
+        [390, 844],
+        [375, 812],
+        [360, 800],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        const fit = await period.evaluate((label) => {
+          const search = document.querySelector(".app-shell-search");
+          const header = label.closest("#appTopbar");
+          if (!search || !header) throw Error("Missing Calendar header or Search");
+          const text = document.createRange();
+          text.selectNodeContents(label);
+          return {
+            overlap:
+              Math.max(label.getBoundingClientRect().right, text.getBoundingClientRect().right) -
+              search.getBoundingClientRect().left,
+            fitsHeight: text.getBoundingClientRect().bottom <= header.getBoundingClientRect().bottom,
+            overflow: document.documentElement.scrollWidth - innerWidth,
+          };
+        });
+        const report = `${width}×${height} ${theme}: ${JSON.stringify(fit)}`;
+        assert.ok(fit.overlap <= 0, report);
+        assert.ok(fit.fitsHeight, report);
+        assert.equal(fit.overflow, 0, report);
+      }
+    }
+  });
+
   for (const [width, height] of [
     [1440, 900],
     [390, 844],

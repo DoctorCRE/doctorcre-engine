@@ -422,7 +422,7 @@
   }
   .calendar-page #appToolsSlot { max-block-size: none; }
   .cal-count, #calNewMeeting, .cal-filter-label, .calendar-page #appToolsSlot :is(#calOwner, #calFilters) { display: none; }
-  .cal-period { font-size: var(--font-size-small); line-height: var(--line-height-small); }
+  .cal-period { font-size: var(--font-size-small); line-height: var(--line-height-small); text-wrap: balance; }
   .calendar-page #appToolsSlot > .cal-band { gap: var(--space-1); }
   .calendar-page #calViewSwitch { padding: calc(var(--space-1) / 2); }
   .calendar-page #appToolsSlot :is(#calFilter, #calToday) { inline-size: 44px; min-inline-size: 44px; padding-inline: 0; font-size: var(--font-size-small); line-height: var(--line-height-small); }
