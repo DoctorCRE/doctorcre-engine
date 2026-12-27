@@ -38,7 +38,7 @@ export function threadHtml({ visibleTo, awaitingReply, messages }: Thread) {
   const items = messages
     .map(
       ({ author, broker, body, sentAt: at }) =>
-        `<li><p><strong>${esc(author)}</strong> · ${broker ? "Broker" : "Client"} · ${esc(when(at))}</p><p class="deal-client-portal-message">${esc(body)}</p></li>`,
+        `<li><p><strong>${esc(author)}</strong>${broker ? "" : " · Client"} · ${esc(when(at))}</p><p class="deal-client-portal-message">${esc(body)}</p></li>`,
     )
     .join("");
   const audience = visibleTo.length ? visibleTo.map(esc).join(", ") : "No one yet. Add a contact to the portal first.";

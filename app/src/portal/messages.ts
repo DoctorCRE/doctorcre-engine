@@ -49,7 +49,7 @@ export function messagesSection(data: unknown): string {
       const timestamp = Number.isFinite(sent)
         ? `<time datetime="${esc(message.sent_at)}">${dayLabel(message.sent_at)} at ${sentTime.format(sent)}</time>`
         : "";
-      return `<li class="${broker ? "broker" : "client"}"><p><strong>${esc(message.author)}</strong> · ${broker ? "Broker" : "Client"}${fresh ? " · <strong>New</strong>" : ""}${timestamp}</p><p>${body}</p></li>`;
+      return `<li class="${broker ? "broker" : "client"}"><p><strong>${esc(message.author)}</strong>${fresh ? " · <strong>New</strong>" : ""}${timestamp}</p><p>${body}</p></li>`;
     })
     .join("");
   const composer = fields(page.composer);

@@ -74,13 +74,13 @@ async function mountWebsiteParity(host: HTMLElement, deal: string) {
         type: "button",
         "data-website-matches": "",
       },
-      hasWebsite ? "Confirm match and publish" : "Publish imported website",
+      hasWebsite ? "Confirm match and publish" : "Publish website",
     );
     const status = el("p", { role: "status" });
     const summary = hasWebsite
-      ? `Compare revision ${draft.revision} with the legacy website above, then confirm it matches to publish in the client portal.`
+      ? "Check this against the current website, then publish."
       : draft.properties.length
-        ? `No published website yet. Review imported revision ${draft.revision} before publishing it in the client portal.`
+        ? "Check the website, then publish it."
         : `Publishing revision ${draft.revision} will show clients an empty property list.`;
     const body = draft.properties.length
       ? reviewProperty(draft, `/api/engine/deals/${encodeURIComponent(deal)}/client-portal/${endpoint}`)
@@ -97,7 +97,7 @@ async function mountWebsiteParity(host: HTMLElement, deal: string) {
       "section",
       { class: "deal-client-portal", "aria-labelledby": "website-parity-heading" },
       "\n      ",
-      el("h3", { id: "website-parity-heading" }, "Review imported website"),
+      el("h3", { id: "website-parity-heading" }, "Review website"),
       "\n      ",
       summaryLine,
       "\n      ",
