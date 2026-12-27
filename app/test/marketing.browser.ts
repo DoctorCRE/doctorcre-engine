@@ -43,6 +43,10 @@ const ownerA = { id: id(91), slug: "partner_a", name: "Avery Example" };
 const ownerB = { id: id(92), slug: "partner_b", name: "Blake Example" };
 const ownerC = { id: id(93), slug: "partner_c", name: "Casey Example" };
 const company = { id: id(94), slug: null, name: "Example Company" };
+/** What the screen calls an owner: a partner's first name, a company's whole name. */
+const shown = ({ slug, name }: { slug: string | null; name: string }) =>
+  slug === null ? name : name.replace(/ .*/, "");
+const surnamed = /(Avery|Blake|Casey) Example/;
 const accounts = [
   { id: id(90), platform: "linkedin", handle: "example-dental-co", owner: ownerA },
   { id: id(97), platform: "facebook", handle: "example-partner-b", owner: ownerB },
@@ -1154,11 +1158,12 @@ for (const layout of viewports) {
       [ownerC, "Example post 4"],
       [company, "Example post 5"],
     ] as const)
-      await queueRow(page, new RegExp(hint)).getByText(owner.name, { exact: true }).waitFor();
+      await queueRow(page, new RegExp(hint)).getByText(shown(owner), { exact: true }).waitFor();
     assert.equal(await detail(page).getByRole("button", { name: "Approve", exact: true }).count(), 0);
     await queueRow(page, /Example post 3 for/).click();
-    await detail(page).getByText(ownerB.name, { exact: true }).waitFor();
-    await detail(page).getByText(`Read only. Owned by ${ownerB.name}.`, { exact: true }).waitFor();
+    await detail(page).getByText("Blake", { exact: true }).waitFor();
+    await detail(page).getByText("Read only. Owned by Blake.", { exact: true }).waitFor();
+    assert.equal(await page.getByText(surnamed).count(), 0, "Queue and review show no surname");
     // A read-only post has no editing or approval controls.
     assert.deepEqual(await paneButtons(page), ["Ask Doc", "Close", "Full", "Feed"]);
     await page.keyboard.press("Escape");
@@ -1172,15 +1177,16 @@ for (const layout of viewports) {
     await page.getByText("4 of 5 published posts", { exact: true }).waitFor();
     for (const account of accounts) {
       const row = topAndBottom.getByRole("listitem").filter({ hasText: account.handle });
-      await row.getByText(account.owner.name, { exact: true }).waitFor();
+      await row.getByText(shown(account.owner), { exact: true }).waitFor();
     }
+    assert.equal(await page.getByText(surnamed).count(), 0, "Scorecard shows no surname");
     await tab("Brain & voice");
     await page.getByRole("listitem", { name: lesson.title }).waitFor();
     assert.equal(await page.getByRole("listitem", { name: lesson.title }).getByRole("button").count(), 0);
     await tab("Scorecard");
     assert.ok(await noOverflow(page), "no horizontal overflow in All partners");
 
-    await choose(ownerC.name);
+    await choose("Casey");
     assert.equal(new URL(page.url()).searchParams.get("partner"), ownerC.slug);
     await page.getByText("1 of 1 published posts", { exact: true }).waitFor();
     await topAndBottom.getByText(/example-partner-c/).waitFor();
@@ -1198,7 +1204,7 @@ for (const layout of viewports) {
     direct.searchParams.set("partner", ownerB.id);
     await page.goto(direct.href);
     await queueRow(page, /Example post 3 for/).waitFor();
-    await assertSelectedPartner(page, ownerB.name);
+    await assertSelectedPartner(page, "Blake");
     await choose(company.name);
     assert.equal(new URL(page.url()).searchParams.get("partner"), company.id);
     await queueRow(page, /Example post 5 for/).waitFor();
@@ -1229,6 +1235,11 @@ for (const layout of viewports) {
     const forms = page.getByRole("form", { name: /Day-7 numbers for/ });
     await forms.first().waitFor();
     assert.equal(await forms.count(), missing.length);
+    assert.equal(
+      await page.getByRole("form", { name: "Day-7 numbers for LinkedIn · Avery", exact: true }).count(),
+      missing.length,
+      "a partner's form is named for the partner, not the handle",
+    );
     const form = forms.first();
     for (const metric of ["Views", "Reactions", "Comments", "Shares", "Follows"])
       await form.getByLabel(`${metric} number`).fill("12");
@@ -1515,12 +1526,12 @@ for (const layout of viewports) {
     await reviewFilter(page).click();
     await card(page, /Example post 5 for/).waitFor();
 
-    await choosePartner(page, ownerB.name);
+    await choosePartner(page, shown(ownerB));
     await band(page).getByText("Sign in to LinkedIn", { exact: true }).waitFor();
     await openView(page, "LinkedIn day 7");
     await page.getByText("Blake's LinkedIn sync needs a sign-in on the office Mac.", { exact: true }).waitFor();
     await page.getByText("Blake's LinkedIn sync needs sign in today", { exact: true }).waitFor();
-    await choosePartner(page, ownerC.name);
+    await choosePartner(page, shown(ownerC));
     await band(page).getByText("LinkedIn sync stopped", { exact: true }).waitFor();
     await page
       .getByText("LinkedIn changed its layout, so Casey's LinkedIn stats pull stopped (page changed).", {
@@ -1565,7 +1576,7 @@ for (const layout of viewports) {
     assert.equal(await page.getByRole("region", { name: "Your status" }).count(), 0);
     assert.equal(await page.getByText(/needs a sign-in on the office Mac|Sign in to LinkedIn/).count(), 0);
     await card(page, /Example post 3 for/)
-      .getByText(ownerB.name, { exact: true })
+      .getByText("Blake", { exact: true })
       .waitFor();
     assert.ok(await noOverflow(page), "no horizontal overflow");
   });
@@ -1705,7 +1716,7 @@ for (const layout of viewports) {
     await page.getByRole("toolbar", { name: "Approval" }).getByRole("button", { name: "All" }).click();
     assert.equal(param(page, "approval"), null);
 
-    await choosePartner(page, ownerB.name);
+    await choosePartner(page, shown(ownerB));
     await first.getByText("Resting on Facebook · example-partner-b until Dec 17", { exact: true }).waitFor();
     assert.equal(await gallery.getByText(/example-dental-co/).count(), 0);
     await choosePartner(page, "All");
@@ -1741,7 +1752,7 @@ for (const layout of viewports) {
     const lessons = page.getByRole("listitem", { name: lesson.title });
     await lessons.getByRole("button", { name: "Decline", exact: true }).waitFor();
 
-    for (const view of [ownerB.name, "All", company.name]) {
+    for (const view of [shown(ownerB), "All", company.name]) {
       await choosePartner(page, view);
       const voice = page.getByRole("region", { name: "Your voice" });
       await voice.getByText("Each partner's voice guide is private.", { exact: true }).waitFor();
@@ -1769,7 +1780,7 @@ test("a phone checks the partner from the address inside Filter", async (t) => {
   const page = await openMarketing(t, viewports[1], controlRoomEngine(), `partner=${ownerC.slug}`);
   await band(page).getByRole("button", { name: "LinkedIn sync stopped", exact: true }).waitFor();
   assert.equal(await page.getByRole("group", { name: "Partner view" }).count(), 0);
-  const selected = await partnerMenuItem(page, ownerC.name);
+  const selected = await partnerMenuItem(page, shown(ownerC));
   await selected.waitFor();
   assert.equal(await selected.getAttribute("aria-checked"), "true");
   assert.ok((await selected.boundingBox())?.height === 44, "the partner item has a full tap target");
@@ -1832,12 +1843,12 @@ test("unusable address values are rewritten once and the partner switcher stays 
   await page.getByRole("button", { name: "Next week", exact: true }).click();
   await page.getByText("Reading the queue…", { exact: true }).waitFor();
   await partnerButton(page, "All").waitFor();
-  await choosePartner(page, ownerB.name);
+  await choosePartner(page, shown(ownerB));
   assert.equal(param(page, "partner"), ownerB.slug);
   release();
   await calendar(page).getByText("No posts").first().waitFor();
   await band(page)
-    .getByRole("button", { name: `Remove ${ownerB.name} filter`, exact: true })
+    .getByRole("button", { name: `Remove ${shown(ownerB)} filter`, exact: true })
     .waitFor();
   assert.equal(await page.evaluate(() => history.length), depth, "no history entries added");
 });
@@ -2614,7 +2625,7 @@ for (const layout of viewports)
     await expiring.getByText("Signed in by Avery on Fri Oct 9", { exact: true }).waitFor();
     assert.equal(await expiring.getByRole("link", { name: "Sign in again" }).getAttribute("href"), connectPath(201));
     assert.ok(await expiring.getByRole("button", { name: "Disconnect", exact: true }).isVisible());
-    assert.equal(await expiring.getByText(ownerA.name, { exact: true }).count(), 0, "Mine names no owner");
+    assert.equal(await expiring.getByText(shown(ownerA), { exact: true }).count(), 0, "Mine names no owner");
 
     const unconnected = accountCard(page, "Instagram · example-company-photos");
     await unconnected.getByText("Not connected", { exact: true }).waitFor();
@@ -2658,7 +2669,7 @@ test("an owner view and All partners list accounts read only with their owners",
   const page = await openMarketing(t, viewports[0], engine, "tab=accounts&partner=partner_b");
   const own = accountCard(page, "LinkedIn · Blake");
   await own.getByText("Connected", { exact: true }).waitFor();
-  assert.equal(await own.getByText(ownerB.name, { exact: true }).count(), 0, "the title already names the partner");
+  assert.equal(await own.getByText(shown(ownerB), { exact: true }).count(), 0, "the title already names the partner");
   assert.deepEqual(await accountHandles(page), ["LinkedIn · Blake"]);
   const noActions = async (label: string) => {
     for (const name of ["Connect", "Sign in again"])
@@ -3003,7 +3014,7 @@ test("Paid ads reads on first open, keeps its address and shares the same list a
   await monthly.getByText("$500.00 of $1,000.00", { exact: true }).waitFor();
   await choosePartner(page, "All");
   await card.waitFor();
-  await choosePartner(page, ownerB.name);
+  await choosePartner(page, shown(ownerB));
   await card.waitFor();
   assert.equal(param(page, "tab"), "ads");
   assert.deepEqual(engine.paidReads, [adsPath, `${adsPath}/scorecard?month=2026-12`]);
@@ -3443,7 +3454,7 @@ test("Scorecard counts submissions for the selected week across partner views", 
   ])
     await summary.getByRole("term").filter({ hasText: label }).waitFor();
   await summary.getByText("1 of 2 published posts", { exact: true }).waitFor();
-  await choosePartner(page, ownerB.name);
+  await choosePartner(page, shown(ownerB));
   await summary.getByText("0 of 0 published posts", { exact: true }).waitFor();
   await summary.getByText(expected, { exact: true }).waitFor();
 
@@ -4818,9 +4829,9 @@ test("desktop owner filter keeps All and Mine in the band and named owners in Fi
   assert.deepEqual(await scopeButtons.allInnerTexts(), ["All", "Mine"]);
   assert.equal(await page.locator(".marketing-scope").evaluate((node) => node.scrollWidth - node.clientWidth), 0);
 
-  await choosePartner(page, ownerB.name);
+  await choosePartner(page, shown(ownerB));
   assert.equal(param(page, "partner"), ownerB.slug);
-  const removeChip = band(page).getByRole("button", { name: `Remove ${ownerB.name} filter`, exact: true });
+  const removeChip = band(page).getByRole("button", { name: `Remove ${shown(ownerB)} filter`, exact: true });
   await removeChip.waitFor();
   assert.equal(await partnerButton(page, "All").getAttribute("aria-pressed"), "false");
   assert.equal(await partnerButton(page, "Mine").getAttribute("aria-pressed"), "false");
@@ -4834,7 +4845,7 @@ test("desktop owner filter keeps All and Mine in the band and named owners in Fi
   await band(page).getByRole("button", { name: "Filter", exact: true }).click();
   await page
     .getByRole("group", { name: "Partner", exact: true })
-    .getByRole("menuitemradio", { name: ownerB.name })
+    .getByRole("menuitemradio", { name: shown(ownerB), exact: true })
     .waitFor();
   await page.keyboard.press("Escape");
 });
@@ -4970,9 +4981,9 @@ test("the last day stays reachable beside a docked review at 1024px", async (t) 
 
 test("phone owner chip follows Filter and restores focus on removal", async (t) => {
   const page = await openMarketing(t, viewports[1], controlRoomEngine(), "");
-  await choosePartner(page, ownerB.name);
+  await choosePartner(page, shown(ownerB));
   const filter = band(page).getByRole("button", { name: "Filter", exact: true });
-  const remove = band(page).getByRole("button", { name: `Remove ${ownerB.name} filter`, exact: true });
+  const remove = band(page).getByRole("button", { name: `Remove ${shown(ownerB)} filter`, exact: true });
   await remove.waitFor();
   assert.ok(
     await remove.evaluate((button) => {

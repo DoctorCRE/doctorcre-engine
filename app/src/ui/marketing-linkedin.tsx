@@ -2,7 +2,7 @@ import { type ReactNode, useState } from "react";
 import { words } from "./knowledge-values.tsx";
 import type { Api, LinkedInPost, MarketingQueue, Read, Sync } from "./marketing.tsx";
 import { centralDay } from "./marketing-display.tsx";
-import { partnerLabel, syncLine } from "./marketing-header.tsx";
+import { syncLine } from "./marketing-header.tsx";
 import { type PartnerView, syncFor } from "./marketing-view.ts";
 
 const metrics = ["views", "reactions", "comments", "shares", "clicks", "follows"] as const;
@@ -37,7 +37,17 @@ function Readings({ post }: { post: LinkedInPost }) {
   );
 }
 
-function NumbersForm({ post, api, done }: { post: LinkedInPost; api: Api; done: (message: string) => void }) {
+function NumbersForm({
+  post,
+  account,
+  api,
+  done,
+}: {
+  post: LinkedInPost;
+  account: string;
+  api: Api;
+  done: (message: string) => void;
+}) {
   const [entries, setEntries] = useState<Record<Metric, Entry>>(() => {
     const entry = (metric: Metric): Entry => {
       const reading = post.readings.find((row) => row.metric === metric);
@@ -64,7 +74,7 @@ function NumbersForm({ post, api, done }: { post: LinkedInPost; api: Api; done: 
   return (
     <form
       className="marketing-numbers"
-      aria-label={`Day-7 numbers for ${post.account_handle}`}
+      aria-label={`Day-7 numbers for ${account}`}
       noValidate
       onSubmit={async (event) => {
         event.preventDefault();
@@ -159,7 +169,7 @@ function PostRow({
   const [correcting, setCorrecting] = useState(false);
   const missing = missingDay7(post);
   const canEnter = !allPartners && post.can_review && !post.has_hand_entry;
-  const title = post.owner.slug === null ? post.account_handle : `LinkedIn · ${partnerLabel(post.owner)}`;
+  const title = post.owner.slug === null ? post.account_handle : `LinkedIn · ${post.owner.name}`;
   return (
     <li className="marketing-linkedin-post">
       <p className="marketing-row-title">
@@ -169,9 +179,7 @@ function PostRow({
       <p className="marketing-row-text">{post.text_preview}</p>
       {post.has_hand_entry && <p className="marketing-muted">Logged by hand</p>}
       {!(missing && canEnter) && <Readings post={post} />}
-      {missing && !post.can_review && (
-        <p className="marketing-muted">Waiting on {partnerLabel(post.owner)}'s numbers.</p>
-      )}
+      {missing && !post.can_review && <p className="marketing-muted">Waiting on {post.owner.name}'s numbers.</p>}
       {canEnter && !missing && (
         <button
           className="v2-btn v2-btn--quiet"
@@ -182,7 +190,7 @@ function PostRow({
           Correct numbers
         </button>
       )}
-      {canEnter && (missing || correcting) && <NumbersForm post={post} api={api} done={onSaved} />}
+      {canEnter && (missing || correcting) && <NumbersForm post={post} account={title} api={api} done={onSaved} />}
     </li>
   );
 }
@@ -195,7 +203,7 @@ function linkedInSyncLines(queue: MarketingQueue, view: PartnerView, syncs: Sync
       (view.kind === "all" || (view.kind === "mine" ? partner.is_self : partner.id === view.id)),
   );
   return partners.map((partner) => {
-    const whose = view.kind === "mine" ? "" : `${partnerLabel(partner)}'s `;
+    const whose = view.kind === "mine" ? "" : `${partner.name}'s `;
     const sync = syncFor({ syncs, source: "linkedin_chrome", ownerId: partner.id });
     return sync ? syncLine(`${whose}LinkedIn sync`, sync, today) : `${whose}LinkedIn numbers: none yet`;
   });

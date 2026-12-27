@@ -1,4 +1,3 @@
-import { partnerName } from "./js/visual-system.ts";
 import { words } from "./knowledge-values.tsx";
 import type { MarketingPartner, MarketingQueue, Read, Sync, Week } from "./marketing.tsx";
 import { platformLabels } from "./marketing-ads-model.ts";
@@ -33,10 +32,6 @@ export function syncBadge(source: Sync["source"], outcome: string | undefined, e
       return { tone: "quiet", label: "No stats pulled yet" };
   }
 }
-/** A partner goes by first name. An owner with no sign-in, a company, keeps the label given. */
-export const partnerLabel = ({ slug, name }: { slug: string | null; name: string }, company = name) =>
-  slug === null ? company : partnerName(name);
-
 const ranOn = (day: string, today: string) => (day === today ? "Ran today" : `Ran ${dateLabel(day, today)}`);
 const when = (instant: string) => `${centralWeekday(instant)} ${centralTime(instant)}`;
 
@@ -65,16 +60,16 @@ export function SyncNotice({
   let message: string;
   if (notice === "needs_sign_in") {
     message = owner
-      ? `${partnerLabel(owner)}'s LinkedIn sync needs a sign-in on the office Mac.`
+      ? `${owner.name}'s LinkedIn sync needs a sign-in on the office Mac.`
       : "Sign in to LinkedIn in Chrome on the office Mac so your day-7 numbers keep syncing.";
   } else if (sync?.error === "chrome_js_disabled") {
     message = owner
-      ? `${partnerLabel(owner)}'s LinkedIn sync needs Chrome's Allow JavaScript from Apple Events setting turned on on the office Mac.`
+      ? `${owner.name}'s LinkedIn sync needs Chrome's Allow JavaScript from Apple Events setting turned on on the office Mac.`
       : "Turn on View → Developer → Allow JavaScript from Apple Events in Chrome on the office Mac so your day-7 numbers keep syncing.";
   } else if (sync?.error === "chrome_unavailable" || sync?.error === "chrome_timeout") {
-    message = `${owner ? `${partnerLabel(owner)}'s` : "Your"} LinkedIn stats pull failed on the office Mac.`;
+    message = `${owner ? `${owner.name}'s` : "Your"} LinkedIn stats pull failed on the office Mac.`;
   } else {
-    message = `LinkedIn changed its layout, so ${owner ? `${partnerLabel(owner)}'s` : "the"} LinkedIn stats pull stopped (${words(sync?.error).toLowerCase()}).`;
+    message = `LinkedIn changed its layout, so ${owner ? `${owner.name}'s` : "the"} LinkedIn stats pull stopped (${words(sync?.error).toLowerCase()}).`;
   }
   return (
     <p className="marketing-notice" role="status">
@@ -177,7 +172,6 @@ export function TeamSnapshot({
 }) {
   const rows = teamSnapshot({ ...queue, syncs, day_7_accounts: day7Accounts, now: new Date().toISOString() });
   const office = syncFor({ syncs, source: "linkedin_chrome", ownerId: null });
-  const labels = new Map(queue.partners.map((partner) => [partner.id, partnerLabel(partner)]));
   const columns = [
     "Owner",
     "Needs approval",
@@ -224,7 +218,7 @@ export function TeamSnapshot({
               return (
                 <tr key={row.owner_id}>
                   <th scope="row" data-label={columns[0]}>
-                    {labels.get(row.owner_id)}
+                    {row.name}
                     {row.is_self && <span className="marketing-muted"> (you)</span>}
                   </th>
                   {cells.map((cell, index) => (

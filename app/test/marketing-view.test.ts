@@ -340,8 +340,8 @@ function render<P extends object>(component: FunctionComponent<P>, props: P) {
   return { body, text: body.textContent ?? "", texts };
 }
 
-const avery = { id: id(91), slug: "partner_a", name: "Avery Example" };
-const blake = { id: id(92), slug: "partner_b", name: "Blake Example" };
+const avery = { id: id(91), slug: "partner_a", name: "Avery" };
+const blake = { id: id(92), slug: "partner_b", name: "Blake" };
 const firm = { id: id(94), slug: null, name: "Example Dental Company" };
 const team = [avery, blake, firm].map((owner) => ({ ...owner, is_self: owner.id === avery.id }));
 const sync = (outcome: Sync["outcome"], owner: typeof avery | null, error: string | null = null): Sync => ({
@@ -383,12 +383,6 @@ const linkedInPost: LinkedInPost = {
   readings: [],
 };
 type Header = typeof import("../src/ui/marketing-header.tsx");
-
-test("the team snapshot names partners by first name and a company in full", async () => {
-  const { TeamSnapshot } = await load<Header>("marketing-header");
-  const view = render(TeamSnapshot, { queue, syncs: [], day7Accounts: [], today: "2026-12-27" });
-  assert.deepEqual(view.texts("tbody th"), ["Avery (you)", "Blake", "Example Dental Company"]);
-});
 
 test("the office sync line says what failed without naming a missing partner", async () => {
   const { TeamSnapshot, syncLine } = await load<Header>("marketing-header");
@@ -524,6 +518,20 @@ test("the LinkedIn view says there are no numbers yet, without browser words or 
   ]);
   assert.match(all.text, /Waiting on Blake's numbers\./);
   assert.doesNotMatch(mine.text + all.text, /Chrome|000000/);
+});
+
+test("an editable LinkedIn post names its form for the partner, not the account handle", async () => {
+  const { LinkedInDay7 } = await load<typeof import("../src/ui/marketing-linkedin.tsx")>("marketing-linkedin");
+  const view = render(LinkedInDay7, {
+    queue: { state: "ready", data: { ...queue, linkedin_day_7: [{ ...linkedInPost, can_review: true }] } },
+    view: { kind: "mine", canonical: null },
+    syncs: { state: "ready", data: [] },
+    notice: null,
+    api: api("2026-12-26"),
+    reload: () => {},
+  });
+  const names = [...view.body.querySelectorAll("form")].map((form) => form.getAttribute("aria-label"));
+  assert.deepEqual(names, ["Day-7 numbers for LinkedIn · Blake"]);
 });
 
 const noResults = {

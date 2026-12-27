@@ -4,7 +4,7 @@ import type { Api, MarketingPartner, Read, SocialAccount, Sync } from "./marketi
 import { centralDate, connectionBadge, publisherLine } from "./marketing-accounts-model.ts";
 import { platformLabels } from "./marketing-ads-model.ts";
 import { dateLabel } from "./marketing-display.tsx";
-import { partnerLabel, syncBadge } from "./marketing-header.tsx";
+import { syncBadge } from "./marketing-header.tsx";
 import { BadgeView } from "./marketing-review.tsx";
 import { type PartnerView, syncFor } from "./marketing-view.ts";
 
@@ -15,7 +15,7 @@ const accountPath = (account: SocialAccount, action: "connect" | "disconnect") =
 function signedIn({ state, signed_in_at, signed_in_by }: SocialAccount["connection"]) {
   if (!signed_in_at || state === "connected") return null;
   return signed_in_by
-    ? `Signed in by ${partnerLabel(signed_in_by)} on ${centralDate(signed_in_at)}`
+    ? `Signed in by ${signed_in_by.name} on ${centralDate(signed_in_at)}`
     : `Signed in on ${centralDate(signed_in_at)}`;
 }
 
@@ -89,7 +89,7 @@ function syncRows(syncs: Sync[], partners: MarketingPartner[], view: PartnerView
       sync: syncFor({ syncs, source: "linkedin_chrome", ownerId: null }),
     },
     ...people.map((partner) => ({
-      label: partner.is_self ? "Your LinkedIn stats" : `${partnerLabel(partner)}'s LinkedIn stats`,
+      label: partner.is_self ? "Your LinkedIn stats" : `${partner.name}'s LinkedIn stats`,
       source: "linkedin_chrome" as const,
       sync: syncFor({ syncs, source: "linkedin_chrome", ownerId: partner.id }),
     })),
@@ -233,7 +233,7 @@ function AccountList({
     <ul className="marketing-accounts marketing-section" aria-label="Social accounts">
       {read.data.map((account) => {
         const platform = platformLabels[account.platform] ?? words(account.platform);
-        const name = `${platform} · ${partnerLabel(account.owner, account.handle)}`;
+        const name = `${platform} · ${account.owner.slug === null ? account.handle : account.owner.name}`;
         const signIn = signedIn(account.connection);
         return (
           <li key={account.id} className="marketing-account" aria-label={name}>
