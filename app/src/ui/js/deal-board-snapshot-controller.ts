@@ -553,7 +553,7 @@ export function createDealBoardSnapshotController<Deal extends SnapshotDeal, Det
     if (outcome.reason === "superseded") return;
     if (!outcome.applied && requireBoardSync().status().snapshots === 0) {
       renderBoardPlaceholder();
-      say("The board could not be read. Nothing here has been inferred, and no record is shown.");
+      say("Deals couldn't load. Refresh to try again.");
       return;
     }
   }

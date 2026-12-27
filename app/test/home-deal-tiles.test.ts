@@ -74,7 +74,7 @@ test("Home gets move context for the deals in Local Deals columns, under the boa
     deals.map(({ id, stage }) => [id, stage]),
     [
       ["site", "Site Selection"],
-      ["prospect", "Prospective Client"],
+      ["prospect", "Prospects"],
       ["diligence", "Due Diligence"],
       ["national", null],
     ],
@@ -86,7 +86,7 @@ test("Home gets move context for the deals in Local Deals columns, under the boa
       last: { text: "Reviewed the plans.", day: "2026-11-24" },
     },
     prospect: {
-      stage: "Prospective Client",
+      stage: "Prospects",
       next: { text: "Send the plans", due: null },
       last: { text: null, day: "2026-11-20" },
     },

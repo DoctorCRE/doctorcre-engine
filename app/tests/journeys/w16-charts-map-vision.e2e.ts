@@ -45,7 +45,7 @@ test("W16 the By phase chart draws its bars in proportion to the board", async (
   assert.deepEqual(
     rows.map(({ phase, count }) => [phase, count]),
     [
-      ["Prospective Client", 31],
+      ["Prospects", 31],
       ["Research", 17],
       ["Site Selection", 1],
       ["Negotiating", 9],

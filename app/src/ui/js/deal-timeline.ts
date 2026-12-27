@@ -475,7 +475,6 @@ const OLD_HISTORY_ACTION = new Map(
     "update-deal:notes_path": "Updated where the deal notes are kept",
     "update-deal:outcome": "Changed the deal outcome",
     "update-deal:phase": "Changed the phase",
-    "update-deal:salesforce_id": "Changed the Salesforce reference",
   }),
 );
 
@@ -562,7 +561,6 @@ const OLD_HISTORY_FACTS: Readonly<Record<string, readonly [string | null, Format
   spaces: ["Spaces"],
   ownership: ["Owners listed"],
   client_portal_url: ["Client website"],
-  salesforce_id: ["Salesforce reference"],
   round: ["Round"],
   side: ["From", words],
   rate: ["Rate", (value) => closedMoney.format(Number(value))],
@@ -621,7 +619,8 @@ function importedFacts({ verb, old_value, new_value }: Record<string, unknown>):
 export function importedHistoryEntries(history: unknown) {
   if (!Array.isArray(history)) return [];
   const imported: Record<string, unknown>[] = history.filter(
-    (entry): entry is Record<string, unknown> => isRecord(entry) && entry.imported === true,
+    (entry): entry is Record<string, unknown> =>
+      isRecord(entry) && entry.imported === true && entry.field !== "salesforce_id",
   );
   return imported.reverse().map((event) => {
     const key = event.field == null ? event.verb : `${event.verb}:${event.field}`;
@@ -639,7 +638,7 @@ export function importedHistoryEntries(history: unknown) {
 export function renderImportedDealHistory(history: unknown): string {
   const rows = importedHistoryEntries(history);
   if (!rows.length) return "";
-  return `<section aria-labelledby="old-deal-history"><h2 id="old-deal-history">History from the old system</h2><ol class="workspace-events">${rows
+  return `<section aria-labelledby="old-deal-history"><h2 id="old-deal-history">Earlier history</h2><ol class="workspace-events">${rows
     .map(
       (event) =>
         `<li>${event.actor ? `<b>${esc(event.actor)}</b> ` : ""}<time datetime="${esc(event.when)}">${esc(sourceTime(event.when))}</time>

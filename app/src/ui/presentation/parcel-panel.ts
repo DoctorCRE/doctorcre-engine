@@ -185,6 +185,9 @@ function renderPreviewFact(
   return renderFactValue(el, incoming ?? existing, format);
 }
 
+// A property records its state but not its county, and every listed county is in Texas.
+const inSupportedState = ({ identity }: Candidate) => /^(?:TX|Texas)$/i.test(identity.address.region?.trim() ?? "");
+
 export type ParcelPanelOptions = {
   candidateId?: string;
   fetchParcel?: typeof defaultParcelFetch;
@@ -205,7 +208,7 @@ export function mountPresentationParcelPanel(
   const countySelect = el(
     "select",
     { name: "countyFips" },
-    el("option", { value: "" }, "Select verified county FIPS"),
+    el("option", { value: "" }, "Choose a county"),
     ...SUPPORTED_PARCEL_COUNTIES.map(({ fips, label }) => el("option", { value: fips }, label)),
   );
   const accountInput = el("input", { name: "parcelId", maxlength: 64, placeholder: "Optional account or parcel ID" });
@@ -225,8 +228,8 @@ export function mountPresentationParcelPanel(
   const form = el(
     "form",
     null,
-    el("label", null, "Staged candidate", candidateSelect),
-    el("label", null, "County FIPS", countySelect),
+    el("label", null, "Property", candidateSelect),
+    el("label", null, "County", countySelect),
     el("label", null, "Account / parcel ID", accountInput),
     el("div", { class: "deal-client-portal-line" }, lookupButton),
   );
@@ -234,7 +237,7 @@ export function mountPresentationParcelPanel(
   const controls = el(
     "div",
     { class: "deal-client-portal-line" },
-    el("label", null, ownerCheckbox, " Include owner of record in staged presentation"),
+    el("label", null, ownerCheckbox, " Show the owner"),
     applyButton,
   );
 
@@ -247,9 +250,7 @@ export function mountPresentationParcelPanel(
   function currentCandidate(): { candidate: Candidate; revision: number; identitySnapshot: string } | undefined {
     const draft = workspace.draft;
     if (!draft) return undefined;
-    const id = selectedCandidateId || draft.presentation.websiteOrder[0];
-    if (!id) return undefined;
-    const candidate = draft.presentation.candidates[id];
+    const candidate = draft.presentation.candidates[selectedCandidateId];
     if (!candidate) return undefined;
     return {
       candidate,
@@ -363,25 +364,22 @@ export function mountPresentationParcelPanel(
   }
 
   function syncDraft(draft: PresentationDraft) {
-    const order = draft.presentation.websiteOrder;
+    const candidates = draft.presentation.websiteOrder.flatMap((id) => {
+      const candidate = draft.presentation.candidates[id];
+      return candidate && inSupportedState(candidate) ? [candidate] : [];
+    });
+    host.hidden = !candidates.length;
     candidateSelect.replaceChildren(
-      ...order.flatMap((id) => {
-        const candidate = draft.presentation.candidates[id];
-        if (!candidate) return [];
-        const label = candidate.identity.suite
-          ? `${candidate.identity.address.street}, Suite ${candidate.identity.suite}`
-          : candidate.identity.address.street;
-        return [el("option", { value: id }, label)];
-      }),
+      ...candidates.map(({ id, identity: { address, suite } }) =>
+        el("option", { value: id }, suite ? `${address.street}, Suite ${suite}` : address.street),
+      ),
     );
-    if (!selectedCandidateId || !draft.presentation.candidates[selectedCandidateId]) {
-      selectedCandidateId = order[0] ?? "";
-    }
+    if (!candidates.some(({ id }) => id === selectedCandidateId)) selectedCandidateId = candidates[0]?.id ?? "";
     candidateSelect.value = selectedCandidateId;
     if (activeLookup && !isLookupCurrent(activeLookup)) {
       activeLookup = undefined;
       pendingApply = undefined;
-      status.textContent = "Candidate changed. Run a fresh public-record lookup.";
+      status.textContent = "Property changed. Run a fresh public-record lookup.";
     }
     lookupButton.disabled = busy || !currentCandidate();
     renderPreview();
@@ -430,7 +428,7 @@ export function mountPresentationParcelPanel(
         parsed.baseRevision !== latest.revision
       ) {
         activeLookup = undefined;
-        status.textContent = "Earlier lookup discarded because the candidate changed.";
+        status.textContent = "Earlier lookup discarded because the property changed.";
         return;
       }
 
@@ -459,7 +457,7 @@ export function mountPresentationParcelPanel(
   async function applyLookup() {
     const current = currentCandidate();
     if (!current || !isLookupCurrent(activeLookup) || activeLookup.result.status !== "matched" || busy) {
-      status.textContent = "Candidate changed. Run a fresh public-record lookup before applying.";
+      status.textContent = "Property changed. Run a fresh public-record lookup before applying.";
       applyButton.disabled = true;
       return;
     }
@@ -497,7 +495,7 @@ export function mountPresentationParcelPanel(
       activeLookup = undefined;
       pendingApply = undefined;
       await workspace.load();
-      status.textContent = "Applied public-record evidence to staged candidate.";
+      status.textContent = "Public records added to the property.";
     } catch (error) {
       if (error instanceof PresentationRequestError && error.status === 409) {
         activeLookup = undefined;
@@ -531,6 +529,7 @@ export function mountPresentationParcelPanel(
   });
   applyButton.addEventListener("click", () => void applyLookup());
 
+  host.hidden = true;
   host.append(form, status, sourcesList, choicesRegion, previewRegion, taxRegion, controls);
   const unsubscribe = workspace.subscribe(syncDraft);
   return {

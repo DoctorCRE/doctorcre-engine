@@ -37,7 +37,7 @@ export type PipelineColumn = Readonly<{ slug: string; value: string; label: stri
  */
 export const COLUMNS: readonly PipelineColumn[] = Object.freeze(
   [
-    { slug: "pending", value: "On Deck", label: "Prospective Client" },
+    { slug: "pending", value: "On Deck", label: "Prospects" },
     { slug: "research", value: "Research", label: "Research" },
     { slug: "site_selection", value: "Site selection", label: "Site Selection" },
     { slug: "negotiation", value: "Negotiation", label: "Negotiating" },
@@ -64,7 +64,7 @@ export function columnByValue(value: unknown): PipelineColumn | null {
 }
 
 export function boardColumnLabel(column: PipelineColumn): string {
-  return column.slug === "pending" ? "Prospects" : column.label;
+  return column.label;
 }
 
 /** What a person should read for a UI phase value; the value itself if unknown. */

@@ -182,7 +182,7 @@ test("the desktop path starts at the phase before the current one and opens late
   assert.equal(await page.locator("#detailPhase").count(), 0, "the phase dropdown is gone");
   const tiles = path.locator(".deal-path-tile");
   assert.deepEqual(await tiles.locator(".deal-path-name").allTextContents(), [
-    "Prospective Client",
+    "Prospects",
     "Research",
     "Site Selection",
     "Negotiating",

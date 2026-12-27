@@ -560,10 +560,6 @@ export type DealWorkflowGuidance = Pick<
 	} | null;
 };
 
-export type DealWorkflowReferences = {
-	reference_guidance: DealWorkflowGuidance[];
-};
-
 export type NextDealTimeline = DealTimeline &
 	NextDealSummary & {
 		before_deal?: DealLeadHistory;

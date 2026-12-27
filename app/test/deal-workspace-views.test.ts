@@ -305,6 +305,21 @@ test("a closed Engine deal keeps invoice and loss facts and attributes its check
   assert.equal(page.querySelector("#detailOwner, [data-revive], .deal-current-action"), null);
 });
 
+test("a won Engine deal shows its saved close date and never a loss reason", () => {
+  const facts = (closed_on: string | null) =>
+    text(
+      required(
+        read(
+          render({ deal: { ...deal, phase: "Closed", outcome: "won", closed_on }, email_follow_ups: [] }),
+          "snapshot",
+        ),
+        ".deal-snapshot-facts",
+      ),
+    );
+  assert.equal(facts("2026-12-14"), "OutcomeWonClose dateMon, Dec 14, 2026");
+  assert.equal(facts(null), "OutcomeWon");
+});
+
 test("critical date controls respect availability and preserve the popover form contract", () => {
   const disabled = render({ email_follow_ups: [] });
   assert.equal(read(disabled, "add-critical-date").getAttribute("data-available"), "false");

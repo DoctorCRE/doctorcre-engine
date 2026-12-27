@@ -9,6 +9,8 @@ const list: CSSProperties = { listStyle: "none", margin: 0, padding: 0, overflow
 const kindLabel = { email: "Email", call: "Call", meeting: "Meeting", note: "Note", mail: "Mail" };
 const lineLength = 140;
 const internalNotes = [
+  /^(?:INFERRED TOUCH|Backfilled \w+ \d+, \d{4})\b[\s\S]*/m,
+  / — recovered from [^\n]*calendar history/g,
   /\s*[([][^()[\]]*(?:\bL-\d+\b|\.md\b)[^()[\]]*[)\]]/g,
   /\b(?:registry |lead )?L-\d+\b/g,
   /`?[\w./-]+\.md\b`?/g,

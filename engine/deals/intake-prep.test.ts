@@ -153,14 +153,14 @@ test("representation reads as signed, awaiting signature, skipped with its reaso
 	assert.deepEqual(intakePrepOf(subject, facts).holds, []);
 	assert.match(
 		awaiting.holds.join(" "),
-		/Hold welcome and listing-side outreach/,
+		/Wait to send the welcome or call listing agents/,
 	);
 	assert.match(
 		intakePrepOf(subject, {
 			...facts,
 			representation: representation({ status: "none" }),
 		}).holds.join(" "),
-		/No ETL is signed or waived/,
+		/^No ETL yet\. Wait to send the welcome or call listing agents\.$/,
 	);
 });
 
@@ -178,7 +178,7 @@ test("intake prep calls the signed representation agreement an ETL", () => {
 	);
 	const held = detail(representation({ status: "sent", sent: file }));
 	assert.deepEqual(held.holds, [
-		"The ETL is not signed yet. Hold welcome and listing-side outreach until it is.",
+		"ETL not signed. Wait to send the welcome or call listing agents.",
 	]);
 });
 
@@ -212,7 +212,10 @@ test("the welcome note goes only to the reviewed client address and is copy only
 	);
 	const missing = intakePrepOf({ ...subject, client_email: null }, facts);
 	assert.deepEqual(missing.welcome.emails, []);
-	assert.match(missing.holds.join(" "), /No reviewed client email/);
+	assert.match(
+		missing.holds.join(" "),
+		/No client email on file\. Copy the note and send it yourself\./,
+	);
 	assert.match(
 		intakePrepOf(
 			{ ...subject, client_name: null, client_email: null },

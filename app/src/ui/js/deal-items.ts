@@ -334,21 +334,6 @@ export function renderDealItemDetail(
         : "";
     }),
     el(
-      "form",
-      { "data-item-instruction": "" },
-      el("label", { for: "dealItemInstruction" }, "Tell Dr. CRE"),
-      el("textarea", {
-        id: "dealItemInstruction",
-        name: "text",
-        "aria-label": "Tell Dr. CRE",
-        rows: "3",
-        maxlength: "240",
-        required: "",
-      }),
-      el("button", { type: "submit", class: "btn btn-primary", disabled: "" }, "Save instruction"),
-      el("p", null, "Not submitted. This control cannot send a request to Dr. CRE."),
-    ),
-    el(
       "button",
       { type: "button", class: "btn", "data-complete-item": "", disabled: item.status === "done" ? "" : null },
       item.status === "done" ? "Done" : "Mark done",
@@ -367,9 +352,7 @@ export function autoHtml(deal: ItemDeal): string {
 }
 export function lossReasonLabel(reason: string | null | undefined): string {
   const recorded = reason?.trim();
-  return !recorded || recorded.toLowerCase() === "not recorded before this system"
-    ? "Not recorded before this system"
-    : recorded;
+  return !recorded || recorded.toLowerCase() === "not recorded before this system" ? "Not recorded" : recorded;
 }
 
 export function dealTypeFacts(deal: ItemDeal, dealTypeLabel: DealTypeLabel): DealFact[] {

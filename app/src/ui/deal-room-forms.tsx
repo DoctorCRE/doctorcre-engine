@@ -2,26 +2,11 @@ import { type InputHTMLAttributes, type SelectHTMLAttributes, useState } from "r
 import { flushSync } from "react-dom";
 import { createBoundedRoot } from "./error-boundary.tsx";
 
-type Option = [value: string, label: string];
 export type DealRoomForm =
   | { kind: "next-step"; text: string; date: string; pending: boolean }
   | { kind: "park" }
   | { kind: "market-agent"; agent: string; market: string }
-  | {
-      kind: "team-deal";
-      pending: null | {
-        name: string;
-        client: string;
-        deal_type?: string;
-        phase?: string;
-        market?: string;
-        segment?: string;
-      };
-      phases: Option[];
-    }
-  | { kind: "account"; owners: Option[] }
   | { kind: "market-deal"; accountName: string; existing: boolean }
-  | { kind: "account-owner"; owner: string }
   | { kind: "conflict"; choices: { side: string; caption: string; actor: string; value: string }[] };
 
 type Candidates = { hint?: string; candidates: { id: string; name: string }[]; held: boolean; onEdit: () => void };
@@ -46,12 +31,10 @@ function TextField({ field: [id, name, label], hint, multiline, ...props }: Text
 
 function SelectField({
   field: [id, name, label],
-  hint,
   children,
   ...props
 }: Pick<SelectHTMLAttributes<HTMLSelectElement>, "required" | "defaultValue" | "onChange"> & {
   field: [id: string, name: string, label: string];
-  hint?: string;
   children: [string, string][];
 }) {
   return (
@@ -64,7 +47,6 @@ function SelectField({
           </option>
         ))}
       </select>
-      {hint && <small>{hint}</small>}
     </div>
   );
 }
@@ -138,7 +120,6 @@ function formFields(form: DealRoomForm) {
         <>
           <TextField
             field={["stepText", "text", "What happens next?"]}
-            hint="This becomes a real next action in today’s triage; the prior step stays in history."
             required
             disabled={form.pending}
             defaultValue={form.text}
@@ -155,10 +136,6 @@ function formFields(form: DealRoomForm) {
     case "park":
       return (
         <>
-          <p className="form-guidance">
-            Parking removes this record from active counts, focus lists, and weekly agendas. Its Salesforce link, phase,
-            history, and participants stay intact.
-          </p>
           <SelectField field={["parkingReason", "reason", "Why is this not active work?"]} required>
             {[
               ["prospect_never_active", "Prospect never became active work"],
@@ -186,82 +163,8 @@ function formFields(form: DealRoomForm) {
           <TextField field={["agentMarket", "market", "Market"]} defaultValue={form.market} placeholder="City, state" />
         </>
       );
-    case "team-deal":
-      return form.pending ? (
-        <div className="field">
-          <b>{form.pending.name}</b>
-          <p>{`Client: ${form.pending.client}`}</p>
-          <p>
-            {[
-              form.pending.deal_type || "other",
-              form.pending.phase || "On Deck",
-              form.pending.market || "",
-              form.pending.segment || "",
-            ].join(" · ")}
-          </p>
-          <small>Check creation outcome continues this saved deal.</small>
-        </div>
-      ) : (
-        <>
-          <TextField
-            field={["clientRef", "client", "Existing client"]}
-            hint="A deal always belongs to a client. This prevents free-floating or duplicate records."
-            required
-            placeholder="C-127 or exact client name"
-          />
-          <TextField field={["dealName", "name", "Record name"]} required />
-          <div className="field-row">
-            <SelectField field={["dealType", "deal_type", "Type"]}>
-              {[
-                ["startup", "Startup"],
-                ["relocation", "Relocation"],
-                ["additional_office", "Additional office"],
-                ["renewal", "Renewal"],
-                ["expansion", "Expansion"],
-                ["purchase", "Purchase"],
-                ["other", "Other"],
-              ]}
-            </SelectField>
-            <SelectField field={["dealPhase", "phase", "Phase"]} defaultValue="On Deck">
-              {form.phases}
-            </SelectField>
-          </div>
-          <div className="field-row">
-            <TextField field={["dealMarket", "market", "Market"]} />
-            <TextField field={["dealSegment", "segment", "Healthcare vertical"]} placeholder="Dental, Vet, DPC…" />
-          </div>
-        </>
-      );
-    case "account":
-      return (
-        <>
-          <TextField
-            field={["accountName", "name", "Brand / organization"]}
-            hint="Creates one parent account. Market transactions will live under their own sub-clients."
-            required
-          />
-          <div className="field-row">
-            <SelectField field={["accountOwner", "owner", "Account owner"]}>{form.owners}</SelectField>
-            <TextField field={["accountVertical", "vertical", "Healthcare vertical"]} />
-          </div>
-          {researchFields()}
-        </>
-      );
     case "market-deal":
       return <MarketDealFields {...form} />;
-    case "account-owner":
-      return (
-        <SelectField
-          field={["newAccountOwner", "owner", "Accountable partner"]}
-          hint="This changes portfolio accountability only. Individual market-deal owners stay untouched."
-          defaultValue={form.owner}
-        >
-          {[
-            ["joe", "Joe"],
-            ["dell", "Dell"],
-          ]}
-        </SelectField>
-      );
     case "conflict":
       return (
         <>

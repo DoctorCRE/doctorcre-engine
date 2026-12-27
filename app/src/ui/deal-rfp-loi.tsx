@@ -259,12 +259,12 @@ function Packages({ dealId, request, changed }: Options & { changed: number }) {
       const data = targetsResponse.parse(await response.json());
       if (signal.aborted) return;
       setTargets(data.targets);
-      if (!data.targets.length) setStatus("No counterparties are verified for a property on this deal.");
-    }, "Couldn’t load verified counterparties.");
+      if (!data.targets.length) setStatus("Add a listing agent to a property first.");
+    }, "Couldn’t load listing agents.");
   }
 
   function ask(action: "preview" | "word" | "email", signal: AbortSignal) {
-    if (!selected) throw new Error("Choose a counterparty");
+    if (!selected) throw new Error("Choose a listing agent");
     return request(path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -369,7 +369,7 @@ function Packages({ dealId, request, changed }: Options & { changed: number }) {
           </p>
           <p>
             <label>
-              Counterparty and property{" "}
+              Listing agent and property{" "}
               <select
                 value={targetIndex}
                 onChange={(event) => {

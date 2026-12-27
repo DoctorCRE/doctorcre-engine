@@ -9,6 +9,6 @@ test("QA-003 unavailable Deals feedback is visibly readable", {
 }, async ({ app, browser }) => {
   await refuseReads(app, browser);
   await app.open("/deals?mode=live");
-  await expect(browser.locator("#boardLive")).toContainText(/could not be read|unavailable/i);
+  await expect(browser.locator("#boardLive")).toContainText("Deals couldn't load. Refresh to try again.");
   await proveVisibleFailure(browser, "#boardLive");
 });

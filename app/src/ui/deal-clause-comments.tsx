@@ -773,10 +773,6 @@ export function DealClauseComments({
 
       <section className="clause-panel-section" aria-label="Prepare one email">
         <h3>Prepare one email ({selectedComments.length} selected)</h3>
-        <p className="clause-status">
-          Prepares one pending draft in your mailbox for review. Nothing is sent automatically, and comments stay on the
-          document.
-        </p>
         {suggestedRecipients.length > 0 && (
           <ul className="clause-recipient-chips" aria-label="Suggested deal attorneys">
             {suggestedRecipients.map((recipient) => (

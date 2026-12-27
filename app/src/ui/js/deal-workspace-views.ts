@@ -707,12 +707,10 @@ export function createDealWorkspaceViews<Detail extends WorkspaceDetail>(ports: 
     if (!fromEngine && deal.type) facts.push({ label: "Type", value: deal.type });
     if (deal.outcome)
       facts.push({ label: "Outcome", value: deal.outcome.charAt(0).toUpperCase() + deal.outcome.slice(1) });
-    if (fromEngine && deal.outcome === "lost") {
-      facts.push(
-        { label: "Reason for loss", value: lossReasonLabel(deal.lost_reason) },
-        { label: "Close date", value: formatCalendarDate(calendarDay(deal.closed_on)) || "Close date not recorded" },
-      );
-    }
+    const lost = deal.outcome === "lost";
+    const closeDate = formatCalendarDate(calendarDay(deal.closed_on)) || (lost ? "Close date not recorded" : "");
+    if (fromEngine && lost) facts.push({ label: "Reason for loss", value: lossReasonLabel(deal.lost_reason) });
+    if (fromEngine && deal.outcome && closeDate) facts.push({ label: "Close date", value: closeDate });
 
     const value = Number(deal.closed_value);
     const closedValue =

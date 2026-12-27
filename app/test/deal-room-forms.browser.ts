@@ -117,6 +117,7 @@ for (const width of [390, 1440])
           }),
           method === "parkDealForm" || method === "accountOwnerForm" || method === "nextStepForm",
         );
+        assert.doesNotMatch((await page.locator("#dialogBody").textContent()) ?? "", /Salesforce|triage/, method);
         if (method === "parkDealForm") {
           const note = page.getByLabel("Context (optional)");
           await note.fill("- Call after the holidays");

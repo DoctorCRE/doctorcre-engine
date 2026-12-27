@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import type { DealWorkflowGuidance, DealWorkflowReferences } from "../../../shared/deals.ts";
+import type { DealWorkflowGuidance } from "../../../shared/deals.ts";
 import { type EvidenceItem, PHASES, partner, proofRecordLabel } from "./deal-plan-model.ts";
+import { DocMarkdown } from "./doc-markdown.tsx";
 import { createBoundedRoot } from "./error-boundary.tsx";
 import { businessDay } from "./js/business-date.ts";
 import {
@@ -9,6 +10,7 @@ import {
   type KnowledgeValue,
   knowledgeDate,
   knowledgeSaveError,
+  openableSources,
   shownValue,
   words,
 } from "./knowledge-values.tsx";
@@ -30,11 +32,6 @@ type Guidance = KnowledgeValue &
     override?: Override | null;
     lender?: { program: string; chosen_deals: number; completed_deals: number } | null;
   };
-type ReferenceState =
-  | { status: "idle" }
-  | { status: "loading" }
-  | { status: "loaded"; items: Guidance[] }
-  | { status: "error" };
 type Todo = {
   id: string;
   label: string;
@@ -84,10 +81,8 @@ type Detail = {
   next_deal_saves?: boolean;
   plan?: { todo_history?: TodoHistory[] };
   checklist?: {
-    workflow?: { id: string; version: number; state: string; notes?: string | null; sources?: KnowledgeSource[] };
+    workflow?: { id: string; version: number; state: string };
     phases: { id: string; label: string; items: Todo[] }[];
-    reference_guidance?: Guidance[];
-    has_reference_guidance?: boolean;
   };
 };
 type WorkflowRevision = {
@@ -128,7 +123,11 @@ function GuidanceView({ guidance }: { guidance: Guidance }) {
     <>
       <h3>{guidance.title}</h3>
       {guidance.freshness?.stale && <p>Stale · Review due {knowledgeDate(guidance.freshness.due_on)}</p>}
-      {guidance.notes && <p>{guidance.notes}</p>}
+      {guidance.notes && (
+        <div className="knowledge-notes">
+          <DocMarkdown text={guidance.notes} baseHeadingLevel={4} />
+        </div>
+      )}
       {value && (
         <p>
           {guidance.override ? "Sourced value · " : ""}
@@ -150,7 +149,7 @@ function GuidanceView({ guidance }: { guidance: Guidance }) {
           closed
         </p>
       )}
-      <KnowledgeSources sources={guidance.sources} />
+      <KnowledgeSources sources={openableSources(guidance.sources)} />
     </>
   );
 }
@@ -461,24 +460,6 @@ async function proposeAddition(
   return { kind: "saved", draft } as const;
 }
 
-function isReferencePayload(value: unknown): value is DealWorkflowReferences {
-  return typeof value === "object" && value !== null && Array.isArray(Reflect.get(value, "reference_guidance"));
-}
-
-async function fetchWorkflowReferences(deal: string, signal: AbortSignal): Promise<Guidance[]> {
-  const { sessionFetch }: { sessionFetch: typeof fetch } = await import(
-    new URL("./ui-private-session.generated.js", import.meta.url).href
-  );
-  const response = await sessionFetch(`/api/engine/deals/${encodeURIComponent(deal)}/workflow-references`, {
-    headers: { accept: "application/json" },
-    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-  });
-  if (!response.ok) throw new Error("Workflow references unavailable");
-  const body: unknown = await response.json();
-  if (!isReferencePayload(body)) throw new Error("Workflow references unavailable");
-  return body.reference_guidance;
-}
-
 function WorkflowDialog(props: Props) {
   const [detail, setDetail] = useState(props.initial);
   const [failed, setFailed] = useState(false);
@@ -490,17 +471,7 @@ function WorkflowDialog(props: Props) {
   const [draft, setDraft] = useState<{ item_id: string; version: number } | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const [references, setReferences] = useState<ReferenceState>({ status: "idle" });
   const pending = useRef(false);
-  const referencesAbort = useRef<AbortController | null>(null);
-
-  useEffect(
-    () => () => {
-      referencesAbort.current?.abort();
-      referencesAbort.current = null;
-    },
-    [],
-  );
 
   useEffect(() => {
     if (props.initial) return;
@@ -574,25 +545,6 @@ function WorkflowDialog(props: Props) {
     event.preventDefault();
     const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();
     if (reason) progress("skip", { reason }, "To-do skipped.");
-  }
-
-  const embeddedReferences = detail?.checklist?.reference_guidance;
-  const hasLazyReferences = embeddedReferences === undefined && detail?.checklist?.has_reference_guidance === true;
-  const referenceItems = embeddedReferences ?? (references.status === "loaded" ? references.items : []);
-
-  async function loadReferences() {
-    if (!hasLazyReferences || referencesAbort.current || references.status === "loaded") return;
-    const controller = new AbortController();
-    referencesAbort.current = controller;
-    setReferences({ status: "loading" });
-    try {
-      const items = await fetchWorkflowReferences(props.deal, controller.signal);
-      if (!controller.signal.aborted) setReferences({ status: "loaded", items });
-    } catch {
-      if (!controller.signal.aborted) setReferences({ status: "error" });
-    } finally {
-      if (referencesAbort.current === controller) referencesAbort.current = null;
-    }
   }
 
   return (
@@ -811,35 +763,6 @@ function WorkflowDialog(props: Props) {
           })}
         </>
       )}
-      {current &&
-      (workflow?.notes ||
-        workflow?.sources?.length ||
-        embeddedReferences?.length ||
-        detail?.checklist?.has_reference_guidance) ? (
-        <details
-          onToggle={(event) => {
-            if (event.currentTarget.open) void loadReferences();
-          }}
-        >
-          <summary>Workflow references</summary>
-          {workflow?.notes && <p>{workflow.notes}</p>}
-          <KnowledgeSources sources={workflow?.sources ?? []} />
-          {hasLazyReferences && references.status === "loading" && <p role="status">Loading workflow references…</p>}
-          {hasLazyReferences && references.status === "error" && (
-            <>
-              <p role="status">Workflow references are unavailable right now.</p>
-              <button className="btn" type="button" onClick={() => void loadReferences()}>
-                Try again
-              </button>
-            </>
-          )}
-          {referenceItems.map((guidance) => (
-            <article key={`${guidance.item_id}:${guidance.version}`}>
-              <GuidanceView guidance={guidance} />
-            </article>
-          ))}
-        </details>
-      ) : null}
       {message && <p role="status">{message}</p>}
     </>
   );

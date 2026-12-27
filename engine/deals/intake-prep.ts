@@ -222,12 +222,12 @@ function holdsOf(
 	return [
 		facts.representation.outreach === "unconfirmed" &&
 			(facts.representation.agreement.status === "none"
-				? "No ETL is signed or waived. Hold welcome and listing-side outreach until a partner settles it."
-				: "The ETL is not signed yet. Hold welcome and listing-side outreach until it is."),
+				? "No ETL yet. Wait to send the welcome or call listing agents."
+				: "ETL not signed. Wait to send the welcome or call listing agents."),
 		!subject.client_name && "No client on this deal yet.",
 		subject.client_name &&
 			!emailsOf(recipients).length &&
-			"No reviewed client email on file. The welcome note is copy only.",
+			"No client email on file. Copy the note and send it yourself.",
 	].filter((hold): hold is string => Boolean(hold));
 }
 

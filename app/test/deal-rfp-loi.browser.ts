@@ -99,7 +99,7 @@ test("live Deal Documents previews one package and holds release through review 
   await page.goto(`${server.origin}/deals?mode=live&deal=${deal}&tab=documents`);
   const panel = page.getByRole("region", { name: "RFP and LOI packages" });
   await panel.getByRole("button", { name: "Prepare package" }).click({ timeout: 5000 });
-  await panel.getByLabel("Counterparty and property").selectOption("0");
+  await panel.getByLabel("Listing agent and property").selectOption("0");
   await panel.getByRole("button", { name: "Preview package" }).click();
   await expect(panel.getByText("example_access", { exact: false })).toBeVisible();
   await expect(panel.getByText("broker@example.test", { exact: false })).toBeVisible();

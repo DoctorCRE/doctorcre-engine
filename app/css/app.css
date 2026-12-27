@@ -177,7 +177,6 @@ tr.parked .park-button { border-color: var(--line-2); color: var(--fg-1); }
 .parking-banner { display: grid; gap: var(--space-1); margin-bottom: var(--space-4); padding: var(--space-3) var(--space-4); border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); border-radius: var(--radius-2); background: var(--bg-sheet); font-size: var(--font-size-small); }
 .parking-banner b { font-weight: var(--font-weight-strong); }
 .parking-banner small { color: var(--fg-2); font-size: var(--font-size-small); }
-.form-guidance { margin: 0; padding: var(--space-3); border-radius: var(--radius-2); background: var(--bg-raised); color: var(--fg-2); font-size: var(--font-size-small); }
 
 /* ------------------------------------------------------------ national accounts */
 .account-grid {
