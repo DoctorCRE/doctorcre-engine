@@ -19,7 +19,7 @@ const surfaces = [
     failure: "#boardLive",
     freshness: "#boardAsOf",
     refresh: "#retryRead",
-    settled: /could not be read|unavailable|sign in/i,
+    settled: /Deals couldn't load/i,
   },
 ];
 for (const viewport of [
