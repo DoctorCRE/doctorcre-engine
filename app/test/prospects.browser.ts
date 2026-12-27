@@ -1606,3 +1606,122 @@ test("Add prospect from another screen opens once the prospects code arrives aft
     });
   }
 });
+
+test("Add prospect opens clear of the bottom bar and lines up with prospect rows on touch screens", async (t) => {
+  const session = { actor: { slug: "joe" }, csrf_token: "synthetic-csrf" };
+  const prospects = Array.from({ length: 12 }, (_, index) => ({
+    party_id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+    name: `Example Practice ${index + 1}`,
+    how_found: "referral",
+    owner: "joe",
+    needs_attention: false,
+    follow_ups: [],
+    latest_note: null,
+    change_id: index + 1,
+  }));
+  const deals = Array.from({ length: 12 }, (_, index) => ({
+    id: `00000000-0000-4000-8001-${String(index + 1).padStart(12, "0")}`,
+    name: `Example Pending Deal ${index + 1}`,
+    client_name: `Example Client ${index + 1}`,
+    owner: "joe",
+    phase: "pending",
+  }));
+  const prospectBoard = (pending = deals.length) => ({
+    fetch: async (request: Request) => {
+      switch (new URL(request.url).pathname) {
+        case "/auth/session":
+          return Response.json(session);
+        case "/api/engine/prospects":
+          return Response.json({ prospects, count: prospects.length });
+        case "/api/engine/deals":
+          return Response.json({
+            schema_version: "local-deals-board.v2",
+            actor: "joe",
+            deals: deals.slice(0, pending),
+          });
+        default:
+          return Response.json({ error: "not_found" }, { status: 404 });
+      }
+    },
+  });
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: { PARTNER_APP: prospectBoard(), WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true" },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+
+  for (const { from, width, height, pending } of [
+    { from: "Add lead", width: 728, height: 900 },
+    { from: "Quick add", width: 728, height: 900 },
+    { from: "Add lead", width: 430, height: 932 },
+    { from: "Quick add", width: 430, height: 932 },
+    { from: "Add lead", width: 390, height: 844, pending: 9 },
+    { from: "Add lead", width: 820, height: 1180 },
+  ]) {
+    await t.test(`${from} at ${width}×${height}`, async (t) => {
+      const { page, close } = await browser.newRoutedPage({
+        viewport: { width, height },
+        hasTouch: true,
+        isMobile: true,
+      });
+      t.after(close);
+      await routeWorker(page, {
+        PARTNER_APP: prospectBoard(pending),
+        ENGINE_ROUTING: { get: async () => "on" },
+        APP_ENV: "fixture",
+      });
+      const path = from === "Add lead" ? "/leads" : "/invoices";
+      await page.goto(`${server.origin}${path}?mode=live`);
+      if (from === "Add lead") await page.locator("#addLead > svg").waitFor();
+      await page.getByRole("button", { name: from, exact: true }).click();
+      if (from === "Quick add") {
+        await page
+          .getByRole("dialog", { name: "Add a record" })
+          .getByRole("button", { name: "Prospect", exact: true })
+          .click();
+      }
+      const rows = page.locator("#prospectRecords").getByRole("article");
+      await rows.last().waitFor();
+      assert.equal(await rows.count(), prospects.length);
+      const form = page.locator(".prospect-add");
+      const name = form.getByRole("textbox", { name: "Prospect name" });
+      const note = form.getByRole("textbox", { name: "Optional first note" });
+      const save = form.getByRole("button", { name: "Save prospect" });
+      await settles(async () => assert.equal(await name.evaluate((node) => node === document.activeElement), true));
+      const [nav, row, nameBox, noteBox, saveBox] = await Promise.all([
+        page.locator(".app-phone-navigation").boundingBox(),
+        rows.last().boundingBox(),
+        name.boundingBox(),
+        note.boundingBox(),
+        save.boundingBox(),
+      ]);
+      assert.ok(nav && row && nameBox && noteBox && saveBox, "the bottom bar, row and form controls are rendered");
+      await t.test("Name and Save are both above the bottom bar", () => {
+        for (const [label, box] of [
+          ["Name", nameBox],
+          ["Save", saveBox],
+        ] as const) {
+          assert.ok(
+            box.y >= 0 && box.y + box.height <= nav.y,
+            `${label} is at ${box.y}–${box.y + box.height}, bar at ${nav.y}`,
+          );
+        }
+      });
+      await t.test("form fields line up with the rows and fit the viewport", async () => {
+        assert.equal(nameBox.x, row.x, "Name lines up with the prospect row");
+        assert.equal(nameBox.x, 16, "the form has a 16 px inset");
+        assert.ok(saveBox.height >= 44, "Save meets the touch target height");
+        if (width <= 430) {
+          assert.ok(nameBox.width > 250, "Name is wide enough to read on a phone");
+          assert.equal(nameBox.x, noteBox.x, "both fields start at the same inset");
+          assert.equal(nameBox.width, width - 32, "Name fills the available row");
+          assert.equal(noteBox.width, nameBox.width, "Note fills its own row");
+          assert.ok(nameBox.y + nameBox.height <= noteBox.y, "Note is below Name");
+        }
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+      });
+    });
+  }
+});
