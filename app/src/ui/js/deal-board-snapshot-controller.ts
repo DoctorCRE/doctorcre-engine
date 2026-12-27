@@ -6,6 +6,7 @@ import type { BoardSnapshot, BoardStatus, createBoardSync } from "./board-sync.t
 import { businessDay } from "./business-date.ts";
 import { type DealGroup, isListColumn } from "./deal-board-cards.ts";
 import { type BoardViewDeal, isListGroup } from "./deal-board-view.ts";
+import { keepsDetailRead } from "./deal-workspace-panel.ts";
 import { type CellBase, cellKey } from "./field-write-reconciliation.ts";
 import { urgencyOrder } from "./local-deals-model.ts";
 import { OPEN_COLUMNS } from "./pipeline-model.ts";
@@ -109,6 +110,7 @@ type DealBoardSnapshotPorts<Deal extends SnapshotDeal, Detail extends SnapshotDe
   mountDealSharedNote: (detail: Detail) => void;
   renderPlan: (detail: Detail) => void;
   workspaceHtml: (detail: Detail) => Child;
+  updateCommandCenter: (detail: Detail) => void;
   revealCurrentPhase: () => void;
   refreshPanel: (options?: { changed?: boolean }) => void;
   writeHistory: (url: URL) => void;
@@ -144,6 +146,7 @@ export function createDealBoardSnapshotController<Deal extends SnapshotDeal, Det
   mountDealSharedNote,
   renderPlan,
   workspaceHtml,
+  updateCommandCenter,
   revealCurrentPhase,
   refreshPanel,
   writeHistory,
@@ -441,12 +444,14 @@ export function createDealBoardSnapshotController<Deal extends SnapshotDeal, Det
   function replaceBoardSections(detail: Detail) {
     const template = document.createElement("div");
     template.replaceChildren(fragment(workspaceHtml(detail)));
-    for (const section of ["path", "board-controls", "prospect"]) {
+    for (const section of ["path", "board-controls", "prospect", "parked", "parking"]) {
       const selector = `[data-detail-read="${section}"]`;
-      const fresh = template.querySelector(selector);
-      if (fresh) $("panelBody").querySelector(selector)?.replaceWith(fresh);
+      const current = $("panelBody").querySelector<HTMLElement>(selector);
+      const fresh = template.querySelector<HTMLElement>(selector);
+      if (current && fresh && !keepsDetailRead(current, fresh)) current.replaceWith(fresh);
       if (section === "path") revealCurrentPhase();
     }
+    updateCommandCenter(detail);
   }
 
   function ensureProspectsLane() {

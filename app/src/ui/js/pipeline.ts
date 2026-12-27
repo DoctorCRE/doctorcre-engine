@@ -813,6 +813,7 @@ const {
   mountDealSharedNote: (detail) => mountDealSharedNote(detail),
   renderPlan,
   workspaceHtml: (detail) => workspaceHtml(detail),
+  updateCommandCenter: (detail) => updateCommandCenter(detail),
   revealCurrentPhase: () => revealCurrentPhase(),
   refreshPanel,
   writeHistory: (url) => writeWorkspaceHistory({}, url),
@@ -1842,7 +1843,10 @@ async function boot() {
   if (!linkedDeal && !requestedAdd && incomingScope.has("renew"))
     void board.then(() => dealCreationDialog.reviewRenewal(incomingScope));
   if (requestedAdd && !linkedDeal)
-    void board.then(() => {
+    void board.then(async () => {
+      // The board asked for this code first, so its lane has mounted by the time this import settles.
+      if (requestedAdd?.kind === "prospect" && $("prospectRecords"))
+        await import("../deal-prospects.tsx").catch(() => null);
       if (requestedAdd && !openQuickAddForm(requestedAdd) && state.boardRead)
         showToast(quickAddDisabledReason(requestedAdd.kind) || "Could not open the form. Try again.", { error: true });
       requestedAdd = null;
