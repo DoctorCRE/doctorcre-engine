@@ -232,6 +232,8 @@ function coverageRoute(seats: number, filter = ""): Route {
 					},
 					seats_dependent: seats,
 					seats_lost_if_excluded: 0,
+					deals_dependent: seats,
+					deals_lost_if_excluded: 0,
 				})),
 			);
 			assert.equal(page.total, 10);
