@@ -123,7 +123,7 @@ test("Settings mounts contract-date reminder settings and saves with verified CS
 
   const section = page.getByRole("region", { name: "Contract-date warnings" });
   await expect(section).toBeVisible();
-  const timeInput = section.getByLabel("Delivery time (Central)");
+  const timeInput = section.getByLabel("Send at");
   await expect(timeInput).toHaveValue("08:00");
   await timeInput.fill("09:15");
   await section.getByRole("button", { name: "Save warning settings" }).click();

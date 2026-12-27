@@ -1458,7 +1458,10 @@ for (const width of [320, 390, 1440]) {
     await open.click();
     const panel = page.getByRole("region", { name: "Practice diagnostics", exact: true });
     await expect(panel.getByRole("heading", { name: "Capture activity · 1 behind · 2 unknown" })).toBeVisible();
+    await expect(panel.getByText("Behind", { exact: true })).toHaveCount(1);
     await expect(panel.getByText("Unknown", { exact: true })).toHaveCount(2);
+    await expect(panel.locator('a[href*="#sourceHealth"]')).toHaveCount(0);
+    await expect(panel.getByRole("link", { name: /Behind|Unknown/ })).toHaveCount(0);
     await expect(panel.getByText("50%", { exact: true })).toBeVisible();
     const repair = panel.getByRole("link", { name: /Confirm sample drawings/ });
     await expect(repair).toHaveCount(1);

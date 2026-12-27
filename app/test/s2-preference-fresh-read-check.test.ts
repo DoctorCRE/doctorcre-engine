@@ -102,7 +102,10 @@ test("Settings formats Doc check times in AM/PM, saves them on the wire, and pre
   assert.equal(writes[0]?.quiet_until, "07:00");
   assert.equal(writes[0]?.push_to_device, true);
   assert.equal(sweepTimes.value, "8:30 AM, 1:00 PM", "unsaved draft survives conflict");
-  assert.match(required(required(w.document.getElementById("prefMessage")).textContent), /review|changed|not saved/i);
+  const conflictMessage = required(required(w.document.getElementById("prefMessage")).textContent);
+  assert.match(conflictMessage, /review|changed|not saved/i);
+  assert.doesNotMatch(conflictMessage, /\babove\b/i);
+  assert.match(conflictMessage, /reload/i);
 
   await prefApi.savePreference({ sweep_times: sweepTimes.value });
   assert.equal(writes.length, 2);

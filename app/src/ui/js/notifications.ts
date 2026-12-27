@@ -253,14 +253,14 @@ export function createNotificationsController({
       if (!current) throw new Error("Preferences unavailable");
       view.preference = { state: "read", payload, observed_at: new Date().toISOString() };
       if (current.version !== baseVersion) {
-        // Current saved values appear in the summary beside the held draft.
-        // The next deliberate save reviews this version and reads again.
+        // Keep the unsaved draft and advance the base version so the next
+        // deliberate save can confirm it or the partner can reload first.
         dirty = true;
         draftBaseVersion = current.version;
         saving = false;
         renderPreference();
         showPreferenceMessage(
-          "Preferences changed. Review the current saved preferences above and your kept draft before saving again.",
+          "Preferences changed elsewhere. Your draft is kept. Reload to view the latest times, or save again to use your draft.",
         );
         return false;
       }
@@ -289,12 +289,12 @@ export function createNotificationsController({
       }
       sentence = "Check the highlighted fields and save again.";
     }
-    // A conflict is not retried. Show the current saved values beside the
-    // unsaved fields so the person can review both before another save.
+    // A conflict is not retried. Keep the unsaved draft and refresh the saved
+    // version so the partner can reload or save again deliberately.
     if (failure?.kind === "conflict" || (source === sources.fixture && refusal.conflict)) {
       dirty = true;
       draftBaseVersion = null;
-      sentence = `${sentence} Your draft is kept. Review the current saved preferences above before saving again.`;
+      sentence = `${sentence} Your draft is kept. Reload to view the latest times, or save again to use your draft.`;
       showPreferenceMessage(sentence);
       await takePreference();
     }

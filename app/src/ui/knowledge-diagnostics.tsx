@@ -89,13 +89,7 @@ function Results({ report }: { report: Report }) {
             <div key={key}>
               <div className="knowledge-coverage-line">
                 <strong>{label}</strong>
-                {status === "current" ? (
-                  <span>Current</span>
-                ) : (
-                  <a href="/settings#sourceHealth" aria-label={`${label} · ${statuses[status]} · Open source settings`}>
-                    {statuses[status]}
-                  </a>
-                )}
+                <span>{statuses[status]}</span>
               </div>
               {last_success_at && <span>Last recorded {knowledgeDate(last_success_at)}</span>}
             </div>
