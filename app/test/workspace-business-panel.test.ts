@@ -490,11 +490,29 @@ test("the record body restores a step and note form around the new card content"
     unmount() {},
     preserve: () => (slot) => slot.replaceWith(priorForm),
   };
-  paintRecordBody(workspace, "vendors", payload, [], "", { ...ports, partySavesOn: () => true });
+  paintRecordBody(workspace, "vendors", payload, [], { ...ports, partySavesOn: () => true });
   assert.equal(select("#testCard").textContent, "Synthetic card content");
   assert.equal(select("[data-party-step]"), step);
   assert.equal(select("form.activity-note"), priorForm);
   assert.deepEqual(events, ["restore"]);
+});
+
+test("client record panel omits internal reference codes from the body", (t) => {
+  const { workspace, ports, nodes } = setup(t, "clients");
+  workspace.view.record = {
+    sequence: 1,
+    status: "ready",
+    code: null,
+    payload: {
+      viewer: "joe",
+      record: { id: ID, party_id: ID, name: "Example Clinic", ref: "C-042" },
+      source: { observed_at: "2026-10-05T12:00:00Z" },
+    },
+  };
+  renderRecordPanel(workspace, ports);
+  assert.equal(nodes.panelBody.querySelector('details[data-details-key="reference"]'), null);
+  assert.equal(nodes.panelBody.textContent?.includes("Internal reference"), false);
+  assert.equal(nodes.panelBody.textContent?.includes("C-042"), false);
 });
 
 test("a read-only vendor says why notes are off and a writable one offers them", (t) => {

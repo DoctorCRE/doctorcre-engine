@@ -20,7 +20,6 @@ import {
   type DirectoryDataset,
   ownerPresentation,
   recordedCode,
-  recordedValue,
   recordSections,
   refusalCopy,
   shortNote,
@@ -249,23 +248,6 @@ export function paintRecordTitle(
   }
 }
 
-export function recordReference(workspace: DetailDom, record: Pick<DirectoryDetailRecord, "ref">, vendor: boolean) {
-  const { el } = workspace;
-  const ref = recordedValue(record.ref);
-  return !vendor && ref.known
-    ? el(
-        "details",
-        { class: "record-details", "data-details-key": "reference" },
-        el("summary", null, "Details"),
-        el(
-          "dl",
-          null,
-          el("div", { class: "record-field" }, el("dt", null, "Internal reference"), el("dd", null, ref.text)),
-        ),
-      )
-    : "";
-}
-
 function phoneDedupKey(raw: string): string {
   const trimmed = raw.trim();
   const extMatch = /(?:extension|ext\.?|x|#)\s*(\d+)\s*$/i.exec(trimmed);
@@ -465,7 +447,6 @@ export function recordBodyHtml<R extends DirectoryDetailRecord>(
   dataset: DirectoryDataset,
   payload: RecordBodyPayload<R>,
   sections: ReturnType<typeof recordSectionCards>,
-  referenceDetails: ReturnType<typeof recordReference>,
   { partySavesOn, vendorOutreachOn, readOnly, clientNote, directoryReloadButton }: RecordBodyPorts<R>,
 ) {
   const { document, el, fragment } = workspace;
@@ -503,7 +484,6 @@ export function recordBodyHtml<R extends DirectoryDetailRecord>(
         ],
     el("div", { class: "detail-columns" }, sections),
     dataset === "clients" ? clientNote(payload.record) : "",
-    referenceDetails,
     activityHtml(workspace, payload.record.id, { directoryReloadButton }),
     el("p", { class: "observed" }, updatedLabel(payload.source?.observed_at, BUSINESS_TIME_ZONE)),
   ]);

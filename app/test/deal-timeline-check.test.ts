@@ -1067,7 +1067,7 @@ test("one activity list keeps each thing once and leaves next steps on Overview"
   assert.equal(required(folded).who, "Pat Example");
   assert.equal(required(items.find((item) => item.id === "file")).who, "Mail filing");
   assert.equal(required(items.find((item) => item.id === "move")).title, "Moved to Legal");
-  assert.equal(required(items.find((item) => item.id === "move")).who, "Written by the assistant");
+  assert.equal(required(items.find((item) => item.id === "move")).who, "Written by Doc");
   assert.equal(required(items[0]).id, "move");
   assert.deepEqual(
     items

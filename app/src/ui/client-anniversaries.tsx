@@ -241,7 +241,6 @@ const heldLine = (held: CareHold) =>
 function CareDraft({ row, prompt }: { row: CareRow; prompt: CarePrompt }) {
   const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
   const text = careDraft(prompt, {
-    deal_name: row.deal_name.trim() || "the new space",
     partner: row.partner,
     anniversary_years: row.anniversary?.years ?? null,
   });
@@ -276,7 +275,7 @@ function ClientCare({ care }: { care: CareRow[] }) {
   return (
     <section aria-label="Client care" className="client-care">
       <p className="anniversary-note">
-        Client care <span className="v2-count">{care.length}</span> · Drafts to copy. Nothing is sent.
+        Client care <span className="v2-count">{care.length}</span>
       </p>
       {care.map((row) => (
         <article key={row.deal_id} className="anniversary-state" aria-label={row.deal_name.trim() || "Unnamed deal"}>
