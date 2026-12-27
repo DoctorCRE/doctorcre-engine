@@ -39,9 +39,9 @@ const check = (check_kind: string, result: string, score: number | null = null) 
   word_count: 60,
   findings: [],
 });
-const ownerA = { id: id(91), slug: "partner_a", name: "Example Partner A" };
-const ownerB = { id: id(92), slug: "partner_b", name: "Example Partner B" };
-const ownerC = { id: id(93), slug: "partner_c", name: "Example Partner C" };
+const ownerA = { id: id(91), slug: "partner_a", name: "Avery Example" };
+const ownerB = { id: id(92), slug: "partner_b", name: "Blake Example" };
+const ownerC = { id: id(93), slug: "partner_c", name: "Casey Example" };
 const company = { id: id(94), slug: null, name: "Example Company" };
 const accounts = [
   { id: id(90), platform: "linkedin", handle: "example-dental-co", owner: ownerA },
@@ -1164,8 +1164,9 @@ for (const layout of viewports) {
     await page.keyboard.press("Escape");
     await tab("LinkedIn day 7");
     const missingNumbers = page.getByRole("list", { name: "Missing day-7 numbers" });
-    for (const owner of [ownerB, ownerC, company])
-      await missingNumbers.getByText(owner.name, { exact: true }).waitFor();
+    for (const name of [/^LinkedIn · Blake · published/, /^LinkedIn · Casey · published/])
+      await missingNumbers.getByText(name).waitFor();
+    await missingNumbers.getByText(company.name, { exact: true }).waitFor();
     assert.equal(await page.getByRole("form", { name: /Day-7 numbers for/ }).count(), 0);
     await tab("Scorecard");
     await page.getByText("4 of 5 published posts", { exact: true }).waitFor();
@@ -1185,7 +1186,7 @@ for (const layout of viewports) {
     await topAndBottom.getByText(/example-partner-c/).waitFor();
     assert.equal(await topAndBottom.getByRole("listitem").count(), 1);
     await tab("LinkedIn day 7");
-    await page.getByText(`Waiting on ${ownerC.name}'s numbers.`, { exact: true }).waitFor();
+    await page.getByText("Waiting on Casey's numbers.", { exact: true }).waitFor();
     assert.equal(await page.getByRole("list", { name: "Missing day-7 numbers" }).getByRole("listitem").count(), 1);
     await tab("Queue");
     await queueRow(page, /Example post 4 for/).waitFor();
@@ -1210,7 +1211,7 @@ for (const layout of viewports) {
 
   test(`a current LinkedIn sync with nothing missing shows one quiet line on ${layout.name}`, async (t) => {
     const page = await openMarketing(t, layout, freshEngine(), "tab=linkedin");
-    await page.getByText("LinkedIn Chrome sync: Today", { exact: true }).waitFor();
+    await page.getByText("LinkedIn sync: Today", { exact: true }).waitFor();
     await page.getByText("Meta sync: Today", { exact: true }).waitFor();
     assert.equal(await page.locator("#marketing").locator("input, select, textarea").count(), 0);
     assert.equal(await page.getByText(/Sign in to LinkedIn/).count(), 0);
@@ -1268,10 +1269,7 @@ for (const layout of viewports) {
     const page = await openMarketing(t, layout, engine, "tab=scorecard");
     await page.getByText("1 of 2 published posts", { exact: true }).waitFor();
     await page.getByText("Photo set", { exact: true }).waitFor();
-    const cold = page.getByRole("region", { name: "Cold audiences" });
-    await cold.getByText("3 audiences had no post in the last four weeks.", { exact: true }).waitFor();
-    await cold.getByText("Markets (1)", { exact: true }).click();
-    await cold.getByText("Harbor City", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("region", { name: "Cold audiences" }).count(), 0);
     assert.equal(await page.getByRole("region", { name: "Proposed lessons" }).count(), 0, "lessons left Scorecard");
     await openView(page, "Brain & voice");
     const proposal = page.getByRole("listitem", { name: lesson.title });
@@ -1520,19 +1518,17 @@ for (const layout of viewports) {
     await choosePartner(page, ownerB.name);
     await band(page).getByText("Sign in to LinkedIn", { exact: true }).waitFor();
     await openView(page, "LinkedIn day 7");
-    await page
-      .getByText(`${ownerB.name}'s LinkedIn sync needs a sign-in on the office Mac.`, { exact: true })
-      .waitFor();
-    await page.getByText(`${ownerB.name}'s LinkedIn Chrome sync: needs sign in today`, { exact: true }).waitFor();
+    await page.getByText("Blake's LinkedIn sync needs a sign-in on the office Mac.", { exact: true }).waitFor();
+    await page.getByText("Blake's LinkedIn sync needs sign in today", { exact: true }).waitFor();
     await choosePartner(page, ownerC.name);
     await band(page).getByText("LinkedIn sync stopped", { exact: true }).waitFor();
     await page
-      .getByText(`LinkedIn changed its layout, so ${ownerC.name}'s LinkedIn stats pull stopped (page changed).`, {
+      .getByText("LinkedIn changed its layout, so Casey's LinkedIn stats pull stopped (page changed).", {
         exact: true,
       })
       .waitFor();
     await choosePartner(page, "Mine");
-    await page.getByText("LinkedIn Chrome sync: Today", { exact: true }).waitFor();
+    await page.getByText("LinkedIn sync: Today", { exact: true }).waitFor();
     assert.equal(
       await page
         .getByRole("status")
@@ -1552,8 +1548,11 @@ for (const layout of viewports) {
     await rows.nth(partners.length - 1).waitFor();
     assert.equal(await rows.count(), partners.length, "one row per partner");
     for (const [index, partner] of partners.entries())
-      assert.match(String(await rows.nth(index).textContent()), new RegExp(`^${partner.name}`));
-    const row = (owner: { name: string }) => rows.filter({ hasText: owner.name });
+      assert.match(
+        String(await rows.nth(index).locator("th").textContent()),
+        new RegExp(`^${partner.slug === null ? partner.name : partner.name.split(" ")[0]}( \\(you\\))?$`),
+      );
+    const row = (owner: { name: string }) => rows.filter({ hasText: owner.name.split(" ")[0] });
     await row(ownerA).getByText("(you)").waitFor();
     await row(ownerA).getByText("Current", { exact: true }).waitFor();
     await row(ownerA).getByText("2 measured · 0 missing · best 4.2%", { exact: true }).waitFor();
@@ -1562,7 +1561,7 @@ for (const layout of viewports) {
     await row(company).getByText("Shared account", { exact: true }).waitFor();
     await row(company).getByText("Thu 9:00 AM", { exact: true }).waitFor();
     await snapshot.getByText("Meta sync: Today", { exact: true }).waitFor();
-    await snapshot.getByText("Office Mac sync (no partner): needs sign in on Fri, Nov 20", { exact: true }).waitFor();
+    await snapshot.getByText("Office LinkedIn sync needs sign in Fri, Nov 20", { exact: true }).waitFor();
     assert.equal(await page.getByRole("region", { name: "Your status" }).count(), 0);
     assert.equal(await page.getByText(/needs a sign-in on the office Mac|Sign in to LinkedIn/).count(), 0);
     await card(page, /Example post 3 for/)
@@ -1695,7 +1694,7 @@ for (const layout of viewports) {
     await design("Practice tour photo set").getByText("Photo set · no preview", { exact: true }).waitFor();
     await design("Practice tour photo set").getByText("Older than 60 days", { exact: true }).waitFor();
     await design("Example Dental opening story").getByText("Needs first approval", { exact: true }).waitFor();
-    await design("Example Dental opening story").getByText("No day-7 numbers yet", { exact: true }).waitFor();
+    assert.equal(await gallery.getByText(/numbers yet/).count(), 0);
 
     await page.getByRole("toolbar", { name: "Format" }).getByRole("button", { name: "Document" }).click();
     await page.getByRole("toolbar", { name: "Approval" }).getByRole("button", { name: "Needs first approval" }).click();
@@ -1887,11 +1886,13 @@ for (const width of [1440, 1280, 390])
       await page.getByRole("region", { name: "Averages" }).waitFor();
       await checkpoint("scorecard");
       await page.getByRole("tab", { name: "Accounts", exact: true }).click();
-      await accountCard(page, "example-company-page").getByRole("button", { name: "Disconnect" }).click();
-      await accountCard(page, "example-company-page").getByRole("button", { name: "Yes, disconnect" }).waitFor();
+      await accountCard(page, "Facebook · example-company-page").getByRole("button", { name: "Disconnect" }).click();
+      await accountCard(page, "Facebook · example-company-page")
+        .getByRole("button", { name: "Yes, disconnect" })
+        .waitFor();
       await checkpoint("Mine accounts");
       await choosePartner(page, "All");
-      await accountCard(page, "example-partner-b").waitFor();
+      await accountCard(page, "LinkedIn · Blake").waitFor();
       await checkpoint("All partners accounts");
     });
 
@@ -2583,8 +2584,7 @@ test("generated lessons hide Edit and Retire in both Needs your review and Your 
 });
 
 const accountList = (page: Page) => page.getByRole("list", { name: "Social accounts" });
-const accountCard = (page: Page, handle: string) =>
-  accountList(page).getByRole("listitem", { name: new RegExp(`· ${handle}$`) });
+const accountCard = (page: Page, name: string) => accountList(page).getByRole("listitem", { name, exact: true });
 const accountHandles = (page: Page) =>
   accountList(page)
     .getByRole("listitem")
@@ -2600,35 +2600,36 @@ for (const layout of viewports)
       dialogs++;
       void dialog.dismiss();
     });
-    await accountCard(page, "example-partner-a").waitFor();
+    await accountCard(page, "LinkedIn · Avery").waitFor();
     assert.deepEqual(await accountHandles(page), [
-      "LinkedIn · example-partner-a",
+      "LinkedIn · Avery",
       "Facebook · example-company-page",
       "Instagram · example-company-photos",
-      "X · example-partner-a-x",
+      "X · Avery",
     ]);
 
-    const expiring = accountCard(page, "example-partner-a");
+    const expiring = accountCard(page, "LinkedIn · Avery");
     await expiring.getByText("Sign in again by Mon Dec 7", { exact: true }).waitFor();
     await expiring.getByText("Blotato until Mon Dec 7, then posts directly", { exact: true }).waitFor();
-    await expiring.getByText("Signed in by Example Partner A on Fri Oct 9", { exact: true }).waitFor();
+    await expiring.getByText("Signed in by Avery on Fri Oct 9", { exact: true }).waitFor();
     assert.equal(await expiring.getByRole("link", { name: "Sign in again" }).getAttribute("href"), connectPath(201));
     assert.ok(await expiring.getByRole("button", { name: "Disconnect", exact: true }).isVisible());
-    assert.equal(await expiring.getByText("Example Partner A", { exact: true }).count(), 0, "Mine names no owner");
+    assert.equal(await expiring.getByText(ownerA.name, { exact: true }).count(), 0, "Mine names no owner");
 
-    const unconnected = accountCard(page, "example-company-photos");
+    const unconnected = accountCard(page, "Instagram · example-company-photos");
     await unconnected.getByText("Not connected", { exact: true }).waitFor();
     await unconnected.getByText("Posts through Blotato", { exact: true }).waitFor();
     assert.equal(await unconnected.getByRole("link", { name: "Connect" }).getAttribute("href"), connectPath(204));
     assert.equal(await unconnected.getByRole("button", { name: "Disconnect" }).count(), 0);
 
-    const expired = accountCard(page, "example-partner-a-x");
+    const expired = accountCard(page, "X · Avery");
     await expired.getByText("Sign-in expired", { exact: true }).waitFor();
     assert.equal(await expired.getByRole("link", { name: "Sign in again" }).getAttribute("href"), connectPath(205));
     assert.ok(await expired.getByRole("button", { name: "Disconnect", exact: true }).isVisible());
 
-    const page203 = accountCard(page, "example-company-page");
+    const page203 = accountCard(page, "Facebook · example-company-page");
     await page203.getByText("Connected", { exact: true }).waitFor();
+    assert.equal(await page203.getByText(/Signed in/).count(), 0, "Connected says it once");
     await page203.getByText("Posts directly since Mon Nov 30", { exact: true }).waitFor();
     assert.equal(await page203.getByText("Sign in again", { exact: true }).count(), 0);
     await page203.getByRole("button", { name: "Disconnect" }).click();
@@ -2655,10 +2656,10 @@ for (const layout of viewports)
 test("an owner view and All partners list accounts read only with their owners", async (t) => {
   const engine = freshEngine();
   const page = await openMarketing(t, viewports[0], engine, "tab=accounts&partner=partner_b");
-  const own = accountCard(page, "example-partner-b");
+  const own = accountCard(page, "LinkedIn · Blake");
   await own.getByText("Connected", { exact: true }).waitFor();
-  await own.getByText("Example Partner B", { exact: true }).waitFor();
-  assert.deepEqual(await accountHandles(page), ["LinkedIn · example-partner-b"]);
+  assert.equal(await own.getByText(ownerB.name, { exact: true }).count(), 0, "the title already names the partner");
+  assert.deepEqual(await accountHandles(page), ["LinkedIn · Blake"]);
   const noActions = async (label: string) => {
     for (const name of ["Connect", "Sign in again"])
       assert.equal(await accountList(page).getByRole("link", { name }).count(), 0, `${label}: no ${name}`);
@@ -2667,9 +2668,9 @@ test("an owner view and All partners list accounts read only with their owners",
   await noActions("owner view");
 
   await choosePartner(page, "All");
-  await accountCard(page, "example-partner-a-x").waitFor();
+  await accountCard(page, "X · Avery").waitFor();
   assert.equal((await accountHandles(page)).length, socialAccounts.length);
-  await accountCard(page, "example-company-photos").getByText("Example Company", { exact: true }).waitFor();
+  await accountCard(page, "Instagram · example-company-photos").getByText("Example Company", { exact: true }).waitFor();
   await noActions("All partners");
 });
 
@@ -2684,13 +2685,13 @@ test("a sign_in result shows once, leaves the address and keeps the Accounts tab
   assert.equal(await page.getByRole("tab", { name: "Accounts", exact: true }).getAttribute("aria-selected"), "true");
 
   await page.reload();
-  await accountCard(page, "example-partner-a").waitFor();
+  await accountCard(page, "LinkedIn · Avery").waitFor();
   assert.equal(await page.getByText("Account connected.", { exact: true }).count(), 0, "shown only once");
   assert.equal(new URL(page.url()).search, "?mode=live&tab=accounts");
   assert.ok((await page.evaluate(() => history.length)) >= depth);
 
   await page.goto(`${new URL(page.url()).origin}/marketing?mode=live&tab=accounts&sign_in=denied`);
-  await accountCard(page, "example-partner-a").waitFor();
+  await accountCard(page, "LinkedIn · Avery").waitFor();
   await page.waitForFunction(() => !new URL(location.href).searchParams.has("sign_in"));
   assert.equal(param(page, "tab"), "accounts");
   assert.equal(
@@ -3018,7 +3019,7 @@ test("Paid ads reads on first open, keeps its address and shares the same list a
   engine.paidAds.month.ceiling_cents = null;
   engine.paidAds.ads_connection = "missing";
   await page.reload();
-  await monthly.getByText("No ceiling set for December. Ads cannot be approved.", { exact: true }).waitFor();
+  await monthly.getByText("Set a December budget to approve ads.", { exact: true }).waitFor();
   await monthly
     .getByText("The ads connection is not set up yet. Approved ads wait until it is.", { exact: true })
     .waitFor();
@@ -3414,7 +3415,7 @@ test("Paid ads summarizes the month, filters by status and lists each ad's resul
   engine.paidScorecard.ads = [];
   await page.getByLabel("Month", { exact: true }).selectOption("2026-11");
   await summary.getByText("November 2026 ad spending", { exact: true }).waitFor();
-  await summary.getByText("No ceiling was set for November.", { exact: true }).waitFor();
+  await summary.getByText("No budget was set for November.", { exact: true }).waitFor();
   assert.deepEqual(await facts.allTextContents(), ["$0.00", "0", "0", "—", "0", "—", "0", "0", "—"]);
   assert.ok(engine.paidReads.includes(`${adsPath}/scorecard?month=2026-11`));
 });
@@ -3435,7 +3436,7 @@ test("Scorecard counts submissions for the selected week across partner views", 
   await summary.getByText(expected, { exact: true }).waitFor();
   for (const label of [
     "Team inquiries · Nov 30 – Dec 6",
-    "Day-7 coverage · Nov 23 – 29",
+    "Posts with one-week numbers · Nov 23 – 29",
     "Best format · Nov 23 – 29",
     "Attributed leads · all time",
     "Link clicks · past 30 days",
@@ -3449,7 +3450,7 @@ test("Scorecard counts submissions for the selected week across partner views", 
   await page.getByRole("button", { name: "Next week" }).click();
   await summary.getByText("Team inquiries · Dec 7 – 13", { exact: true }).waitFor();
   await summary.getByText("No submissions", { exact: true }).waitFor();
-  await summary.getByText("Day-7 coverage · Nov 30 – Dec 6", { exact: true }).waitFor();
+  await summary.getByText("Posts with one-week numbers · Nov 30 – Dec 6", { exact: true }).waitFor();
 
   delete engine.brief.demand.inquiries;
   await page.getByRole("button", { name: "Previous week" }).click();
@@ -3569,7 +3570,7 @@ test("Scorecard shows paid and organic results for the current Central month bel
 
   engine.paidScorecard.ceiling_cents = null;
   await page.reload();
-  await results.getByText("$150.00 · No ceiling set", { exact: true }).waitFor();
+  await results.getByText("$150.00 · No budget set", { exact: true }).waitFor();
   assert.equal(await rows.count(), 2);
 
   engine.paidScorecard.ads = [];
@@ -3651,8 +3652,8 @@ for (const [width, layout] of [
     const page = await openMarketing(t, { ...layout, viewport: { ...layout.viewport, width } }, engine, "tab=ads");
     const blocked = page.getByRole("region", { name: "Needs attention" });
     for (const line of [
-      "92% spent ($920.00 of $1,000.00). Running ads stop automatically at the ceiling.",
-      "1 running ad has no recent spend reading, so the month has spent at least $920.00. Caps and the ceiling still apply.",
+      "92% spent ($920.00 of $1,000.00). Running ads stop automatically at the budget.",
+      "1 running ad has no recent spend reading, so the month has spent at least $920.00. Caps and the budget still apply.",
       "Spend not read since Wed Dec 2, 7:30 AM. Meta still holds its caps, and resuming waits for a fresh reading.",
       "Its start time has passed, so this version cannot be approved. Save a new version with a later start.",
     ])
@@ -4465,15 +4466,11 @@ for (const layout of viewports)
 for (const [error, label, notice] of [
   [
     "chrome_js_disabled",
-    "Chrome setting off",
+    "Office Mac setting off",
     "Turn on View → Developer → Allow JavaScript from Apple Events in Chrome on the office Mac so your day-7 numbers keep syncing.",
   ],
-  [
-    "chrome_unavailable",
-    "Chrome unavailable",
-    "Chrome wasn't available on the office Mac, so your LinkedIn stats pull stopped.",
-  ],
-  ["chrome_timeout", "Chrome timed out", "Chrome timed out on the office Mac, so your LinkedIn stats pull stopped."],
+  ["chrome_unavailable", "Sync failed", "Your LinkedIn stats pull failed on the office Mac."],
+  ["chrome_timeout", "Sync failed", "Your LinkedIn stats pull failed on the office Mac."],
   [
     "page_changed",
     "LinkedIn layout changed",
@@ -4497,7 +4494,7 @@ for (const [error, label, notice] of [
     await page
       .getByRole("region", { name: "Team snapshot" })
       .locator("tbody tr")
-      .filter({ hasText: ownerA.name })
+      .filter({ hasText: "Avery" })
       .getByText(label, { exact: true })
       .waitFor();
   });
@@ -4517,8 +4514,8 @@ test("Accounts lists every partner's LinkedIn sync for All partners", async (t) 
     "Meta stats",
     "Office LinkedIn stats",
     "Your LinkedIn stats",
-    `${ownerB.name}'s LinkedIn stats`,
-    `${ownerC.name}'s LinkedIn stats`,
+    "Blake's LinkedIn stats",
+    "Casey's LinkedIn stats",
   ]);
   await rows.nth(0).getByText("Pulls Instagram and Facebook reach, clicks and saves", { exact: true }).waitFor();
   await rows.nth(3).getByText("Needs sign-in on office Mac", { exact: true }).waitFor();

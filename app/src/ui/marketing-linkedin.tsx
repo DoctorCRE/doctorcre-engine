@@ -2,7 +2,7 @@ import { type ReactNode, useState } from "react";
 import { words } from "./knowledge-values.tsx";
 import type { Api, LinkedInPost, MarketingQueue, Read, Sync } from "./marketing.tsx";
 import { centralDay } from "./marketing-display.tsx";
-import { syncLine } from "./marketing-header.tsx";
+import { partnerLabel, syncLine } from "./marketing-header.tsx";
 import { type PartnerView, syncFor } from "./marketing-view.ts";
 
 const metrics = ["views", "reactions", "comments", "shares", "clicks", "follows"] as const;
@@ -159,16 +159,19 @@ function PostRow({
   const [correcting, setCorrecting] = useState(false);
   const missing = missingDay7(post);
   const canEnter = !allPartners && post.can_review && !post.has_hand_entry;
+  const title = post.owner.slug === null ? post.account_handle : `LinkedIn · ${partnerLabel(post.owner)}`;
   return (
     <li className="marketing-linkedin-post">
       <p className="marketing-row-title">
-        {post.account_handle} · published {centralDay(post.published_at)}
-        {allPartners && <span className="marketing-owner">{post.owner.name}</span>}
+        {title} · published {centralDay(post.published_at)}
+        {allPartners && post.owner.slug === null && <span className="marketing-owner">{post.owner.name}</span>}
       </p>
       <p className="marketing-row-text">{post.text_preview}</p>
       {post.has_hand_entry && <p className="marketing-muted">Logged by hand</p>}
       {!(missing && canEnter) && <Readings post={post} />}
-      {missing && !post.can_review && <p className="marketing-muted">Waiting on {post.owner.name}'s numbers.</p>}
+      {missing && !post.can_review && (
+        <p className="marketing-muted">Waiting on {partnerLabel(post.owner)}'s numbers.</p>
+      )}
       {canEnter && !missing && (
         <button
           className="v2-btn v2-btn--quiet"
@@ -184,20 +187,18 @@ function PostRow({
   );
 }
 
-/** Each partner's own Chrome sync; a company keeps no LinkedIn sign-in of its own. */
+/** Each partner's own sync; a company keeps no LinkedIn sign-in of its own. */
 function linkedInSyncLines(queue: MarketingQueue, view: PartnerView, syncs: Sync[], today: string) {
   const partners = queue.partners.filter(
     (partner) =>
       partner.slug !== null &&
       (view.kind === "all" || (view.kind === "mine" ? partner.is_self : partner.id === view.id)),
   );
-  return partners.map((partner) =>
-    syncLine(
-      view.kind === "mine" ? "LinkedIn Chrome sync" : `${partner.name}'s LinkedIn Chrome sync`,
-      syncFor({ syncs, source: "linkedin_chrome", ownerId: partner.id }),
-      today,
-    ),
-  );
+  return partners.map((partner) => {
+    const whose = view.kind === "mine" ? "" : `${partnerLabel(partner)}'s `;
+    const sync = syncFor({ syncs, source: "linkedin_chrome", ownerId: partner.id });
+    return sync ? syncLine(`${whose}LinkedIn sync`, sync, today) : `${whose}LinkedIn numbers: none yet`;
+  });
 }
 
 export function LinkedInDay7({

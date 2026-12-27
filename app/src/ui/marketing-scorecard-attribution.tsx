@@ -5,10 +5,10 @@ import { attributionSourceLabel } from "./marketing-scorecard-model.ts";
 
 const metrics = [
   ["unique_inquiries", "Unique inquiries"],
-  ["actual_responses", "Actual responses"],
+  ["actual_responses", "Replies"],
   ["qualified_conversations", "Qualified conversations"],
   ["engagements", "Engagements"],
-  ["executed_representation", "Executed representation"],
+  ["executed_representation", "ETLs signed"],
   ["wins", "Wins"],
   ["collected_revenue_cents", "Collected revenue"],
   ["first_touches", "First inquiries"],
@@ -29,7 +29,7 @@ function OutcomeFacts({ counts }: { counts: MarketingAttribution["totals"] }) {
 }
 
 export function MarketingAttributionResults({ attribution }: { attribution: MarketingAttribution }) {
-  if (!attribution.sources.length) return <p>No verified marketing results yet.</p>;
+  if (!attribution.sources.length) return <p>No results yet.</p>;
   return (
     <>
       <OutcomeFacts counts={attribution.totals} />

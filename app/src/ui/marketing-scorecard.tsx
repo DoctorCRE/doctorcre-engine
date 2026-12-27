@@ -105,37 +105,6 @@ function ChannelRankings({
   );
 }
 
-function ColdAudiences({ cold }: { cold: Week["cold"] }) {
-  const groups = [
-    { label: "Practice types", names: cold.practice_types.map(words) },
-    { label: "Practice stages", names: cold.practice_stages.map(words) },
-    { label: "Markets", names: cold.markets.map((market) => market.name) },
-  ].filter(({ names }) => names.length > 0);
-  const total = groups.reduce((sum, { names }) => sum + names.length, 0);
-  return (
-    <section className="marketing-scroll marketing-score-cold" aria-label="Cold audiences">
-      <h2>Cold audiences</h2>
-      {total === 0 ? (
-        <p className="marketing-muted">Every audience had a post in the last four weeks.</p>
-      ) : (
-        <>
-          <p className="marketing-muted">
-            {plural(total, "audience", "audiences")} had no post in the last four weeks.
-          </p>
-          {groups.map(({ label, names }) => (
-            <details key={label}>
-              <summary>
-                {label} ({names.length})
-              </summary>
-              <p>{names.join(", ")}</p>
-            </details>
-          ))}
-        </>
-      )}
-    </section>
-  );
-}
-
 function HeardAbout({ read }: { read: Read<PaidScorecard> }) {
   if (read.state !== "ready" || !read.data.heard_about) return null;
   const { answers, other, unanswered } = read.data.heard_about;
@@ -255,7 +224,7 @@ function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () =
   const partial = !paid.spend_complete;
   const spend =
     ceiling_cents === null
-      ? `${spendText(paid.spend_cents, partial)} · No ceiling set`
+      ? `${spendText(paid.spend_cents, partial)} · No budget set`
       : capMeter({ spent_cents: paid.spend_cents, cap_cents: ceiling_cents, partial }).label;
   return (
     <section className="marketing-scroll marketing-score-paid" aria-label="Paid ads this month">
@@ -349,7 +318,7 @@ export function Scorecard({
 
   const week = brief.data;
   const allPartners = view.kind === "all";
-  const { accounts, detector_summary: detector } = queue.data;
+  const { accounts } = queue.data;
   const { ideas, templates } = brain.data.averages;
   const accountIds = new Set(accounts.map(({ id }) => id));
   const published = week.posts.filter((post) => post.status === "published" && accountIds.has(post.social_account_id));
@@ -363,18 +332,13 @@ export function Scorecard({
     .sort((a, b) => b.best.engagement_per_view - a.best.engagement_per_view)[0];
   const bestFormat = best && publishedById.get(best.best.id)?.format;
   const clicks = week.demand.links.reduce((sum, link) => sum + link.human_clicks, 0);
-  const scored = detector.total_checked - detector.not_scored_short;
   const previous = weekRange(addDays(selectedWeek, -7));
   const stats = [
     [`Team inquiries · ${weekRange(selectedWeek)}`, inquirySubmissions(week.demand.inquiries)],
-    [`Day-7 coverage · ${previous}`, `${covered.length} of ${published.length} published posts`],
-    [`Best format · ${previous}`, bestFormat ? words(bestFormat) : "Not enough day-7 numbers"],
+    [`Posts with one-week numbers · ${previous}`, `${covered.length} of ${published.length} published posts`],
+    [`Best format · ${previous}`, bestFormat ? words(bestFormat) : "Not enough numbers yet"],
     ["Attributed leads · all time", count.format(week.demand.attributions.length)],
     ["Link clicks · past 30 days", count.format(clicks)],
-    [
-      "AI writing check · 30 days to week end",
-      `${detector.passed} of ${scored} scored passed · ${detector.flagged} flagged · ${detector.not_scored_short} too short`,
-    ],
   ] as const;
 
   return (
@@ -392,9 +356,9 @@ export function Scorecard({
       </section>
       <ChannelRankings rankings={brain.data.channel_rankings} view={view} accountIds={accountIds} />
       {paid.state === "ready" && paid.data.attribution && (
-        <section className="marketing-scroll" aria-label="Verified marketing results">
-          <h2>Verified marketing results</h2>
-          <p className="marketing-muted">This month · Both partners</p>
+        <section className="marketing-scroll" aria-label="Results this month">
+          <h2>Results this month</h2>
+          <p className="marketing-muted">Both partners</p>
           <MarketingAttributionResults attribution={paid.data.attribution} />
         </section>
       )}
@@ -425,7 +389,7 @@ export function Scorecard({
       <section className="marketing-scroll marketing-score-posts" aria-label="Top and bottom posts">
         <h2>Top and bottom posts</h2>
         {accounts.length === 0 ? (
-          <p className="marketing-muted">No posts with complete day-7 numbers.</p>
+          <p className="marketing-muted">No posts with complete one-week numbers.</p>
         ) : (
           <ul className="marketing-rows">
             {accounts.map((account) => {
@@ -442,7 +406,7 @@ export function Scorecard({
                       {percent(result.worst.engagement_per_view)} on {centralDay(result.worst.published_at)}
                     </span>
                   ) : (
-                    <span className="marketing-muted">No posts with complete day-7 numbers.</span>
+                    <span className="marketing-muted">No posts with complete one-week numbers.</span>
                   )}
                 </li>
               );
@@ -450,7 +414,6 @@ export function Scorecard({
           </ul>
         )}
       </section>
-      <ColdAudiences cold={week.cold} />
     </div>
   );
 }

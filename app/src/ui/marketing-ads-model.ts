@@ -256,7 +256,7 @@ const reasons = new Map([
   ["partner_stop", "Stopped by a partner"],
   ["partner_stop_all", "Stopped with every ad"],
   ["lifetime_cap", "Reached its total cap"],
-  ["monthly_ceiling", "The month's ceiling was reached"],
+  ["monthly_ceiling", "The month's budget was reached"],
   ["meta_disapproved", "Meta did not approve the ad"],
   ["flight_passed", "Its end time passed before it launched"],
   ["launch_unconfirmed", "Meta did not finish building it within an hour, so nothing ran"],
@@ -399,7 +399,7 @@ function monthAttention({ month, ads }: Pick<PaidAds, "month" | "ads">): Attenti
   const { ceiling_cents: ceiling, committed_cents: committed, spent_cents: spent } = month;
   if (ceiling === null) return [];
   const name = monthName.format(new Date(`${month.month}-01T00:00:00Z`));
-  const subject = `${name} ceiling`;
+  const subject = `${name} budget`;
   const missing = ads.filter(unread).length;
   return [
     ...(ceiling - committed < smallestTotalCap
@@ -417,14 +417,14 @@ function monthAttention({ month, ads }: Pick<PaidAds, "month" | "ads">): Attenti
         ? {
             key: "month-ceiling",
             subject,
-            words: `${percentOf(spent, ceiling)}% spent (${dollars(spent)} of ${dollars(ceiling)}). Running ads stop automatically at the ceiling.`,
+            words: `${percentOf(spent, ceiling)}% spent (${dollars(spent)} of ${dollars(ceiling)}). Running ads stop automatically at the budget.`,
           }
         : null,
     missing
       ? {
           key: "month-spend",
           subject: `${name} spend`,
-          words: `${missing} running ${missing === 1 ? "ad has" : "ads have"} no recent spend reading, so ${spent > 0 ? `the month has spent at least ${dollars(spent)}` : "the month's spend is unavailable"}. Caps and the ceiling still apply.`,
+          words: `${missing} running ${missing === 1 ? "ad has" : "ads have"} no recent spend reading, so ${spent > 0 ? `the month has spent at least ${dollars(spent)}` : "the month's spend is unavailable"}. Caps and the budget still apply.`,
         }
       : null,
   ].filter((item) => item !== null);

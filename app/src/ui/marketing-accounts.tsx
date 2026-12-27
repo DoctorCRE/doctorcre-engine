@@ -4,17 +4,18 @@ import type { Api, MarketingPartner, Read, SocialAccount, Sync } from "./marketi
 import { centralDate, connectionBadge, publisherLine } from "./marketing-accounts-model.ts";
 import { platformLabels } from "./marketing-ads-model.ts";
 import { dateLabel } from "./marketing-display.tsx";
-import { syncBadge } from "./marketing-header.tsx";
+import { partnerLabel, syncBadge } from "./marketing-header.tsx";
 import { BadgeView } from "./marketing-review.tsx";
 import { type PartnerView, syncFor } from "./marketing-view.ts";
 
 const accountPath = (account: SocialAccount, action: "connect" | "disconnect") =>
   `/api/engine/marketing/accounts/${encodeURIComponent(account.id)}/${action}`;
 
-function signedIn({ signed_in_at, signed_in_by }: SocialAccount["connection"]) {
-  if (!signed_in_at) return null;
+/** Only a sign-in that needs attention says who made it; "Connected" already covers the rest. */
+function signedIn({ state, signed_in_at, signed_in_by }: SocialAccount["connection"]) {
+  if (!signed_in_at || state === "connected") return null;
   return signed_in_by
-    ? `Signed in by ${signed_in_by.name} on ${centralDate(signed_in_at)}`
+    ? `Signed in by ${partnerLabel(signed_in_by)} on ${centralDate(signed_in_at)}`
     : `Signed in on ${centralDate(signed_in_at)}`;
 }
 
@@ -73,11 +74,6 @@ type SyncRow = { label: string; source: Sync["source"]; sync: Sync | null };
 const lastPulled = (day: string, outcome: Sync["outcome"]) =>
   `Last ${outcome === "ok" ? "pulled" : "attempted"} ${day === "Today" ? "today" : day}`;
 
-const pulls: Record<Sync["source"], string> = {
-  meta_insights: "Pulls Instagram and Facebook reach, clicks and saves",
-  linkedin_chrome: "Pulls 7-day views and clicks from LinkedIn in Chrome on the office Mac",
-};
-
 /** The office's Meta and LinkedIn syncs, then the LinkedIn sync of each partner in view. */
 function syncRows(syncs: Sync[], partners: MarketingPartner[], view: PartnerView): SyncRow[] {
   const people = partners.filter(
@@ -93,7 +89,7 @@ function syncRows(syncs: Sync[], partners: MarketingPartner[], view: PartnerView
       sync: syncFor({ syncs, source: "linkedin_chrome", ownerId: null }),
     },
     ...people.map((partner) => ({
-      label: partner.is_self ? "Your LinkedIn stats" : `${partner.name}'s LinkedIn stats`,
+      label: partner.is_self ? "Your LinkedIn stats" : `${partnerLabel(partner)}'s LinkedIn stats`,
       source: "linkedin_chrome" as const,
       sync: syncFor({ syncs, source: "linkedin_chrome", ownerId: partner.id }),
     })),
@@ -121,7 +117,9 @@ function Syncs({
         {syncRows(read.data, partners, view).map(({ label, source, sync }) => (
           <li key={label}>
             <span className="marketing-row-title">{label}</span>
-            <span className="marketing-muted">{pulls[source]}</span>
+            {source === "meta_insights" && (
+              <span className="marketing-muted">Pulls Instagram and Facebook reach, clicks and saves</span>
+            )}
             <span className="marketing-badges">
               <BadgeView badge={syncBadge(source, sync?.outcome, sync?.error)} />
               {stale.includes(source) && <BadgeView badge={{ tone: "warn", label: "No stats pulled in 48 hours" }} />}
@@ -234,14 +232,15 @@ function AccountList({
   return (
     <ul className="marketing-accounts marketing-section" aria-label="Social accounts">
       {read.data.map((account) => {
-        const name = `${platformLabels[account.platform] ?? words(account.platform)} · ${account.handle}`;
+        const platform = platformLabels[account.platform] ?? words(account.platform);
+        const name = `${platform} · ${partnerLabel(account.owner, account.handle)}`;
         const signIn = signedIn(account.connection);
         return (
           <li key={account.id} className="marketing-account" aria-label={name}>
             <div className="marketing-account-head">
               <h3 className="marketing-row-title">
                 {name}
-                {!mine && <span className="marketing-owner">{account.owner.name}</span>}
+                {!mine && account.owner.slug === null && <span className="marketing-owner">{account.owner.name}</span>}
               </h3>
               <BadgeView badge={connectionBadge({ connection: account.connection })} />
             </div>

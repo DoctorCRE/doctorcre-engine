@@ -3,6 +3,9 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { build } from "esbuild";
+import { JSDOM } from "jsdom";
+import { createElement, type FunctionComponent } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
   feedFold,
   feedFolds,
@@ -319,4 +322,352 @@ test("display helpers write Central dates, Today and one-decimal percents", asyn
   assert.equal(dateLabel("2026-12-12", "2026-12-12"), "Today");
   assert.equal(dateLabel("2026-12-11", "2026-12-12"), "Fri, Dec 11");
   assert.equal(percent(0.1234), "12.3%");
+});
+
+async function load<M>(module: string) {
+  const { exports } = await loadWatched(`src/ui/${module}.tsx`);
+  return exports as M;
+}
+
+function render<P extends object>(component: FunctionComponent<P>, props: P) {
+  const markup = renderToStaticMarkup(createElement(component, props));
+  const { body } = new JSDOM(markup).window.document;
+  const texts = (selector: string) => [...body.querySelectorAll(selector)].map((node) => node.textContent ?? "");
+  return { body, text: body.textContent ?? "", texts };
+}
+
+const avery = { id: id(91), slug: "partner_a", name: "Avery Example" };
+const blake = { id: id(92), slug: "partner_b", name: "Blake Example" };
+const firm = { id: id(94), slug: null, name: "Example Dental Company" };
+const team = [avery, blake, firm].map((owner) => ({ ...owner, is_self: owner.id === avery.id }));
+const sync = (outcome: string, owner: typeof avery | null, error: string | null = null) => ({
+  source: "linkedin_chrome" as const,
+  run_on: "2026-12-26",
+  outcome: outcome as "ok" | "failed" | "needs_sign_in",
+  posts_read: 0,
+  error,
+  started_at: "2026-12-26T12:00:00Z",
+  finished_at: "2026-12-26T12:01:00Z",
+  owner,
+});
+const queue = {
+  week_start: "2026-12-21",
+  partners: team,
+  accounts: [],
+  posts: [],
+  linkedin_day_7: [],
+  detector_summary: { total_checked: 0, passed: 0, flagged: 0, not_scored_short: 0 },
+};
+type Header = typeof import("../src/ui/marketing-header.tsx");
+
+test("the team snapshot names partners by first name and a company in full", async () => {
+  const { TeamSnapshot } = await load<Header>("marketing-header");
+  const view = render(TeamSnapshot, { queue, syncs: [], day7Accounts: [], today: "2026-12-27" });
+  assert.deepEqual(view.texts("tbody th"), ["Avery (you)", "Blake", "Example Dental Company"]);
+});
+
+test("the office sync line says what failed without naming a missing partner", async () => {
+  const { TeamSnapshot, syncLine } = await load<Header>("marketing-header");
+  const syncs = [sync("failed", null)];
+  const view = render(TeamSnapshot, { queue, syncs, day7Accounts: [], today: "2026-12-27" });
+  assert.ok(view.texts("p").includes("Office LinkedIn sync failed Sat, Dec 26"), view.text);
+  assert.doesNotMatch(view.text, /no partner|Office Mac sync/);
+  assert.equal(syncLine("Meta sync", sync("needs_sign_in", null), "2026-12-26"), "Meta sync needs sign in today");
+  assert.equal(syncLine("Meta sync", sync("ok", null), "2026-12-27"), "Meta sync: Sat, Dec 26");
+});
+
+test("the team snapshot leaves out day-7 counts that are both zero", async () => {
+  const { TeamSnapshot } = await load<Header>("marketing-header");
+  const account = { id: id(101), platform: "linkedin", handle: "blake-example", owner: blake };
+  const day7 = { post_id: id(5), owner: avery, day_7_complete: false, has_hand_entry: false };
+  const best = { id: id(2), published_at: "2026-12-01T00:00:00Z", engagement_per_view: 0.042 };
+  const view = render(TeamSnapshot, {
+    queue: { ...queue, accounts: [account], linkedin_day_7: [day7 as never] },
+    syncs: [],
+    day7Accounts: [{ ...account, posts: 1, best, worst: best }],
+    today: "2026-12-27",
+  });
+  assert.deepEqual(view.texts('td[data-label="Day 7"]'), ["0 measured · 1 missing", "best 4.2%", "—"]);
+});
+
+test("sync badges and notices never name the browser for a failed pull", async () => {
+  const { syncBadge, SyncNotice } = await load<Header>("marketing-header");
+  const labels = ["chrome_timeout", "chrome_unavailable", "chrome_js_disabled"].map(
+    (error) => syncBadge("linkedin_chrome", "failed", error).label,
+  );
+  assert.deepEqual(labels, ["Sync failed", "Sync failed", "Office Mac setting off"]);
+  for (const error of ["chrome_timeout", "chrome_unavailable"]) {
+    const mine = render(SyncNotice, {
+      syncs: [sync("failed", avery, error)],
+      partners: team,
+      view: { kind: "mine" },
+    });
+    assert.equal(mine.text, "Your LinkedIn stats pull failed on the office Mac.");
+  }
+  const theirs = render(SyncNotice, {
+    syncs: [sync("needs_sign_in", blake)],
+    partners: team,
+    view: { kind: "owner", id: blake.id },
+  });
+  assert.equal(theirs.text, "Blake's LinkedIn sync needs a sign-in on the office Mac.");
+});
+
+const socialAccount = (
+  sequence: number,
+  owner: typeof avery | typeof firm,
+  handle: string,
+  state: "connected" | "expiring",
+) => ({
+  id: id(sequence),
+  platform: "linkedin",
+  handle,
+  owner: { ...owner, kind: owner.slug === null ? ("company" as const) : ("person" as const) },
+  publisher: { direct_from: null },
+  connection: {
+    state,
+    signed_in_at: "2026-12-07T15:00:00Z",
+    expires_at: "2027-02-01T15:00:00Z",
+    signed_in_by: { slug: "partner_a", name: avery.name },
+    scopes: [],
+  },
+  can_connect: false,
+});
+
+async function accountsTab() {
+  const { Accounts } = await load<typeof import("../src/ui/marketing-accounts.tsx")>("marketing-accounts");
+  return render(Accounts, {
+    read: {
+      state: "ready",
+      data: [
+        socialAccount(201, avery, "avery-example-000000", "connected"),
+        socialAccount(202, blake, "blake-example-000000", "expiring"),
+        socialAccount(203, firm, "example-company-page", "connected"),
+      ],
+    },
+    syncs: { state: "ready", data: [] },
+    stale: [],
+    partners: team,
+    view: { kind: "all" },
+    mine: false,
+    now: "2026-12-27T12:00:00Z",
+    notice: null,
+    setNotice: () => {},
+    api: { today: "2026-12-27" } as never,
+    reload: async () => {},
+    openTool: () => {},
+  });
+}
+
+test("Accounts names a partner's account by first name, once, and keeps a company's handle", async () => {
+  const view = await accountsTab();
+  assert.deepEqual(view.texts(".marketing-account h3"), [
+    "LinkedIn · Avery",
+    "LinkedIn · Blake",
+    "LinkedIn · example-company-pageExample Dental Company",
+  ]);
+  assert.ok(view.texts(".marketing-row-title").includes("Blake's LinkedIn stats"), view.text);
+  assert.doesNotMatch(view.text, /000000/);
+});
+
+test("Accounts drops the sign-in line once connected and the browser plumbing help", async () => {
+  const view = await accountsTab();
+  assert.equal(view.text.match(/Signed in by/g)?.length, 1);
+  assert.match(view.text, /Signed in by Avery on Mon Dec 7/);
+  assert.doesNotMatch(view.text, /Chrome|7-day views/);
+  assert.match(view.text, /Pulls Instagram and Facebook reach, clicks and saves/);
+});
+
+test("the LinkedIn view says there are no numbers yet, without browser words or account slugs", async () => {
+  const { LinkedInDay7 } = await load<typeof import("../src/ui/marketing-linkedin.tsx")>("marketing-linkedin");
+  const post = {
+    post_id: id(5),
+    account_handle: "blake-example-000000",
+    owner: blake,
+    published_at: "2026-12-01T15:00:00Z",
+    text_preview: "Example post",
+    can_review: false,
+    has_hand_entry: false,
+    day_7_complete: false,
+    readings: [],
+  };
+  const props = (view: { kind: "mine" } | { kind: "all" }, syncs: ReturnType<typeof sync>[]) => ({
+    queue: { state: "ready" as const, data: { ...queue, linkedin_day_7: [post] } },
+    view,
+    syncs: { state: "ready" as const, data: syncs },
+    notice: null,
+    api: { today: "2026-12-26" } as never,
+    reload: () => {},
+  });
+  const mine = render(LinkedInDay7, props({ kind: "mine" }, []));
+  assert.ok(mine.texts(".marketing-syncs p").includes("LinkedIn numbers: none yet"), mine.text);
+  const all = render(LinkedInDay7, props({ kind: "all" }, [sync("ok", avery)]));
+  assert.deepEqual(all.texts(".marketing-syncs p").slice(0, 2), [
+    "Avery's LinkedIn sync: Today",
+    "Blake's LinkedIn numbers: none yet",
+  ]);
+  assert.deepEqual(all.texts(".marketing-linkedin-post .marketing-row-title"), [
+    "LinkedIn · Blake · published Tue, Dec 1",
+  ]);
+  assert.match(all.text, /Waiting on Blake's numbers\./);
+  assert.doesNotMatch(mine.text + all.text, /Chrome|000000/);
+});
+
+const noResults = {
+  spend_cents: 0,
+  impressions: 0,
+  link_clicks: 0,
+  human_clicks: 0,
+  leads: 0,
+  cost_per_lead_cents: null,
+  spend_complete: true,
+};
+const outcomes = {
+  unique_inquiries: 1,
+  actual_responses: 2,
+  qualified_conversations: 0,
+  engagements: 0,
+  executed_representation: 1,
+  wins: 0,
+  collected_revenue_cents: 0,
+  first_touches: 0,
+  subsequent_touches: 0,
+};
+
+async function scorecard() {
+  const { Scorecard } = await load<typeof import("../src/ui/marketing-scorecard.tsx")>("marketing-scorecard");
+  return render(Scorecard, {
+    brief: {
+      state: "ready",
+      data: {
+        posts: [],
+        day_7: { accounts: [] },
+        cold: { practice_types: ["orthodontics"], practice_stages: [], markets: [] },
+        demand: { links: [], attributions: [], inquiries: [] },
+        stale_sources: [],
+      } as never,
+    },
+    selectedWeek: "2026-11-30",
+    brain: { state: "ready", data: { channel_rankings: [], averages: { ideas: [], templates: [] } } as never },
+    queue: { state: "ready", data: queue },
+    view: { kind: "mine" },
+    paid: {
+      state: "ready",
+      data: {
+        month: "2026-12",
+        ceiling_cents: null,
+        attribution: {
+          totals: outcomes,
+          sources: [{ ...outcomes, origin: "unknown", channel: null, campaign_id: null, ad_id: null, ad_name: null }],
+        },
+        paid: noResults,
+        organic: { human_clicks: 0, leads: 0, page_views: 4 },
+        ads: [],
+      },
+    },
+    reloadPaid: async () => {},
+    reload: () => {},
+  });
+}
+
+test("the Scorecard counts one-week numbers in plain words and drops the writing check", async () => {
+  const view = await scorecard();
+  assert.ok(view.texts("dt").includes("Posts with one-week numbers · Nov 23 – 29"), view.text);
+  assert.ok(view.texts("dd").includes("Not enough numbers yet"), view.text);
+  assert.doesNotMatch(view.text, /day-7|AI writing check/i);
+  assert.match(view.text, /No budget set/);
+});
+
+test("the Scorecard lists no cold audiences", async () => {
+  const view = await scorecard();
+  assert.doesNotMatch(view.text, /Cold audiences|no post in the last four weeks/);
+});
+
+test("recorded outcomes use the partners' words", async () => {
+  const view = await scorecard();
+  assert.ok(view.texts("h2").includes("Results this month"), view.text);
+  for (const term of ["Replies", "ETLs signed"]) assert.ok(view.texts("dt").includes(term), term);
+  assert.doesNotMatch(view.text, /Verified|Executed representation|Actual responses/);
+  const { MarketingAttributionResults } = await load<typeof import("../src/ui/marketing-scorecard-attribution.tsx")>(
+    "marketing-scorecard-attribution",
+  );
+  const empty = render(MarketingAttributionResults, { attribution: { totals: outcomes, sources: [] } });
+  assert.equal(empty.text, "No results yet.");
+});
+
+async function paidAds(ads: unknown[]) {
+  const { PaidAdsTab } = await load<typeof import("../src/ui/marketing-ads.tsx")>("marketing-ads");
+  return render(PaidAdsTab, {
+    read: {
+      state: "ready",
+      data: {
+        month: { month: "2026-12", ceiling_cents: null, committed_cents: 0, spent_cents: 0 },
+        ads_connection: "ready",
+        can_approve: true,
+        ads: ads as never,
+        promotable_posts: [],
+      },
+    },
+    api: {} as never,
+    reload: async () => {},
+  });
+}
+
+test("Paid ads asks for a budget and footnotes stage estimates only once there is an ad", async () => {
+  const empty = await paidAds([]);
+  assert.ok(empty.texts("p").includes("Set a December budget to approve ads."), empty.text);
+  assert.doesNotMatch(empty.text, /ceiling|Stage estimates include/i);
+  const ad = {
+    id: id(301),
+    name: "Example ad",
+    status: "ended",
+    reason: null,
+    post: { id: id(2), handle: "example-company-page" },
+    tracked_link: "https://example.invalid/a",
+    latest_version: 1,
+    version: {
+      headline: "Example suites",
+      call_to_action: "LEARN_MORE",
+      special_ad_category: "none",
+      audience: { places: [], age_min: 30, age_max: 65, interests: [] },
+      placements: ["facebook"],
+      starts_at: "2026-12-01T14:00:00Z",
+      ends_at: "2026-12-08T14:00:00Z",
+      daily_cap_cents: 1000,
+      lifetime_cap_cents: 10000,
+      meta_daily_budget_cents: 571,
+    },
+    spend: { today_cents: 0, total_cents: 0, measure: { state: "not_running" } },
+    pending_control: null,
+  };
+  assert.match((await paidAds([ad])).text, /Stage estimates include/);
+});
+
+test("Campaign Book cards say nothing about one-week numbers until there are some", async () => {
+  const { Templates } = await load<typeof import("../src/ui/marketing-templates.tsx")>("marketing-templates");
+  const template = (sequence: number, day_7: { posts: number; engagement_per_view: number } | null) => ({
+    id: id(sequence),
+    name: `Example design ${sequence}`,
+    format: "photo",
+    is_approved: true,
+    introduced_on: "2026-12-01",
+    retired_on: null,
+    fresh: true,
+    preview: false,
+    uses: { total: 0, last_used_at: null },
+    cooldowns: [],
+    day_7,
+  });
+  const view = render(Templates, {
+    read: {
+      state: "ready",
+      data: { templates: [template(1, null), template(2, { posts: 2, engagement_per_view: 0.039 })] },
+    },
+    queue: { state: "ready", data: queue },
+    format: "all",
+    approval: "all",
+    setFilter: () => {},
+    reload: () => {},
+  });
+  assert.deepEqual(view.texts(".marketing-template > p"), ["3.9% engagement per view · 2 posts"]);
+  assert.doesNotMatch(view.text, /day-7|numbers yet/i);
 });

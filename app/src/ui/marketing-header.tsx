@@ -1,3 +1,4 @@
+import { partnerName } from "./js/visual-system.ts";
 import { words } from "./knowledge-values.tsx";
 import type { MarketingPartner, MarketingQueue, Read, Sync, Week } from "./marketing.tsx";
 import { platformLabels } from "./marketing-ads-model.ts";
@@ -24,14 +25,18 @@ export function syncBadge(source: Sync["source"], outcome: string | undefined, e
     case "needs_sign_in":
       return { tone: "warn", label: linkedin ? "Needs sign-in on office Mac" : "Needs Meta sign-in" };
     case "failed":
-      if (linkedin && error === "chrome_js_disabled") return { tone: "warn", label: "Chrome setting off" };
-      if (linkedin && error === "chrome_unavailable") return { tone: "danger", label: "Chrome unavailable" };
-      if (linkedin && error === "chrome_timeout") return { tone: "danger", label: "Chrome timed out" };
+      if (linkedin && error === "chrome_js_disabled") return { tone: "warn", label: "Office Mac setting off" };
+      if (linkedin && (error === "chrome_unavailable" || error === "chrome_timeout"))
+        return { tone: "danger", label: "Sync failed" };
       return { tone: "danger", label: linkedin ? "LinkedIn layout changed" : "Stats pull failed" };
     default:
       return { tone: "quiet", label: "No stats pulled yet" };
   }
 }
+/** A partner goes by first name. An owner with no sign-in, a company, keeps the label given. */
+export const partnerLabel = ({ slug, name }: { slug: string | null; name: string }, company = name) =>
+  slug === null ? company : partnerName(name);
+
 const ranOn = (day: string, today: string) => (day === today ? "Ran today" : `Ran ${dateLabel(day, today)}`);
 const when = (instant: string) => `${centralWeekday(instant)} ${centralTime(instant)}`;
 
@@ -40,7 +45,7 @@ export function syncLine(label: string, sync: Sync | null, today: string) {
   const day = dateLabel(sync.run_on, today);
   return sync.outcome === "ok" || sync.outcome === "partial"
     ? `${label}: ${day}`
-    : `${label}: ${words(sync.outcome).toLowerCase()} ${day === "Today" ? "today" : `on ${day}`}`;
+    : `${label} ${words(sync.outcome).toLowerCase()} ${day === "Today" ? "today" : day}`;
 }
 
 export function SyncNotice({
@@ -60,17 +65,16 @@ export function SyncNotice({
   let message: string;
   if (notice === "needs_sign_in") {
     message = owner
-      ? `${owner.name}'s LinkedIn sync needs a sign-in on the office Mac.`
+      ? `${partnerLabel(owner)}'s LinkedIn sync needs a sign-in on the office Mac.`
       : "Sign in to LinkedIn in Chrome on the office Mac so your day-7 numbers keep syncing.";
   } else if (sync?.error === "chrome_js_disabled") {
     message = owner
-      ? `${owner.name}'s LinkedIn sync needs Chrome's Allow JavaScript from Apple Events setting turned on on the office Mac.`
+      ? `${partnerLabel(owner)}'s LinkedIn sync needs Chrome's Allow JavaScript from Apple Events setting turned on on the office Mac.`
       : "Turn on View → Developer → Allow JavaScript from Apple Events in Chrome on the office Mac so your day-7 numbers keep syncing.";
   } else if (sync?.error === "chrome_unavailable" || sync?.error === "chrome_timeout") {
-    const reason = sync.error === "chrome_timeout" ? "timed out" : "wasn't available";
-    message = `Chrome ${reason} on the office Mac, so ${owner ? `${owner.name}'s` : "your"} LinkedIn stats pull stopped.`;
+    message = `${owner ? `${partnerLabel(owner)}'s` : "Your"} LinkedIn stats pull failed on the office Mac.`;
   } else {
-    message = `LinkedIn changed its layout, so ${owner ? `${owner.name}'s` : "the"} LinkedIn stats pull stopped (${words(sync?.error).toLowerCase()}).`;
+    message = `LinkedIn changed its layout, so ${owner ? `${partnerLabel(owner)}'s` : "the"} LinkedIn stats pull stopped (${words(sync?.error).toLowerCase()}).`;
   }
   return (
     <p className="marketing-notice" role="status">
@@ -152,8 +156,12 @@ export function WeekSummary({
 }
 
 function day7Line(row: SnapshotRow) {
-  const best = row.best_engagement_per_view === null ? "" : ` · best ${percent(row.best_engagement_per_view)}`;
-  return `${row.day_7_measured} measured · ${row.day_7_missing} missing${best}`;
+  const counted = row.day_7_measured + row.day_7_missing > 0;
+  const parts = [
+    counted && `${row.day_7_measured} measured · ${row.day_7_missing} missing`,
+    row.best_engagement_per_view !== null && `best ${percent(row.best_engagement_per_view)}`,
+  ];
+  return parts.filter(Boolean).join(" · ") || "—";
 }
 
 export function TeamSnapshot({
@@ -169,6 +177,7 @@ export function TeamSnapshot({
 }) {
   const rows = teamSnapshot({ ...queue, syncs, day_7_accounts: day7Accounts, now: new Date().toISOString() });
   const office = syncFor({ syncs, source: "linkedin_chrome", ownerId: null });
+  const labels = new Map(queue.partners.map((partner) => [partner.id, partnerLabel(partner)]));
   const columns = [
     "Owner",
     "Needs approval",
@@ -186,7 +195,7 @@ export function TeamSnapshot({
         <p className="marketing-muted">
           {syncLine("Meta sync", syncFor({ syncs, source: "meta_insights", ownerId: null }), today)}
         </p>
-        {office && <p className="marketing-muted">{syncLine("Office Mac sync (no partner)", office, today)}</p>}
+        {office && <p className="marketing-muted">{syncLine("Office LinkedIn sync", office, today)}</p>}
       </div>
       <div className="marketing-snapshot-body">
         <table className="marketing-table">
@@ -215,7 +224,7 @@ export function TeamSnapshot({
               return (
                 <tr key={row.owner_id}>
                   <th scope="row" data-label={columns[0]}>
-                    {row.name}
+                    {labels.get(row.owner_id)}
                     {row.is_self && <span className="marketing-muted"> (you)</span>}
                   </th>
                   {cells.map((cell, index) => (

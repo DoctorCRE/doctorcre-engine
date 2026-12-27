@@ -518,8 +518,8 @@ const saveErrors = new Map([
   ["invalid_ad", "Check the ad details and budget caps. The daily minimum is $10.00 and the total minimum is $100.00."],
   ["stale_version", "A newer version was saved. Review it before approving."],
   ["ad_not_draft", "This ad is no longer a draft."],
-  ["no_monthly_ceiling", "A month in this schedule has no ceiling. The ad could not be approved."],
-  ["over_monthly_ceiling", "This ad would exceed a monthly ceiling."],
+  ["no_monthly_ceiling", "A month in this schedule has no budget. The ad could not be approved."],
+  ["over_monthly_ceiling", "This ad would exceed a monthly budget."],
   ["meta_ads_unavailable", "The ads connection needs attention."],
   ["meta_unconfirmed", "Meta did not confirm the resume."],
   ["not_sent", "The result could not be confirmed. Try again."],
@@ -796,7 +796,7 @@ function MonthCeiling({
   const label = monthName.format(monthDate(month));
   if (month === current.month)
     return current.ceiling_cents === null ? (
-      <p>No ceiling set for {label}. Ads cannot be approved.</p>
+      <p>Set a {label} budget to approve ads.</p>
     ) : (
       <div className="marketing-ad-ceiling">
         <Meter title="Spent" spent={current.spent_cents} cap={current.ceiling_cents} partial={partial} />
@@ -806,7 +806,7 @@ function MonthCeiling({
   if (results.state !== "ready") return null;
   const { ceiling_cents, paid } = results.data;
   return ceiling_cents === null ? (
-    <p>No ceiling was set for {label}.</p>
+    <p>No budget was set for {label}.</p>
   ) : (
     <div className="marketing-ad-ceiling">
       <Meter title="Spent" spent={paid.spend_cents} cap={ceiling_cents} partial={!paid.spend_complete} />
@@ -927,7 +927,7 @@ export function PaidAdsTab({
             </dl>
           ))}
         </div>
-        <p className="marketing-muted">{stageEstimateNote}</p>
+        {ads.length > 0 && <p className="marketing-muted">{stageEstimateNote}</p>}
         {results.state === "failed" && (
           <p role="status">
             Results for this month are unavailable.{" "}
