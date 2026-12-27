@@ -1844,9 +1844,9 @@ async function boot() {
     void board.then(() => dealCreationDialog.reviewRenewal(incomingScope));
   if (requestedAdd && !linkedDeal)
     void board.then(async () => {
-      // The board asked for this code first, so its lane has mounted by the time this import settles.
+      // The board imported this code first, so by the time this settles the lane has mounted or reported its failure.
       if (requestedAdd?.kind === "prospect" && $("prospectRecords"))
-        await import("../deal-prospects.tsx").catch(() => null);
+        await Promise.allSettled([import("../deal-prospects.tsx")]);
       if (requestedAdd && !openQuickAddForm(requestedAdd) && state.boardRead)
         showToast(quickAddDisabledReason(requestedAdd.kind) || "Could not open the form. Try again.", { error: true });
       requestedAdd = null;
