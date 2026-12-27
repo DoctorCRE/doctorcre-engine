@@ -234,9 +234,7 @@ test("versioned Leads details bind popup identity and native close clears it", a
   const { page, goto } = await setup(t, { onRoute: producerRoute });
   await goto("/leads?mode=live");
   await page.locator(".lead-open").first().click();
-  await page.waitForFunction(() =>
-    document.querySelector("#detailBody")?.textContent.includes("Captured correspondence"),
-  );
+  await page.waitForFunction(() => document.querySelector("#detailBody")?.textContent.includes("Emails and calls"));
   const c = await readContext(page);
   assert.equal(c.ready, true, JSON.stringify(c));
   const [lead] = workspace().leads;
@@ -275,9 +273,7 @@ test("held Leads collection recovers in the current local filter before opening 
   assert.ok(filtered.observedAt);
   await page.locator("#leadSearch").fill("");
   await page.locator("#leadBoard .lead-open").first().click();
-  await page.waitForFunction(() =>
-    document.querySelector("#detailBody")?.textContent.includes("Captured correspondence"),
-  );
+  await page.waitForFunction(() => document.querySelector("#detailBody")?.textContent.includes("Emails and calls"));
   const opened = await readContext(page);
   assert.equal(opened.ready, true);
   assert.equal(opened.active?.title, "Dr. Example 1");

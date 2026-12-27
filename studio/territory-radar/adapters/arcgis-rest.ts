@@ -107,7 +107,10 @@ const cadastralCountyFips = new Map([
 	["76", "12131"],
 ]);
 
-function signalFor(feature: Feature, source: ArcgisSource): RadarSignal {
+function signalFor(
+	feature: Feature,
+	source: ArcgisSource,
+): RadarSignal | undefined {
 	const sourceUrl = queryUrl(source.url, {
 		f: "pjson",
 		objectIds: String(feature.OBJECTID),
@@ -115,21 +118,23 @@ function signalFor(feature: Feature, source: ArcgisSource): RadarSignal {
 		returnGeometry: "false",
 	}).href;
 	if (source.id === "floridagio-cadastral") {
-		const address = feature.PHY_ADDR1?.trim();
+		const raw = feature.PHY_ADDR1?.trim();
+		if (!raw || !/^\d{1,6}\s+(?:\p{L}|\d+(?:st|nd|rd|th)\b)/iu.test(raw))
+			return;
+		const address = raw
+			.toLowerCase()
+			.replace(/\b\p{L}/gu, (letter) => letter.toUpperCase());
 		const parcel = feature.PARCEL_ID?.trim();
 		const county = cadastralCountyFips.get(String(feature.CO_NO));
-		const title = address
-			? `Land sale at ${address}`
-			: `Land sale, parcel ${parcel || feature.OBJECTID}`;
 		return {
 			external_id: String(feature.OBJECTID),
-			title,
+			title: `Land sale at ${address}`,
 			source_url: sourceUrl,
 			category: "land_sale",
 			stage: "land_sold",
 			...(county ? { county } : {}),
 			...(parcel ? { parcel_id: parcel } : {}),
-			...(address ? { location_text: address } : {}),
+			location_text: address,
 			...(feature.PHY_CITY ? { city: feature.PHY_CITY } : {}),
 			...(feature.PHY_ZIPCD != null ? { zip: String(feature.PHY_ZIPCD) } : {}),
 		};
@@ -218,12 +223,11 @@ async function cadastralSales(
 		try {
 			for (let page = 0; page < pagesPerCounty; page++) {
 				const rows = await readPage(source, http, filter, page * size, size);
-				const sales = rows.filter((row) => uses.has(Number(row.DOR_UC)));
-				signals.push(
-					...sales
-						.slice(0, cap_records - signals.length)
-						.map((row) => signalFor(row, source)),
-				);
+				const sales = rows
+					.filter((row) => uses.has(Number(row.DOR_UC)))
+					.map((row) => signalFor(row, source))
+					.filter((signal) => signal !== undefined);
+				signals.push(...sales.slice(0, cap_records - signals.length));
 				if (signals.length === cap_records) {
 					truncated = true;
 					break scan;
@@ -286,8 +290,10 @@ export function readArcgisSource(
 				page.resultOffset,
 				page.resultRecordCount,
 			);
-			for (const row of rows.slice(0, page.resultRecordCount))
-				signals.push(signalFor(row, source));
+			for (const row of rows.slice(0, page.resultRecordCount)) {
+				const signal = signalFor(row, source);
+				if (signal) signals.push(signal);
+			}
 		}
 		return {
 			status: "ok",

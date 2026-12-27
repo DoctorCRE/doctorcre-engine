@@ -829,7 +829,7 @@ export const playLabels: Record<LeadPlayCategory, string> = {
   expansion: "Additional Location & Expansion",
   relocating: "Relocating Doctors",
   transition: "Practice Transitions & Exits",
-  unclassified: "Solo & General Reservoir",
+  unclassified: "Solo and general",
 };
 export const verticalLabels: Record<LeadVertical, string> = {
   dental: "Dental",
@@ -859,7 +859,7 @@ export const emailLabels: Record<EmailCheckStatus, string> = {
 export function verifierLabel(verifier: EmailVerifierSummary | null | undefined) {
   switch (verifier?.provider) {
     case "local-mx":
-      return "Local mail-server check";
+      return "Email not confirmed";
     case "millionverifier":
       return "Paid check: MillionVerifier";
     case "neverbounce":
@@ -869,6 +869,21 @@ export function verifierLabel(verifier: EmailVerifierSummary | null | undefined)
     default:
       return verifier?.last_checked_at ? "Email check provider unavailable" : "No email checks recorded.";
   }
+}
+
+export const sourceDetails = new Map([
+  ["nppes-weekly", { name: "Weekly NPPES", cadence: "Weekly" }],
+  ["costar-lease-csv", { name: "CoStar Lease CSV", cadence: "Drop-in" }],
+  ["pecos-quarterly", { name: "Medicare Enrollment", cadence: "Quarterly" }],
+  ["sunbiz-fl-daily", { name: "Sunbiz Formations", cadence: "Daily" }],
+  ["fl-doh-licensure", { name: "Florida Licensure", cadence: "Drop-in" }],
+  ["practice-website", { name: "Practice Website Check", cadence: "Daily" }],
+]);
+
+export const leaseMonth = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+const day = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric" });
+export function leadDay(value: string) {
+  return day.format(new Date(value.length === 10 ? `${value}T12:00:00Z` : value));
 }
 
 const centralDateTime = new Intl.DateTimeFormat("en-US", {

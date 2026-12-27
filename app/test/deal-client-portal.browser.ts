@@ -1207,7 +1207,10 @@ test("the Client portal tab mounts every section and publishes the exact reviewe
   const toursRegion = page.getByRole("region", { name: "Client tours" });
   await toursRegion.getByText("No planned tours.", { exact: true }).waitFor();
   await page.getByLabel("Send client message").waitFor();
-  const review = page.getByRole("region", { name: "Review imported website" });
+  const review = page.getByRole("region", { name: "Review website" });
+  await review
+    .getByText("Check this against the current website, then publish.", { exact: true })
+    .waitFor({ timeout: 4000 });
   const requestLabel = page.locator("partner-portal-requests article h3");
   await requestLabel.waitFor();
   assert.equal(await requestLabel.textContent(), portalLabel);
@@ -1224,6 +1227,13 @@ test("the Client portal tab mounts every section and publishes the exact reviewe
   await review.getByRole("button", { name: "Confirm match and publish", exact: true }).click();
   await review.getByRole("status").getByText("Website published in the client portal.").waitFor();
   assert.deepEqual(parityApprovals, [{ decision: "matches" }]);
+});
+
+test("a website ready for its first publication uses plain review and publish copy", async (t) => {
+  const { page } = await openPortal(t, { websiteParity: true, url: null });
+  const review = page.getByRole("region", { name: "Review website" });
+  await review.getByText("Check the website, then publish it.", { exact: true }).waitFor({ timeout: 4000 });
+  await review.getByRole("button", { name: "Publish website", exact: true }).waitFor({ timeout: 4000 });
 });
 
 test("S03 the partner sees paused and overdue reminders, both signers' replies, and files a confirmed file separately", async (t) => {

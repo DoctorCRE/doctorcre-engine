@@ -43,7 +43,7 @@ export async function campaignScorecard(
 		with approved as (
 			select e.id, e.sequence_id, e.approved_at, e.stopped_at, e.status,
 				coalesce(c.play_category, 'unclassified') as play_category,
-				coalesce(c.vertical, 'other') as vertical, coalesce(c.county, 'unclassified') as county,
+				coalesce(c.vertical, 'other') as vertical, coalesce(initcap(c.county), 'unclassified') as county,
 				r.party_id as promoted_party_id, r.lead_client_id
 			from lead_sequence_enrollment e
 			left join candidate c on c.id = e.candidate_id

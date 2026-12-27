@@ -260,7 +260,7 @@ export async function mountTerritoryMap(
       precision = doc.createElement("small"),
       leads = doc.createElement("div");
     const actionCount = actionTotal(item);
-    const action = actionCount > 0 ? ` · ${actionCount} need action` : "";
+    const action = actionCount > 0 ? ` · ${actionCount} ${actionCount === 1 ? "needs" : "need"} action` : "";
     count.textContent = `${members.length} ${members.length === 1 ? "lead" : "leads"} · ${names.join(" · ")}${action}`;
     precision.textContent = "Market area only";
     const shown = members.slice(0, 3).map(describeLead).join(" · ");
@@ -580,8 +580,8 @@ export async function mountTerritoryMap(
       const name =
         new Set(cluster.features.map((feature) => feature.id)).size > 1 && map.getZoom() < 11
           ? `Zoom to markets · ${title}`
-          : `${title} leads`;
-      item.button.setAttribute("aria-label", `${name} · ${actionCount} need action`);
+          : `${title} ${volume === 1 ? "lead" : "leads"}`;
+      item.button.setAttribute("aria-label", `${name} · ${actionCount} ${actionCount === 1 ? "needs" : "need"} action`);
       const leadIds = cluster.features.flatMap((feature) => feature.properties.leadIds);
       item.button.dataset.leadIds = JSON.stringify(leadIds);
       item.button.setAttribute("aria-pressed", String(leadIds.includes(selected)));

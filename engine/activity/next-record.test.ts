@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { after, before, mock, test } from "node:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
@@ -520,6 +521,172 @@ for (const { number, separator, marker } of [
 		);
 	});
 }
+
+function studioReport(
+	id: string,
+	contact: string,
+	practice = "EXAMPLE REPORT LLC",
+) {
+	const sender = "reports@example.test";
+	const body = `Example Lead Report ${practice} Dental · EXAMPLE CITY, FL Contact: ${contact} No Google Listing Identified: example`;
+	const lead = execFileSync(
+		"python3",
+		[
+			"-B",
+			"-c",
+			`import json, sys
+from studio.mail.intake import lead_notice
+print(json.dumps(lead_notice(sys.argv[1], sys.argv[2], {"name": "Contact"})))`,
+			body,
+			sender,
+		],
+		{ encoding: "utf8" },
+	);
+	return intake(mail(`${id}@example.test`, { sender, body }, JSON.parse(lead)));
+}
+
+for (const [slot, contact, email, phone] of [
+	["email", "— · report-only@example.test", "report-only@example.test", null],
+	["phone", "(202) 555-0121", null, "+12025550121"],
+	[
+		"both",
+		"202-555-0122 · both@example.test",
+		"both@example.test",
+		"+12025550122",
+	],
+]) {
+	test(`Studio keeps contact details before flattened report commentary (${slot})`, async () => {
+		const result = await studioReport(
+			`report-${slot}`,
+			`AVERY SAMPLE · ${contact}`,
+		);
+		assert.equal(result.status, 201);
+		await assertRows(
+			1,
+			`select from party p left join party_email e on e.party_id = p.id
+			left join party_phone ph on ph.party_id = p.id where p.id = $1
+			and e.address::text is not distinct from $2 and ph.number::text is not distinct from $3`,
+			result.body.party_id,
+			email,
+			phone,
+		);
+	});
+}
+
+test("resent reports without channels share a lead only for the same name and practice", async () => {
+	const [first, resent] = await Promise.all([
+		studioReport("original", "SAMPLE TERRY M · —"),
+		studioReport("resent", "Terry M. Sample · —", "Example Report LLC"),
+	]);
+	assert.deepEqual([first.status, resent.status].sort(), [200, 201]);
+	assert.equal(first.body.party_id, resent.body.party_id);
+	await assertRows(
+		2,
+		"select from lead_email_source where party_id = $1",
+		first.body.party_id,
+	);
+	const other = await studioReport(
+		"other-practice",
+		"SAMPLE TERRY M · —",
+		"OTHER EXAMPLE LLC",
+	);
+	assert.equal(other.status, 201);
+	assert.notEqual(first.body.party_id, other.body.party_id);
+});
+
+for (const [raw, name] of [
+	["MARY ANN B SAMPLE", "Mary Ann B Sample"],
+	["KEVIN DO", "Kevin Do"],
+] as const) {
+	test(`report intake keeps the surname in ${raw}`, async () => {
+		const result = await studioReport(`surname-${raw.length}`, `${raw} · —`);
+		assert.equal(result.status, 201);
+		await assertRows(
+			1,
+			"select from party where id = $1 and name = $2",
+			result.body.party_id,
+			name,
+		);
+	});
+}
+
+test("a structured report preserves the practice, city and known specialty outside the quote", async () => {
+	await db.query(
+		"begin; set local engine.job = 'old_system'; insert into specialty (slug,label) values ('psychiatry', 'Psychiatry'); commit",
+	);
+	const name = "EXAMPLE JANE M";
+	const evidence = `Contact: ${name} · — · report-person@example.test`;
+	const request = notice("structured-report", {
+		kind: "person",
+		name,
+		email: "report-person@example.test",
+	});
+	request.email.body = [
+		"Example Lead Report · 1 Needs Space",
+		"EXAMPLE PRACTICE LLCNEEDS SPACESeeking an office.",
+		"Psychiatr, Wellness · EXAMPLE CITY, FL",
+		evidence,
+	].join("\n");
+	const result = await intake({ ...request, evidence });
+	assert.equal(result.status, 201);
+	await assertRows(
+		1,
+		`select from party p join party_company pc on pc.person_id = p.id
+		join party company on company.id = pc.company_id join party_specialty ps on ps.person_id = p.id
+		where p.id = $1 and p.name = 'Jane M. Example' and p.city = 'Example City'
+		and company.name = 'Example Practice LLC' and ps.specialty = 'psychiatry'`,
+		result.body.party_id,
+	);
+});
+
+test("a lead report uses corroborating name order and reuses the practice without treating a suite as a city", async () => {
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (kind, name) values ('company', 'Example Place LLC');
+		commit`);
+	const request = notice("name-order", {
+		kind: "person",
+		name: "EXAMPLE ALEX",
+		email: undefined,
+	});
+	const evidence = "Contact: EXAMPLE ALEX · —";
+	request.email.body = `Example Lead Report EXAMPLE PLACE LLCEXPANDING Unlisted · SUITE C, FL ${evidence} Alex Example is opening a clinic.`;
+	const result = await intake({ ...request, evidence });
+	assert.equal(result.status, 201);
+	await assertRows(
+		1,
+		`select from party p join party_company pc on pc.person_id = p.id
+		join party company on company.id = pc.company_id
+		where p.id = $1 and p.name = 'Alex Example' and p.city is null and company.name = 'Example Place LLC'`,
+		result.body.party_id,
+	);
+	await assertRows(
+		1,
+		"select from party where lower(name) = 'example place llc'",
+	);
+});
+
+test("a flattened lead report can identify a contact by practice without direct contact details", async () => {
+	const migration = await readSchema("allow-structured-lead-reports.sql");
+	await db.query(migration);
+	await db.query(migration);
+	const activity = randomUUID();
+	await copiedNotice(
+		activity,
+		"practice-source@example.test",
+		"Example Lead Report EXAMPLE HEALTH LLC Unlisted Specialty · EXAMPLE TOWN, FL Contact: AVERY SAMPLE · — No Google Listing",
+		"Contact",
+	);
+	const { body } = await reconcile(activity);
+	assert.ok(body.party_id);
+	await assertRows(
+		1,
+		`select from party p join party_company pc on pc.person_id = p.id
+		join party company on company.id = pc.company_id
+		where p.id = $1 and p.name = 'Avery Sample' and p.city = 'Example Town'
+		and company.name = 'Example Health LLC' and not exists(select from party_specialty where person_id = p.id)`,
+		body.party_id,
+	);
+});
 
 test("reconciliation moves a copied one-line notice with default labels", async () => {
 	const activity_id = id(88);
@@ -1267,6 +1434,11 @@ test("the database requires a prospect name and valid contact facts on a lead so
 			{ name: "Example Clinic" },
 			{ name: "Example Clinic", email: "invalid", phone: "123" },
 			{ name: "Example Clinic", street_address: "42 Example Way" },
+			{
+				name: "Example Person",
+				practice: "Example Clinic",
+				city: "Example City",
+			},
 		]) {
 			await assert.rejects(
 				db.query(

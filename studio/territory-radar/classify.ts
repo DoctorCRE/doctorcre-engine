@@ -10,7 +10,7 @@ const categories: readonly [RadarCategory, number, RegExp][] = [
 	[
 		"medical",
 		30,
-		/\b(?:medical|clinic|hospital|surgery center|surgical|ambulatory|urgent care|dental|dentist|physicians?|health ?care|emergency department|freestanding emergency|certificate of need)\b/i,
+		/\b(?:medical|clinics?|hospitals?|surgery center|surgical|ambulatory|urgent care|dental|dentists?|dialysis|physicians?|health ?care|emergency department|freestanding emergency)\b/i,
 	],
 	["mixed_use", 15, /\bmixed[- ]use\b/i],
 	[
@@ -73,6 +73,8 @@ const stages: readonly [RadarStage, RegExp][] = [
 
 const rumor =
 	/\b(?:rumors?|rumored|reportedly|sources say|could be coming|might be|speculation)\b/i;
+const municipalNotice =
+	/\b(?:(?:certificate of need|permits?|licenses?)\s+for\s+(?:an?\s+)?(?:dumpsters?|solid[- ]waste|alcohol|liquor|noise|signs?)|(?:dumpster|solid[- ]waste|alcohol(?:ic beverage)?|liquor|noise|sign)\s+(?:service|franchise|permits?|licenses?))\b/i;
 const tierBase = { 1: 40, 2: 35, 3: 25, 4: 15, 5: 10 };
 
 function largeSite(text: string) {
@@ -114,10 +116,12 @@ export function classifySignal({
 	const text = `${title} ${summary}`;
 	const preferredCategory =
 		source.adapter === "shpda-http" ? "medical" : recordedCategory;
-	const [category, weight] = categories.find(([name, , pattern]) =>
-		preferredCategory === undefined
-			? pattern.test(text)
-			: name === preferredCategory,
+	const [category, weight] = categories.find(
+		([name, , pattern]) =>
+			(name !== "medical" || !municipalNotice.test(title)) &&
+			(preferredCategory === undefined
+				? pattern.test(text)
+				: name === preferredCategory),
 	) ?? ["other", 0];
 	const confidence =
 		source.default_confidence !== "official" && rumor.test(text)

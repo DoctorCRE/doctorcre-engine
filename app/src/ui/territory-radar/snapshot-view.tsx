@@ -274,12 +274,18 @@ function Paper({
               <h4 id={`radar-dispatch-${dispatch.corridor}`} className="radar-headline">
                 {dispatch.headline}
               </h4>
-              <p className="radar-writeup">{dispatch.writeup}</p>
+              {edition.composed_by === "fallback" ? (
+                <ul className="radar-writeup">
+                  {dispatch.writeup.split("\n").map((title) => (
+                    <li key={title}>{title}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="radar-writeup">{dispatch.writeup}</p>
+              )}
               <StoryMatches sources={dispatch.sources} />
               <details className="radar-dispatch-sources">
-                <summary>
-                  {dispatch.sources.length} {dispatch.sources.length === 1 ? "signal" : "signals"} in this dispatch
-                </summary>
+                <summary>Sources</summary>
                 <ul aria-label="Signals in this dispatch">
                   {dispatch.sources.map((card) => (
                     <li key={card.item_id}>
@@ -434,9 +440,7 @@ export function SnapshotView({
         <p className="radar-masthead-title">{edition?.masthead ?? "Weekly Edition"}</p>
         <h2 id="radar-masthead-week">{archived ? formatWeekOfYear(data.week_of) : formatWeekOf(data.week_of)}</h2>
         <p className="radar-muted">
-          {counts.stories} {counts.stories === 1 ? "story" : "stories"} · {counts.stage_changes} moved stage
-          {edition &&
-            (edition.composed_by === "editorial" ? " · Edited by Doc" : " · Laid out from this week's signals")}
+          {counts.stories} {counts.stories === 1 ? "story" : "stories"}
         </p>
         {archived && (
           <button type="button" className="v2-btn v2-btn--ghost" onClick={onLatest}>

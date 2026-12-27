@@ -142,6 +142,7 @@ test("a worked profile without a prospect shows its current practice and Board s
 	assert.partialDeepStrictEqual(profile, {
 		candidate_id: null,
 		name: "Example Worked",
+		provenance: { source: "Public records" },
 		practice_name: "Example Current Practice",
 		specialty: "Example Dentistry",
 		vertical: "other",
@@ -545,7 +546,7 @@ test("partner hub imports CoStar, filters candidates, logs visits, and follows t
 	);
 	assert.deepEqual(fromCandidate, fromParty);
 	assert.equal(fromParty.party_id, first.party_id);
-	assert.equal(fromParty.provenance.source, "costar-lease-csv");
+	assert.equal(fromParty.provenance.source, "CoStar lease-event CSV");
 	assert.equal(fromParty.estimated_lease_on, "2028-05-01");
 	assert.equal("can_convert" in fromParty, false);
 	assert.partialDeepStrictEqual(
@@ -579,7 +580,27 @@ test("partner hub imports CoStar, filters candidates, logs visits, and follows t
 		).rows,
 		[{ stage: "new", owner_user_id: owner }],
 	);
-	await expectJson(await partner("/sources"));
+});
+
+test("Sources shows the latest Territory Radar collection", async (t) => {
+	const { db, partner } = await setup(t);
+	await db.query(`
+		insert into territory_radar_run (run_key, collector_version, started_at, finished_at, request_hash, items_received)
+		select gen_random_uuid(), 'example', '2026-12-01Z', at, repeat('a', 64), n
+		from (values ('2026-12-20Z'::timestamptz, 3), ('2026-12-19Z', 5)) runs(at, n)
+	`);
+	const health = await expectJson<{ sources: { id: string }[] }>(
+		await partner("/sources"),
+	);
+	assert.partialDeepStrictEqual(
+		health.sources.find(({ id }) => id === "territory-radar"),
+		{
+			enabled: true,
+			last_status: "ok",
+			items_last_run: 3,
+			last_ok_at: "2026-12-20T00:00:00Z",
+		},
+	);
 });
 
 test("outreach approves eligible copy, gates jobs, promotes replies and pauses on two bounces", async (t) => {

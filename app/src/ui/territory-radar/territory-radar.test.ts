@@ -348,7 +348,7 @@ test("Weekly Edition opens by default as a newspaper with every section and one 
   assert.equal($("#radar-tab-all")?.getAttribute("aria-selected"), "false");
   assert.equal(text(".radar-masthead-title"), "Gulf Coast Development Dispatch");
   assert.equal(text(".radar-masthead h2"), "Week of Dec 7");
-  assert.equal(text(".radar-masthead .radar-muted"), "7 stories · 2 moved stage · Edited by Doc");
+  assert.equal(text(".radar-masthead .radar-muted"), "7 stories");
   assert.match(text(".radar-editors-note"), /^Editor's NoteSurgery suites and a waterfront pad/);
 
   const lead = $('[aria-labelledby="radar-lead-heading"] .radar-lead');
@@ -426,7 +426,7 @@ test("Weekly Edition opens by default as a newspaper with every section and one 
   assert.equal(text(".radar-dispatch .radar-writeup"), "Bayfront Commons leads a steady week of filings.");
   const sources = $(".radar-dispatch details.radar-dispatch-sources");
   assert.equal(sources?.hasAttribute("open"), false, "the dispatch's source list waits behind a disclosure");
-  assert.equal(sources?.querySelector("summary")?.textContent, "1 signal in this dispatch");
+  assert.equal(sources?.querySelector("summary")?.textContent, "Sources");
   assert.ok(sources?.querySelector(`[data-signal-id="${SIGNAL_B}"]`));
   assert.ok(buttonNamed("View all in All Signals", ".radar-dispatch")?.closest("details") === null);
 
@@ -439,11 +439,11 @@ test("Weekly Edition opens by default as a newspaper with every section and one 
   assert.ok(signal(SIGNAL_C));
 
   const pill = $(".radar-freshness-pill");
-  assert.match(pill?.textContent ?? "", /^52\/54 sources healthy · 2 failed · Sun 8:14\sPM$/);
+  assert.equal(pill?.textContent, "2 sources missed this week");
   assert.equal(pill?.getAttribute("data-status"), "warn");
   pill?.click();
   await settle(2);
-  assert.match(text("#radar-freshness-note"), /healthy source still publish normally/);
+  assert.equal($("#radar-freshness-note"), null);
   assert.equal(host.querySelectorAll("[style]").length, 0);
 });
 
@@ -595,7 +595,7 @@ test("a dated link opens that exact paper after a later issue exists, quiet and 
   const { calls } = open(t, "/territory-radar?week=2026-11-30", archivedEditions);
   await settle();
   assert.equal(text(".radar-masthead h2"), "Week of Nov 30, 2026");
-  assert.equal(text(".radar-masthead .radar-muted"), "0 stories · 0 moved stage · Laid out from this week's signals");
+  assert.equal(text(".radar-masthead .radar-muted"), "0 stories");
   assert.match(text(".radar-paper"), /Quiet week — no new signals/);
   assert.deepEqual(
     calls.filter(({ path }) => path.includes("/snapshot")).map(({ path }) => path),
@@ -1016,6 +1016,7 @@ test("the snapshot's missed harvest, quiet week, first run and outage states sta
   );
   assert.ok(signal(SIGNAL_A), "healthy signals stay visible");
   assert.match(text(".radar-freshness-pill"), /Sunday harvest missed/);
+  assert.equal($("button.radar-freshness-pill")?.hasAttribute("disabled"), true, "there is no source list to open");
   assert.equal(missed.calls.length, 2);
 
   open(
@@ -1296,7 +1297,26 @@ test("pressing '/' in All Signals focuses the search field instead of opening th
 });
 
 test("phone layout keeps freshness pill outside the clipped tabbar and enforces 44px touch targets for pill and sheet links", async (t) => {
-  open(t, `/territory-radar?item=${SIGNAL_A}`, routes({}), true);
+  open(
+    t,
+    `/territory-radar?item=${SIGNAL_A}`,
+    routes({
+      snapshot: () =>
+        json(200, {
+          ...snapshot(),
+          source_issues: [
+            {
+              name: "Example County Agendas",
+              jurisdiction: "Example County",
+              last_status: "failed",
+              last_error_kind: "timeout",
+              last_ok_at: null,
+            },
+          ],
+        }),
+    }),
+    true,
+  );
   await settle();
 
   const tabs = $("#tabs");
@@ -1362,6 +1382,7 @@ test("All Signals and the reading pane show the match, competing reports and nat
         next_move: "research",
         constraints: [
           { kind: "place", text: "Example Market" },
+          { kind: "use", text: "behavioral" },
           { kind: "stage", text: "Permitted" },
         ],
       },
@@ -1402,19 +1423,35 @@ test("All Signals and the reading pane show the match, competing reports and nat
     t,
     `/territory-radar?view=all&item=${SIGNAL_D}`,
     routes({
-      feed: () => json(200, feed([{ ...item(SIGNAL_A), source_item_ids: [SIGNAL_D], live_matches: live }])),
+      feed: () =>
+        json(
+          200,
+          feed([
+            {
+              ...item(SIGNAL_A),
+              location_text: "Example Outpatient Clinic",
+              source_name: "example.test via Google News",
+              source_item_ids: [SIGNAL_D],
+              live_matches: live,
+            },
+          ]),
+        ),
     }),
   );
   await settle();
   assert.match(host.querySelector(".radar-rows summary")?.textContent ?? "", /2 possible matches/);
+  assert.match(
+    host.querySelector(".radar-rows .v2-row-meta")?.textContent ?? "",
+    /^Pensacola · Escambia · Medical · Example Outpatient Clinic · Dec \d+$/,
+  );
   const row = host.querySelector(".radar-rows li");
   const pane = host.querySelector(".radar-pane");
   for (const region of [row, pane]) {
     assert.ok(region);
     assert.match(region.textContent ?? "", /Competing reports.*Size/s);
-    assert.match(region.textContent ?? "", /Example Market.*Permitted/s);
+    assert.match(region.textContent ?? "", /Example Market · Behavioral health/);
     assert.match(region.textContent ?? "", /Published Dec 4, 2026.*Detected Dec 5, 2026/s);
-    assert.match(region.textContent ?? "", /Research the reported plans/);
+    assert.doesNotMatch(region.textContent ?? "", /Research the reported plans/);
     assert.match(region.textContent ?? "", /Visit the site/);
     assert.equal(region.querySelector('a[href^="/deals?deal="]')?.getAttribute("href"), `/deals?deal=${SIGNAL_B}`);
     assert.ok(region.querySelector(`a[href="/leads/${SIGNAL_C}"]`));
@@ -1451,11 +1488,9 @@ test("the freshness popover names each source without coverage and closes when t
   await settle(2);
   assert.deepEqual(
     [...document.querySelectorAll("#radar-freshness-note li")].map((item) => item.textContent),
-    [
-      "Example County Agendas (Example County): the site blocked the reader; last good read Dec 13, 2026",
-      "Sample City Permits (Sample City): not run in the last harvest; no good read yet",
-    ],
+    ["Example County Agendas: last read Dec 13", "Sample City Permits: no successful read yet"],
   );
+  assert.doesNotMatch(text("#radar-freshness-note"), /publish normally/);
   const switchTo = async (tab: "weeks" | "all") => {
     $(`#radar-tab-${tab}`)?.click();
     await settle(2);
@@ -1469,7 +1504,7 @@ test("the freshness popover names each source without coverage and closes when t
   await switchTo("all");
 });
 
-test("the source freshness pill accounts for enabled sources that have not run yet", async (t) => {
+test("the source freshness pill shows coverage gaps only", async (t) => {
   const withSources = (sources: RadarFeed["sources"]) =>
     routes({
       feed: () => json(200, { ...feed(), sources }),
@@ -1482,11 +1517,10 @@ test("the source freshness pill accounts for enabled sources that have not run y
   );
   await settle();
   const both = $(".radar-freshness-pill");
-  assert.match(both?.textContent ?? "", /^49\/61 sources healthy · 10 failed · 2 not run · Sun 8:14\sPM$/);
+  assert.equal(both?.textContent, "12 sources missed this week");
   assert.equal(both?.getAttribute("data-status"), "warn");
   both?.click();
   await settle(2);
-  assert.match(text("#radar-freshness-note"), /49 succeeded, 10 failed, and 2 have not run yet\./);
 
   open(
     t,
@@ -1495,11 +1529,10 @@ test("the source freshness pill accounts for enabled sources that have not run y
   );
   await settle();
   const oneUnrun = $(".radar-freshness-pill");
-  assert.match(oneUnrun?.textContent ?? "", /^60\/61 sources healthy · 1 not run · Sun 8:14\sPM$/);
+  assert.equal(oneUnrun?.textContent, "1 source missed this week");
   assert.equal(oneUnrun?.getAttribute("data-status"), "warn");
   oneUnrun?.click();
   await settle(2);
-  assert.match(text("#radar-freshness-note"), /60 succeeded, 0 failed, and 1 has not run yet\./);
 
   open(
     t,
@@ -1507,13 +1540,7 @@ test("the source freshness pill accounts for enabled sources that have not run y
     withSources({ enabled: 54, ok_last_run: 54, failed_last_run: 0, last_run_finished_at: "2026-12-07T02:14:00Z" }),
   );
   await settle();
-  const healthy = $(".radar-freshness-pill");
-  assert.match(healthy?.textContent ?? "", /^54\/54 sources healthy · Sun 8:14\sPM$/);
-  assert.equal(healthy?.getAttribute("data-status"), "ok");
-  healthy?.click();
-  await settle(2);
-  assert.match(text("#radar-freshness-note"), /54 succeeded and 0 failed in the last run\./);
-  assert.doesNotMatch(text("#radar-freshness-note"), /not run/);
+  assert.equal($(".radar-freshness-pill"), null);
 
   open(
     t,
@@ -1522,6 +1549,6 @@ test("the source freshness pill accounts for enabled sources that have not run y
   );
   await settle();
   const clamped = $(".radar-freshness-pill");
-  assert.match(clamped?.textContent ?? "", /^4\/5 sources healthy · 2 failed · Sun 8:14\sPM$/);
+  assert.equal(clamped?.textContent, "2 sources missed this week");
   assert.doesNotMatch(clamped?.textContent ?? "", /not run/);
 });

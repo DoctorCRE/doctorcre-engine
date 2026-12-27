@@ -14,6 +14,7 @@ import {
   type EnrollmentPreview,
   type EnrollmentSelection,
   type LeadClient,
+  leadDay,
   leadPlayCategorySchema,
   leadTime,
   playLabels,
@@ -69,7 +70,7 @@ function OutreachControl({
           type="button"
           onClick={() => save({ paused: true }, "Outbound paused.")}
         >
-          Pause All Outbound
+          Pause all emails
         </button>
         {paused && control && (
           <button
@@ -197,14 +198,6 @@ function SequenceEditor({
           className="lead-management-form"
           onSubmit={(event) => save(event, sequence)}
         >
-          <p className="lead-management-muted">
-            Personalization fields{" "}
-            <code>
-              {
-                "{{first_name}}, {{last_name}}, {{practice_name}}, {{city}}, {{partner_name}}, {{practice_signal}}, {{lease_timing}}, {{corridor_signal}}"
-              }
-            </code>
-          </p>
           {steps.map((step) => (
             <fieldset className="lead-management-form" key={step.id} disabled={busy}>
               <legend>Touch {step.step_order}</legend>
@@ -240,6 +233,14 @@ function SequenceEditor({
                   required
                 />
               </label>
+              <details className="lead-management-muted">
+                <summary>Insert a field</summary>
+                <code>
+                  {
+                    "{{first_name}}, {{last_name}}, {{practice_name}}, {{city}}, {{partner_name}}, {{practice_signal}}, {{lease_timing}}, {{corridor_signal}}"
+                  }
+                </code>
+              </details>
             </fieldset>
           ))}
           <button className="v2-btn v2-btn--secondary" type="submit" disabled={busy}>
@@ -303,7 +304,7 @@ function PreviewAudience({ preview, mode }: { preview: BatchPreview; mode: strin
           ))
         )}
         {" · "}
-        {preview.allowMxOnly ? "Includes local mail-server checked addresses" : "Verified email only"}
+        {preview.allowMxOnly ? "Includes emails we couldn't confirm" : "Verified email only"}
       </p>
       <p>
         {recipientCount} {recipientCount === 1 ? "recipient" : "recipients"} · {messageCount} personalized{" "}
@@ -565,7 +566,7 @@ function BatchWizard({
               disabled={busy}
               onChange={(event) => setAllowMxOverride(event.currentTarget.checked)}
             />{" "}
-            Include local mail-server checked addresses
+            Include emails we couldn't confirm
           </label>
           <button className="v2-btn v2-btn--primary" type="submit" disabled={busy}>
             {busy ? "Preparing preview…" : "Preview batch"}
@@ -586,7 +587,7 @@ type Queue = Awaited<ReturnType<LeadClient["outreachQueue"]>>;
 function SendQueue({ queue, counts, pending }: Queue) {
   return (
     <section className="lead-management-card lead-management-form">
-      <h3>Today’s staggered queue</h3>
+      <h3>Going out today</h3>
       <dl className="lead-management-metrics">
         <div>
           <dt>Sent</dt>
@@ -637,7 +638,7 @@ function EmptyQueue({ pending }: Pick<Queue, "pending">) {
       {pending && !pending.active_enrollments && <p>No active enrollments.</p>}
       {pending?.next && (
         <p>
-          {sendCount(pending.next.count)} scheduled next on {onDay(`${pending.next.on}T12:00:00Z`)}.
+          {sendCount(pending.next.count)} scheduled next on {leadDay(pending.next.on)}.
         </p>
       )}
       {pending?.held.map(({ count, reason }) => (
@@ -656,11 +657,8 @@ function EmptyQueue({ pending }: Pick<Queue, "pending">) {
 type Roster = LeadCampaignRostersV2["sequences"][number];
 type RosterPerson = Roster["people"][number];
 
-const centralDay = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric" });
-const onDay = (at: string) => centralDay.format(new Date(at));
-
 function rosterStage({ status, last_sent, next_send, stopped_at }: RosterPerson) {
-  const ended = (label: string) => (stopped_at ? `${label} · ${onDay(stopped_at)}` : label);
+  const ended = (label: string) => (stopped_at ? `${label} · ${leadDay(stopped_at)}` : label);
   switch (status) {
     case "replied":
       return ended("Replied");
@@ -669,13 +667,13 @@ function rosterStage({ status, last_sent, next_send, stopped_at }: RosterPerson)
     case "paused":
       return "Paused for a possible reply";
     case "completed":
-      return last_sent ? `Completed · Touch ${last_sent.step_order} sent ${onDay(last_sent.at)}` : "Completed";
+      return last_sent ? `Completed · Touch ${last_sent.step_order} sent ${leadDay(last_sent.at)}` : "Completed";
     case "active":
       return (
         [
-          last_sent && `Touch ${last_sent.step_order} sent · ${onDay(last_sent.at)}`,
+          last_sent && `Touch ${last_sent.step_order} sent · ${leadDay(last_sent.at)}`,
           next_send &&
-            `Touch ${next_send.step_order} ${next_send.hold_reason ? "held" : "scheduled"} · ${onDay(next_send.at)}`,
+            `Touch ${next_send.step_order} ${next_send.hold_reason ? "held" : "scheduled"} · ${leadDay(next_send.at)}`,
         ]
           .filter(Boolean)
           .join(" · ") || "Active"

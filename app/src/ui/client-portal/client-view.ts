@@ -187,11 +187,11 @@ export function clientViewNodes(view: ClientViewState) {
             ? el(
                 "ol",
                 { class: "deal-client-portal-list" },
-                ...messages.map(({ author, broker, body }) =>
+                ...messages.map(({ author, body }) =>
                   el(
                     "li",
                     {},
-                    el("p", {}, el("strong", {}, author), broker ? " · Broker" : ""),
+                    el("p", {}, el("strong", {}, author)),
                     el("p", { class: "deal-client-portal-message" }, body),
                   ),
                 ),

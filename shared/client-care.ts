@@ -118,7 +118,7 @@ export function careOf(facts: CareFacts): Care | null {
 }
 
 export type DraftNames = {
-	deal_name: string;
+	deal_name?: string;
 	partner: string | null;
 	anniversary_years: number | null;
 };
@@ -154,30 +154,29 @@ export const CARE_LABELS: Record<CarePrompt, string> = {
 };
 
 export function careDraft(prompt: CarePrompt, names: DraftNames): string {
-	const place = names.deal_name;
 	const lines: Record<CarePrompt, string[]> = {
 		move_in_questions: [
 			greeting,
 			"",
-			`Checking in as you get ready to move into ${place}.`,
+			"Checking in as you get ready to move into your new space.",
 			...bullets(MOVE_IN_QUESTIONS),
 		],
 		punch_list: [
 			greeting,
 			"",
-			`Now that you are in ${place}, is anything still open on this list?`,
+			"Now that you are in your new space, is anything still open on this list?",
 			...bullets(PUNCH_LIST),
 		],
 		check_in: [
 			greeting,
 			"",
-			`It has been about three months since you moved into ${place}. How is the space working for your practice?`,
+			"It has been about three months since you moved in. How is the space working for your practice?",
 			"Is there anything with the landlord or the building we can help with?",
 		],
 		testimonial: [
 			greeting,
 			"",
-			`It was a pleasure helping you find ${place}.`,
+			"It was a pleasure helping you find your new space.",
 			"Would you be willing to write a few sentences about working with us? We would only share it with your permission.",
 		],
 		referral: [
@@ -190,8 +189,8 @@ export function careDraft(prompt: CarePrompt, names: DraftNames): string {
 			greeting,
 			"",
 			names.anniversary_years === 1
-				? `It has been a year since we closed on ${place}. Congratulations!`
-				: `It has been ${names.anniversary_years ?? "a few"} years since we closed on ${place}. Congratulations!`,
+				? "It has been a year since you moved in. Congratulations!"
+				: `It has been ${names.anniversary_years ?? "a few"} years since you moved in. Congratulations!`,
 			"How is the space working for you? We are here whenever you need us.",
 		],
 	};

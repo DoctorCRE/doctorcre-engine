@@ -149,37 +149,55 @@ test("a contact hold or quiet period keeps the dates and offers no outreach", ()
 	}
 });
 
-test("drafts speak for the partner, name the place and never call DoctorCRE a brokerage", () => {
-	const prompts: CarePrompt[] = [
-		"move_in_questions",
-		"punch_list",
-		"check_in",
-		"testimonial",
-		"referral",
-		"anniversary_note",
-	];
-	for (const prompt of prompts) {
+test("drafts speak for the partner without echoing internal deal file names and never call DoctorCRE a brokerage", () => {
+	const internalName = "Example Practice - Relocation - Suite 200";
+	const expectedOpening: Record<CarePrompt, string> = {
+		move_in_questions:
+			"Checking in as you get ready to move into your new space.",
+		punch_list:
+			"Now that you are in your new space, is anything still open on this list?",
+		check_in:
+			"It has been about three months since you moved in. How is the space working for your practice?",
+		testimonial: "It was a pleasure helping you find your new space.",
+		referral:
+			"If you know another practice owner thinking about space, we would be glad to help them the same way.",
+		anniversary_note:
+			"It has been 2 years since you moved in. Congratulations!",
+	};
+	for (const [prompt, opening] of Object.entries(expectedOpening) as [
+		CarePrompt,
+		string,
+	][]) {
 		const text = careDraft(prompt, {
-			deal_name: "Example Suite 200",
+			deal_name: internalName,
 			partner: "Dell",
 			anniversary_years: 2,
 		});
 		assert.match(text, /^Hi,\n/);
 		assert.match(text, /\nThanks,\nDell$/);
 		assert.doesNotMatch(text, /brokerage|DoctorCRE/i);
-		if (prompt !== "referral") assert.match(text, /Example Suite 200/);
+		assert.ok(!text.includes(internalName), `${prompt} echoed deal_name`);
+		assert.ok(text.includes(opening), `${prompt} opening mismatch: ${text}`);
 	}
 	assert.match(
 		careDraft("anniversary_note", {
-			deal_name: "Example Suite 200",
+			deal_name: internalName,
 			partner: null,
 			anniversary_years: 1,
 		}),
-		/It has been a year since[\s\S]*\nThanks$/,
+		/It has been a year since you moved in\. Congratulations![\s\S]*\nThanks$/,
+	);
+	assert.match(
+		careDraft("anniversary_note", {
+			deal_name: internalName,
+			partner: null,
+			anniversary_years: null,
+		}),
+		/It has been a few years since you moved in\. Congratulations!/,
 	);
 	assert.match(
 		careDraft("punch_list", {
-			deal_name: "Example Suite",
+			deal_name: internalName,
 			partner: null,
 			anniversary_years: null,
 		}),
@@ -207,6 +225,9 @@ const ids = {
 	waived: fixed(19),
 	member: fixed(20),
 	skipped: fixed(21),
+	lrf: fixed(22),
+	loanReferral: fixed(23),
+	otherRealEstate: fixed(24),
 };
 const path = "closing-anniversaries/care";
 
@@ -218,7 +239,7 @@ before(async () => {
 		insert into role values ('client', 'Client');
 		insert into how_found values ('referral', 'Referral');
 		insert into phase values ('closed', 'Closed'), ('invoiced', 'Invoiced');
-		insert into deal_kind values ('lease', 'Lease'), ('purchase', 'Purchase') on conflict do nothing;
+		insert into deal_kind values ('lease', 'Lease'), ('purchase', 'Purchase'), ('other', 'Other') on conflict do nothing;
 		insert into todo (key, completion_mode) values
 			('move_in', 'partner_checked'), ('check_in_90_day', 'partner_checked') on conflict do nothing;
 		insert into party (id, name, kind) values ('${joe}', 'Example Joe', 'person');
@@ -246,7 +267,10 @@ before(async () => {
 			('${ids.purchase}', 'Example Purchase Building', 'purchase', '${joe}'),
 			('${ids.waived}', 'Example Waived Suite', 'lease', '${joe}'),
 			('${ids.member}', 'Example Member Suite', 'lease', '${joe}'),
-			('${ids.skipped}', 'Example Skipped Check-in Suite', 'lease', '${joe}');
+			('${ids.skipped}', 'Example Skipped Check-in Suite', 'lease', '${joe}'),
+			('${ids.lrf}', 'Example Clinic - Refinance - Example Bank - LRF', 'other', '${joe}'),
+			('${ids.loanReferral}', 'Example Clinic - Loan Referral Fee', 'other', '${joe}'),
+			('${ids.otherRealEstate}', 'Example Other Building Redevelopment', 'other', '${joe}');
 		insert into deal_party (deal_id, party_id, role) select id,
 			case id when '${ids.held}' then '${heldClinic}'::uuid
 				when '${ids.quiet}' then '${quietClinic}'::uuid
@@ -257,7 +281,7 @@ before(async () => {
 			from deal;
 		insert into deal_todo_progress (deal_id, todo_key, completed_at)
 			select id, 'move_in', timestamptz '2025-04-01 12:00 America/Chicago' from deal
-			where id <> all(array['${ids.forecast}', '${ids.purchase}']::uuid[]);
+			where id <> all(array['${ids.forecast}', '${ids.purchase}', '${ids.lrf}', '${ids.loanReferral}', '${ids.otherRealEstate}']::uuid[]);
 		update deal_todo_progress set skip_reason = 'Example move-in waived'
 			where deal_id = '${ids.waived}';
 		insert into deal_todo_progress (deal_id, todo_key, completed_at) values
@@ -374,6 +398,7 @@ test("care adds the anniversary note for any won deal in the window unless its c
 			.sort(),
 		[
 			"Example Forecast Suite",
+			"Example Other Building Redevelopment",
 			"Example Purchase Building",
 			"Example Recorded Suite",
 			"Example Target Suite",
@@ -383,7 +408,7 @@ test("care adds the anniversary note for any won deal in the window unless its c
 			.sort(),
 	);
 	const shown = new Set(rows.map((row: { deal_id: string }) => row.deal_id));
-	for (const id of [ids.lost, ids.done, ids.skipped])
+	for (const id of [ids.lost, ids.done, ids.skipped, ids.lrf, ids.loanReferral])
 		assert.ok(!shown.has(id), id);
 });
 

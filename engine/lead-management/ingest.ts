@@ -83,9 +83,16 @@ export function radarSources(tx: Transaction<DB>, enabledOnly: boolean) {
 		last_ok_at: string | null;
 		items_last_run: number;
 	}>`
-		select id, name, adapter, enabled, cadence, last_run_id,
-			${leadRadarSourceStatus} as last_status, last_ok_at, items_last_run
+		select source.id, name, adapter, enabled or radar.id is not null as enabled, cadence,
+			coalesce(radar.id, last_run_id) as last_run_id,
+			case when radar.id is not null then 'ok' else ${leadRadarSourceStatus} end as last_status,
+			coalesce(radar.finished_at, last_ok_at) as last_ok_at,
+			coalesce(radar.items_received, items_last_run) as items_last_run
 		from lead_radar_source source
+		left join (
+			select id, finished_at, items_received from territory_radar_run
+			order by finished_at desc, id desc limit 1
+		) radar on source.id = 'territory-radar'
 		where ${enabledOnly ? sql`enabled` : sql`true`} order by id limit 100
 	`
 		.execute(tx)

@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import type { OpportunityOutcome } from "../../../../shared/opportunities.ts";
-import { createOpportunityClient, type OpportunityClient, useLeadRead } from "./client.ts";
+import { createOpportunityClient, leadDay, type OpportunityClient, useLeadRead } from "./client.ts";
 
 const defaultClient = createOpportunityClient();
 const labels = {
@@ -13,10 +13,10 @@ const labels = {
 } as const;
 const currency = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
 
-function recordedSourceLabel(item: OpportunityOutcome, prefix = "") {
+function recordedSourceLabel(item: OpportunityOutcome) {
   if (item.origins.length || !item.recorded_sources.length) return undefined;
   const sources = item.recorded_sources.map(({ label, detail }) => (detail ? `${label} (${detail})` : label));
-  return `${prefix}Recorded source: ${sources.join(", ")}`;
+  return `Recorded source: ${sources.join(", ")}`;
 }
 
 function Lesson({
@@ -89,7 +89,6 @@ function Results({ client, from, through }: { client: OpportunityClient; from: s
       </p>
     );
   const { counts, received_cents, items, trial } = state.data;
-  const gaps = items.filter((item) => item.origins.length !== 1);
   return (
     <>
       <dl className="lead-opportunity-facts">
@@ -114,10 +113,12 @@ function Results({ client, from, through }: { client: OpportunityClient; from: s
             {trial.consultation.delivered} delivered · {trial.consultation.replies} replies
           </dd>
         </div>
-        <div>
-          <dt>Arm unknown</dt>
-          <dd>{trial.unknown_replies} responses</dd>
-        </div>
+        {trial.unknown_replies > 0 && (
+          <div>
+            <dt>Unassigned replies</dt>
+            <dd>{trial.unknown_replies}</dd>
+          </div>
+        )}
       </dl>
       {items.length ? (
         <ul>
@@ -125,8 +126,20 @@ function Results({ client, from, through }: { client: OpportunityClient; from: s
             const origin = item.origins.length === 1 ? item.origins[0] : undefined;
             return (
               <li key={`${item.kind}:${item.id}`}>
-                <a href={item.href}>{item.name}</a> · {labels[item.kind]} · {item.on} ·{" "}
-                {origin?.introducer ?? origin?.label ?? recordedSourceLabel(item) ?? "Unknown"}
+                <a href={item.href}>{item.name}</a> · {labels[item.kind]} · {leadDay(item.on)} ·{" "}
+                {item.origins.length > 1 ? (
+                  <>
+                    Competing origins
+                    {item.origins.map((source) => (
+                      <span key={source.id}>
+                        {" "}
+                        · <a href={source.href}>{source.introducer ?? source.label}</a>
+                      </span>
+                    ))}
+                  </>
+                ) : (
+                  (origin?.introducer ?? origin?.label ?? recordedSourceLabel(item) ?? "Source unknown")
+                )}
                 {origin && (
                   <>
                     {" "}
@@ -151,32 +164,6 @@ function Results({ client, from, through }: { client: OpportunityClient; from: s
         <p>No recorded results for these dates.</p>
       )}
       {lesson && <Lesson key={lesson.id} client={client} item={lesson} from={from} through={through} />}
-      <details>
-        <summary>Missing data · {gaps.length}</summary>
-        {gaps.length ? (
-          <ul>
-            {gaps.map((item) => (
-              <li key={`${item.kind}:${item.id}`}>
-                <a href={item.href}>{item.name}</a> · {labels[item.kind]} ·{" "}
-                {item.origins.length
-                  ? "Competing origins"
-                  : (recordedSourceLabel(item, "No dated origin · ") ?? "Origin unknown")}
-                {item.origins.length > 0 && (
-                  <ul>
-                    {item.origins.map((origin) => (
-                      <li key={origin.id}>
-                        <a href={origin.href}>{origin.introducer ?? origin.label}</a>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p>No missing origins in this period.</p>
-        )}
-      </details>
     </>
   );
 }

@@ -394,7 +394,7 @@ function OpportunityDetails({ client, id, held }: { client: OpportunityClient; i
           </ul>
         </section>
       )}
-      {!!practice.research.length && <p>To verify: {practice.research.join(", ")}.</p>}
+      {!!practice.research.length && <p>Missing: {practice.research.join(", ")}.</p>}
       <section>
         <h4>Warm paths</h4>
         {warm_paths.length ? (
@@ -427,7 +427,7 @@ function OpportunityDetails({ client, id, held }: { client: OpportunityClient; i
       </section>
       {!contactHeld && <ReviewActivity client={client} id={id} sources={review_sources} refresh={refresh} />}
       {researchOnly ? (
-        <p>Research only.</p>
+        <p>Do not contact yet.</p>
       ) : (
         <>
           {practice.suggestion && (

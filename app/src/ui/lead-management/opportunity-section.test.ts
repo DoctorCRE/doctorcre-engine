@@ -143,7 +143,8 @@ function checkCitation([kind, insight, id, href]: (typeof citations)[number]) {
     assert.equal(row.textContent.split(insight.headline).length, 2);
     assert.equal(row.querySelectorAll("details > summary").length, 1);
     assert.equal(row.querySelector("summary")?.textContent, "Evidence");
-    assert.ok(row.querySelector("details")?.textContent.includes(insight.source_id));
+    assert.ok(row.querySelector("details")?.textContent.includes(insight.link_reason));
+    assert.ok(!row.textContent.includes(insight.source_id));
   });
 }
 

@@ -136,7 +136,7 @@ test("Charts and Deals run under the Worker CSP", async (t) => {
           await panel.getByRole("button", { name: "Close", exact: true }).click();
           await page.getByRole("tab", { name: "Client portal", exact: true }).click();
           const website = page.getByRole("tabpanel", { name: "Client portal" });
-          await website.getByRole("heading", { name: "Review imported website" }).waitFor();
+          await website.getByRole("heading", { name: "Review website" }).waitFor();
           await website.getByText("Add a contact to the portal to request a file.").waitFor();
           await website.getByText("No planned tours.").waitFor();
         }

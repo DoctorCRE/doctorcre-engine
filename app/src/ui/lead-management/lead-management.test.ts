@@ -96,7 +96,7 @@ const profile: LeadProfile = {
       title: "Example medical office expansion",
       summary: "Planning application filed.",
       source_url: "https://example.test/planning",
-      corridor: "Example Corridor",
+      corridor: "mobile",
       detected_at: timestamp,
     },
   ],
@@ -280,7 +280,7 @@ test("Categories drills into Associate Doctors and loads Dental prospects in the
   await view.click("Dental");
   assert.match(
     view.document.querySelector("table")?.textContent ?? "",
-    /Example Prospect.*Verified.*Claim.*Enroll.*Log Walk-In.*Decline/,
+    /Example Prospect.*Verified.*Claim.*Enroll.*Log a visit.*Decline/,
   );
   const profileLink = view.document.querySelector("table a");
   assert.equal(profileLink?.getAttribute("href"), `/leads/${importedCandidateId}?mode=live`);
@@ -317,10 +317,10 @@ test("prospect rows keep unknown restrictions distinct from a confirmed hold and
   const tableRows = Array.from(view.document.querySelectorAll("tbody tr"));
   const row = (name: string) => tableRows.find((entry) => entry.textContent.includes(name))?.textContent ?? "";
   assert.match(row("Example Unknown"), /Contact restriction unknown/);
-  assert.doesNotMatch(row("Example Unknown"), /Enroll|Log Walk-In/);
+  assert.doesNotMatch(row("Example Unknown"), /Enroll|Log a visit/);
   assert.match(row("Example Held"), /Do not contact/);
-  assert.doesNotMatch(row("Example Held"), /Claim|Enroll|Log Walk-In/);
-  assert.match(row("Example Cleared"), /Claim.*Enroll.*Log Walk-In/);
+  assert.doesNotMatch(row("Example Held"), /Claim|Enroll|Log a visit/);
+  assert.match(row("Example Cleared"), /Claim.*Enroll.*Log a visit/);
 });
 
 test("profile shows source and verification evidence and logs a visit into the timeline", async (t) => {
@@ -379,7 +379,13 @@ test("profile shows source and verification evidence and logs a visit into the t
   );
   assert.doesNotMatch(host.textContent, /Convert to deal/);
   assert.ok(!Array.from(host.querySelectorAll("a")).some((node) => node.textContent === "Enroll"));
-  await view.click("Log Walk-In");
+  assert.match(host.textContent, /Where it came from.*Added Dec 11/);
+  assert.match(host.textContent, /Best way to reach/);
+  assert.match(host.textContent, /Do not contact/);
+  assert.match(host.textContent, /Aug 2027/);
+  assert.match(host.textContent, /Mobile · Dec 11/);
+  assert.doesNotMatch(host.textContent, /No corroborating|costar-lease-csv|First seen/);
+  await view.click("Log a visit");
   assert.equal(host.querySelector('[name="next-visit"]'), null);
   const consent = host.querySelector<HTMLSelectElement>('[name="welcomed"]');
   assert.ok(consent);
@@ -734,7 +740,16 @@ async function verifyCampaignPreview(t: TestContext, recipient: "candidate" | "p
             description: "",
             active: true,
             updated_at: timestamp,
-            steps: [],
+            steps: [
+              {
+                id: ownerId,
+                step_order: 1,
+                delay_days: 0,
+                subject_template: "Hello",
+                body_template: "Example",
+                offer_label: "Example",
+              },
+            ],
           },
         ],
       };
@@ -791,11 +806,12 @@ async function verifyCampaignPreview(t: TestContext, recipient: "candidate" | "p
     });
     return { approved: 1, sends_queued: 1 };
   });
+  assert.equal(view.document.querySelector("fieldset:has(textarea) details summary")?.textContent, "Insert a field");
   assert.match(view.document.body.textContent, /Paid check: MillionVerifier/);
   const tables = Array.from(view.document.querySelectorAll<HTMLTableElement>(".lead-management-results table"));
   assert.deepEqual(
     tables.map((table) => table.caption?.textContent),
-    ["Example sequence", "By Play", "By Vertical", "By County"],
+    ["Example sequence", "By campaign type", "By practice type", "By County"],
   );
   const [sequenceTable, playTable, verticalTable, countyTable] = tables;
   assert.ok(sequenceTable && playTable && verticalTable && countyTable);
@@ -817,7 +833,7 @@ async function verifyCampaignPreview(t: TestContext, recipient: "candidate" | "p
   const mxCheckbox = () => view.document.querySelector<HTMLInputElement>('input[name="allow_mx_only"]');
   const mxOnly = mxCheckbox();
   assert.ok(mxOnly);
-  assert.equal(mxOnly.labels?.[0]?.textContent?.trim(), "Include local mail-server checked addresses");
+  assert.equal(mxOnly.labels?.[0]?.textContent?.trim(), "Include emails we couldn't confirm");
   assert.equal(mxOnly.checked, false);
   await view.click("Preview batch");
   assert.match(view.document.body.textContent, /Verified email only/);
@@ -838,7 +854,7 @@ async function verifyCampaignPreview(t: TestContext, recipient: "candidate" | "p
   );
   assert.deepEqual(writes, ["/campaigns/enroll", "/campaigns/enroll"]);
   await view.click("Approve Batch");
-  await view.click("Pause All Outbound");
+  await view.click("Pause all emails");
   assert.deepEqual(writes, ["/campaigns/enroll", "/campaigns/enroll", "/campaigns/approve-batch", "/outreach/control"]);
   assert.match(view.document.body.textContent, /Outbound paused/);
   await view.click("Start another batch");
@@ -949,7 +965,7 @@ test("campaign selection preserves the audience and a stale approval requires a 
   );
   assert.match(view.document.body.textContent, /1 recipient.*2 personalized messages.*0 excluded/);
   assert.match(view.document.body.textContent, /From Example Partner/);
-  assert.match(view.document.body.textContent, /Includes local mail-server checked addresses/);
+  assert.match(view.document.body.textContent, /Includes emails we couldn't confirm/);
   assert.match(view.document.body.textContent, /7 days after Touch 1/);
   await view.click("Refresh campaigns");
   await view.click("Approve Batch");
@@ -1034,6 +1050,8 @@ test("Sources shows capture cadence and verifier mode and reports Florida import
     ["sunbiz-fl-daily", "Sunbiz Formations", "Daily"],
     ["fl-doh-licensure", "Florida Licensure", "Drop-in"],
     ["practice-website", "Practice Website Check", "Daily"],
+    ["territory-radar", "Territory Radar", ""],
+    ["disabled", "Example source", ""],
   ] as const;
   const view = await hub(t, "mode=live&tab=sources", (path, init) => {
     if (path === "/imports/fl-doh") {
@@ -1049,7 +1067,7 @@ test("Sources shows capture cadence and verifier mode and reports Florida import
       sources: status.map(([id, name]) => ({
         id,
         name,
-        enabled: true,
+        enabled: id !== "disabled",
         last_status: lastStatus.get(id) ?? "ok",
         last_ok_at: timestamp,
         items_last_run: 1,
@@ -1061,6 +1079,7 @@ test("Sources shows capture cadence and verifier mode and reports Florida import
   });
   const health = Array.from(view.document.querySelectorAll("section"), (section) => section.textContent);
   const labels = new Map([
+    ["disabled", "Off"],
     ["nppes-weekly", "Last run failed"],
     ["sunbiz-fl-daily", "Returned nothing"],
   ]);
@@ -1069,7 +1088,7 @@ test("Sources shows capture cadence and verifier mode and reports Florida import
       health.some((text) => text.includes(`${name}${cadence}${labels.get(id) ?? "Up to date"}`)),
       `Found ${name} health`,
     );
-  assert.match(view.document.body.textContent, /Local mail-server checkLast check .*CT/);
+  assert.match(view.document.body.textContent, /Email not confirmedLast check .*CT/);
   assert.equal(view.document.querySelector("time")?.getAttribute("datetime"), timestamp);
   const dropZone = view.document.querySelector('[aria-label="Import Florida licensure file"]')?.closest("label");
   assert.ok(dropZone);
@@ -1403,7 +1422,7 @@ test("Campaigns shows held follow-up reasons in today's queue and campaign roste
     return new Response(null, { status: 404 });
   });
   const queueSection = Array.from(view.document.querySelectorAll("section")).find(
-    (section) => section.querySelector(":scope > h3")?.textContent === "Today’s staggered queue",
+    (section) => section.querySelector(":scope > h3")?.textContent === "Going out today",
   );
   assert.ok(queueSection);
   const queueItems = Array.from(queueSection.querySelectorAll(".lead-management-list li"), (li) => ({
@@ -1484,7 +1503,7 @@ test("opportunity profile shows a held practice's evidence and internal actions"
   styledButton(details, "Brief me", "primary");
   styledButton(details, "Refresh research", "secondary");
   styledButton(details, "Remind me later", "secondary");
-  assert.match(details.textContent, /Research only/);
+  assert.match(details.textContent, /Missing: .*Do not contact yet\./);
   assert.doesNotMatch(details.textContent, /Compare outreach|Save draft/);
 });
 
@@ -1506,7 +1525,7 @@ test("a cleared reservoir prospect can open Opportunity for internal research", 
     details.dispatchEvent(new view.window.Event("toggle", { bubbles: true }));
   });
   assert.match(details.textContent, /Brief me.*Refresh research/);
-  assert.match(details.textContent, /Research only/);
+  assert.match(details.textContent, /Missing: .*Do not contact yet\./);
   assert.doesNotMatch(details.textContent, /Compare outreach/);
 });
 
@@ -1529,7 +1548,7 @@ test("a research contact stays in internal review without a separate outreach re
     details.dispatchEvent(new view.window.Event("toggle", { bubbles: true }));
   });
   assert.match(details.textContent, /Brief me.*Refresh research/);
-  assert.match(details.textContent, /Research only/);
+  assert.match(details.textContent, /Missing: .*Do not contact yet\./);
   assert.doesNotMatch(details.textContent, /Compare outreach/);
 });
 
@@ -1738,6 +1757,15 @@ test("outcomes dates and lesson actions use the shared controls", async (t) => {
               ],
             },
             {
+              id: batchId,
+              kind: "won",
+              on: "2026-11-17",
+              name: "Unknown example",
+              href: `/deals?deal=${batchId}`,
+              cents: 0,
+              origins: [],
+            },
+            {
               id: ownerId,
               kind: "won",
               on: "2026-11-20",
@@ -1787,12 +1815,9 @@ test("outcomes dates and lesson actions use the shared controls", async (t) => {
   assert.ok(recorded);
   assert.match(recorded.textContent ?? "", /Recorded source: Inbound, Referral \(Example introduction\)/);
   assert.doesNotMatch(recorded.textContent ?? "", /Draft a lesson/);
-  const gaps = details.querySelector("details");
-  assert.equal(gaps?.querySelector("summary")?.textContent, "Missing data · 1");
-  assert.match(
-    gaps?.textContent ?? "",
-    /No dated origin · Recorded source: Inbound, Referral \(Example introduction\)/,
-  );
+  assert.equal(details.querySelectorAll("li").length, 3);
+  assert.match(details.textContent, /Unknown example · Won · Nov 17 · Source unknown/);
+  assert.doesNotMatch(details.textContent, /Missing data|Arm unknown|2026-11-20/);
   await act(async () => styledButton(dated, "Draft a lesson", "secondary").click());
   await act(async () => styledButton(details, "Save Knowledge draft", "primary").click());
   assert.equal(details.querySelector(`a[href="${draftHref}"]`)?.textContent, "Open Knowledge draft");
@@ -1801,6 +1826,7 @@ test("outcomes dates and lesson actions use the shared controls", async (t) => {
   assert.deepEqual(
     items.map(({ recorded_sources }) => recorded_sources),
     [
+      [],
       [],
       [
         { label: "Inbound", detail: null },

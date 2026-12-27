@@ -129,6 +129,65 @@ function bodyHasPhone(body: string, e164: string) {
 	return false;
 }
 
+function reportCase(text: string) {
+	return text === text.toUpperCase()
+		? text
+				.toLowerCase()
+				.replace(/\b(?:pllc|llc|md|od|do)\b|\b\p{L}/gu, (s) => s.toUpperCase())
+		: text;
+}
+
+function reportName(raw: string, body: string) {
+	if (raw !== raw.toUpperCase()) return raw;
+	const name = raw.replace(/,?\s+(?:M\.?D\.?|D\.?O\.?|O\.?D\.?)$/, "");
+	const [first, second, initial] = name.split(/\s+/);
+	if (!first || !second) return reportCase(raw).replace(/ DO$/, " Do");
+	const reverse = new RegExp(
+		`\\b${literal(second)}\\s+(?:[A-Z]\\.?\\s+)?${literal(first)}\\b`,
+		"i",
+	);
+	if (/^\S+\s+\S+\s+[A-Z]\.?$/.test(name) || (!initial && reverse.test(body))) {
+		return reportCase(
+			[second, initial && `${initial[0]}.`, first].filter(Boolean).join(" "),
+		);
+	}
+	return reportCase(name);
+}
+
+function leadReport(body: string, name: string) {
+	const recent = beforeEmailHistory(body);
+	const [header, contact, another] = recent.split("Contact:");
+	if (
+		!header ||
+		another !== undefined ||
+		contact?.split(" · ", 1)[0]?.trim() !== name
+	)
+		return;
+	const report = header.match(
+		/Lead Report(?: · \d+ Needs Space)?\s+([^·]+) · ([\p{L} .’'-]+), [A-Z]{2}\s*$/u,
+	);
+	const [, description, location] = report ?? [];
+	if (!description || !location) return;
+	// The mail export flattens the practice, status badge and commentary onto one line.
+	const [practice, specialty] = description
+		.trim()
+		.split(
+			/NEEDS SPACE.*\.\s+|EXPANDING\s+|\r?\n|(?<=\b(?:LLC|PLLC))\s+(?!NEEDS SPACE)/,
+			2,
+		);
+	if (!practice?.trim() || !specialty?.trim() || !/\p{L}+\s+\p{L}+/u.test(name))
+		return;
+	return {
+		practice: reportCase(practice.trim()),
+		reported_specialty: specialty.trim(),
+		city: /^(?:suite|ste|unit)\b/i.test(location)
+			? undefined
+			: reportCase(location.trim()),
+		name: reportName(name, recent),
+		evidence: `${header}Contact:${contact.split(/[\r\n]/, 1)[0]}`,
+	};
+}
+
 function identified(
 	{ kind, evidence, prospect }: IntakeFacts,
 	source: Pick<Intake["email"], "sender" | "sender_name" | "body">,
@@ -157,6 +216,10 @@ function identified(
 		normalizedPhone = parseProposedPhone(phone);
 		if (!normalizedPhone || !bodyHasPhone(body, normalizedPhone)) return;
 	}
+	const report =
+		kind === "lead_source" && prospect.kind === "person"
+			? leadReport(source.body, name)
+			: undefined;
 	if (street_address) {
 		if (
 			!city ||
@@ -164,19 +227,25 @@ function identified(
 			!quotesFact(evidence, city)
 		)
 			return;
-	} else if (city && !quotesFact(evidence, city)) {
+	} else if (
+		city &&
+		!quotesFact(evidence, city) &&
+		contactText(city) !== contactText(report?.city ?? "")
+	) {
 		return;
 	}
-	if (!email && !normalizedPhone && !street_address) return;
+	if (!email && !normalizedPhone && !street_address && !report) return;
 	return {
 		...prospect,
 		kind: prospect.kind,
-		name,
+		name: report?.name ?? name,
 		email,
 		...(normalizedPhone ? { phone: normalizedPhone } : {}),
 		street_address: street_address?.trim(),
-		city: city?.trim(),
-		evidence,
+		city: report ? report.city : city?.trim(),
+		practice: report?.practice,
+		reported_specialty: report?.reported_specialty,
+		evidence: report?.evidence ?? evidence,
 	};
 }
 
@@ -264,14 +333,23 @@ async function saveIntake(tx: Transaction<DB>, request: Intake | StoredIntake) {
 	if (!preview) {
 		if (prospect.email) await lockAddress(tx, prospect.email);
 		if (prospect.phone) await lock(tx, `lead intake ${prospect.phone}`);
+		if (prospect.practice)
+			await lock(tx, `lead practice ${prospect.practice.toLowerCase()}`);
 	}
+	const practice =
+		prospect.email || prospect.phone ? null : (prospect.practice ?? null);
 	const {
 		rows: [match, another],
 	} = await sql<{ party_id: string; is_lead: boolean; is_internal: boolean }>`
 		select m.party_id, exists(select from party_role r where r.party_id = m.party_id and r.role = 'lead') as is_lead,
 			exists(select from app_user u where u.id = m.party_id) as is_internal
 		from (select party_id from party_email where address = ${prospect.email ?? null}
-			union select party_id from party_phone where number = ${prospect.phone ?? null}) m
+			union select party_id from party_phone where number = ${prospect.phone ?? null}
+			union select pc.person_id from party_company pc
+				join party person on person.id = pc.person_id
+				join party company on company.id = pc.company_id
+				where pc.ended_on is null and lower(company.name) = lower(${practice})
+				and lower(person.name) = lower(${prospect.name})) m
 		limit 2
 	`.execute(tx);
 	if (another)
@@ -334,7 +412,43 @@ async function createLead(
 	await sql`insert into party_role (party_id, role, stage) values (${party.id}, 'lead', 'new')`.execute(
 		tx,
 	);
+	if (prospect.practice && prospect.reported_specialty) {
+		await linkPractice(
+			tx,
+			party.id,
+			prospect.practice,
+			prospect.reported_specialty,
+		);
+	}
 	return party.id;
+}
+
+async function linkPractice(
+	tx: Transaction<DB>,
+	person: string,
+	practice: string,
+	specialty: string,
+) {
+	await sql`
+		with existing as (
+			select id from party where kind = 'company' and lower(name) = lower(${practice}) limit 2
+		), added as (
+			insert into party (kind, name) select 'company', ${practice} where not exists (select from existing)
+			returning id
+		)
+		insert into party_company (person_id, company_id)
+		select ${person}::uuid, id from existing where (select count(*) from existing) = 1
+		union all select ${person}::uuid, id from added
+	`.execute(tx);
+	const slug = /direct primary care/i.test(practice)
+		? "direct_primary_care"
+		: /^psychiatr(?:y|ist)?\b/i.test(specialty)
+			? "psychiatry"
+			: /\bprimary care\b/i.test(specialty)
+				? "primary_care_family_med"
+				: specialty.toLowerCase().replaceAll(" ", "_");
+	await sql`insert into party_specialty (person_id, specialty)
+		select ${person}, slug from specialty where slug = ${slug}`.execute(tx);
 }
 
 export const leadEmailIntake = new Hono<NextSaveEnv>().post(

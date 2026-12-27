@@ -437,9 +437,9 @@ test("Leads detail reaches the 101st captured correspondence and stage change", 
   });
   await page.goto("http://localhost/leads");
   await page.locator("#leadBoard .lead-open").first().click();
-  await page.getByRole("heading", { name: "Captured correspondence", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Emails and calls", exact: true }).waitFor();
   assert.match(required(await page.locator("#detailBody").textContent()), /Showing 100 of 101 captured entries/);
-  assert.match(
+  assert.doesNotMatch(
     required(await page.locator("#detailBody").textContent()),
     /Other communication may not have been captured/,
   );
@@ -447,13 +447,13 @@ test("Leads detail reaches the 101st captured correspondence and stage change", 
   await settles(async () => assert.equal(await page.locator(".correspondence > li").count(), 101));
   await page.getByRole("button", { name: "Load older stage changes", exact: true }).click();
   await settles(async () => assert.equal(await page.locator(".history > li").count(), 101));
-  assert.match(required(await page.locator("#detailBody").textContent()), /Showing 101 of 101 captured entries/);
+  assert.doesNotMatch(required(await page.locator("#detailBody").textContent()), /Showing 101 of 101 captured entries/);
   assert.match(
     required(await page.locator(".correspondence > li").last().textContent()),
     /Synthetic captured entry 101/,
   );
   assert.match(required(await page.locator(".history > li").last().textContent()), /Synthetic stage change 101/);
-  await page.getByRole("heading", { name: "Captured correspondence", exact: true }).scrollIntoViewIfNeeded();
+  await page.getByRole("heading", { name: "Emails and calls", exact: true }).scrollIntoViewIfNeeded();
   await capture(page, "f7-history-complete", { correspondence: 101, stage_history: 101 });
   assert.deepEqual(writes, []);
 });
@@ -776,7 +776,7 @@ test("Opening a lead shows its exact source and clears the badge for both partne
     assert.equal(await page.locator("#leadCount")[renderedText](), "2 leads");
   }
   await joe.getByRole("button", { name: "Dr. Example 2", exact: true }).click();
-  await drawer.getByRole("heading", { name: "Captured correspondence", exact: true }).waitFor();
+  await drawer.getByRole("heading", { name: "Emails and calls", exact: true }).waitFor();
   assert.equal(await drawer.getByRole("heading", { name: "Source email", exact: true }).count(), 0);
   await joe.locator("#closeDetail").click();
   await dell.getByRole("button", { name: "Dr. Example 1", exact: true }).click();

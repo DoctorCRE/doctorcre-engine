@@ -604,15 +604,16 @@ test("note authors never resolve through the object prototype", async () => {
   ]);
 });
 
-test("a job author says plainly who wrote it, never a partner", async () => {
+test("a job author says plainly who wrote it, never a partner, and omits old_system migration labels", async () => {
   const module: unknown = await import(import.meta.resolve("../src/ui/js/client.ts"));
   // The legacy client forwards this label helper from its live adapter.
-  const { authorLabel } = module as { authorLabel: (slug: string | null | undefined) => string };
-  assert.deepEqual(["agent", "old_system", "mail_capture"].map(authorLabel), [
-    "Written by the assistant",
-    "Imported from prior records",
-    "Mail filing",
-  ]);
+  const { authorLabel, knownAuthor } = module as {
+    authorLabel: (slug: string | null | undefined) => string;
+    knownAuthor: (slug: unknown) => string | undefined;
+  };
+  assert.deepEqual(["agent", "old_system", "mail_capture"].map(authorLabel), ["Written by Doc", "", "Mail filing"]);
+  assert.deepEqual(["agent", "old_system", "mail_capture"].map(knownAuthor), ["Written by Doc", "", "Mail filing"]);
+  assert.equal(authorLabel(null), "Author not recorded");
 });
 
 test("one-time partner record saves send a keyed request and return its receipt", async () => {

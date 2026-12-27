@@ -2,6 +2,7 @@ import { type FormEvent, type MouseEventHandler, useCallback, useId, useRef, use
 import type { EmailCheckStatus, LeadEnrolledBy, LeadProfile } from "../../../../shared/lead-management-wire.ts";
 import { LEAD_STAGE_ORDER, type LeadStage } from "../../../../shared/leads.ts";
 import { emailTopic } from "../../../../shared/plain-activity.ts";
+import { RADAR_CORRIDORS } from "../../../../shared/territory-radar-wire.ts";
 import { privateSession, READ_ONLY_REASON } from "../js/private-session.ts";
 import { emailActivity, isEmailActivity, recentDay } from "../plain-activity.ts";
 import { RelationshipsRecord } from "../relationships/record.tsx";
@@ -9,9 +10,12 @@ import {
   channelLabels,
   emailLabels,
   type LeadClient,
+  leadDay,
   leadProfileHref,
   leadTime,
+  leaseMonth,
   playLabels,
+  sourceDetails,
   useLeadDocFocus,
   useLeadMutation,
   useLeadRead,
@@ -76,9 +80,9 @@ type LeadRecord = Pick<
 > & { can_convert?: boolean };
 const actionLabels: Record<Action, string> = {
   claim: "Claim",
-  walk_in: "Log Walk-In",
+  walk_in: "Log a visit",
   decline: "Decline",
-  dnc: "Mark DNC",
+  dnc: "Do not contact",
 };
 
 const dealHref = (partyId: string) => `/deals?${new URLSearchParams({ prospect: partyId, convert: "1" })}`;
@@ -416,12 +420,17 @@ function TimelineEntry({
   }
 }
 
+function sourceLabel(source: string | null) {
+  if (!source) return "Unknown source";
+  return sourceDetails.get(source)?.name ?? source.replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase());
+}
+
 function SourcingProvenance({ profile }: { profile: Awaited<ReturnType<LeadClient["profile"]>> }) {
   return (
     <section className="lead-management-card lead-sourcing-provenance">
-      <h3>Sourcing provenance</h3>
-      <p>{profile.provenance.source ?? "Unknown source"}</p>
-      {profile.provenance.first_seen_at && <p>First seen {leadTime(profile.provenance.first_seen_at)} CT</p>}
+      <h3>Where it came from</h3>
+      <p>{sourceLabel(profile.provenance.source)}</p>
+      {profile.provenance.first_seen_at && <p>Added {leadDay(profile.provenance.first_seen_at)}</p>}
       {profile.provenance.promotion && (
         <p>
           Promoted {leadTime(profile.provenance.promotion.promoted_at)} CT
@@ -429,17 +438,15 @@ function SourcingProvenance({ profile }: { profile: Awaited<ReturnType<LeadClien
             ` · ${profile.provenance.promotion.changed_by_job.replaceAll("_", " ")}`}
         </p>
       )}
-      {profile.provenance.signals.length > 0 ? (
+      {profile.provenance.signals.length > 0 && (
         <ul className="lead-management-list">
           {profile.provenance.signals.map((signal) => (
             <li key={signal.id}>
               {signal.source_url ? <a href={signal.source_url}>{signal.summary}</a> : <strong>{signal.summary}</strong>}
-              <small>{[signal.source_id, signal.signal_date].filter(Boolean).join(" · ")}</small>
+              <small>{[sourceLabel(signal.source_id), signal.signal_date].filter(Boolean).join(" · ")}</small>
             </li>
           ))}
         </ul>
-      ) : (
-        <p>No corroborating signals recorded.</p>
       )}
     </section>
   );
@@ -664,7 +671,7 @@ function ProfileContact({ profile }: { profile: Profile }) {
     <section className="lead-management-card">
       <h3>Contact &amp; email verification</h3>
       <dl className="lead-management-facts">
-        <dt>Action channel</dt>
+        <dt>Best way to reach</dt>
         <dd>{channelLabels[profile.action_channel]}</dd>
         <dt>Email</dt>
         <dd>
@@ -808,7 +815,9 @@ function ProfileView({
             <dd>
               {profile.estimated_lease_on ? (
                 <>
-                  <time dateTime={profile.estimated_lease_on}>{profile.estimated_lease_on.slice(0, 7)}</time>
+                  <time dateTime={profile.estimated_lease_on}>
+                    {leaseMonth.format(new Date(profile.estimated_lease_on))}
+                  </time>
                   {profile.lease_estimate_source && <p>{profile.lease_estimate_source}</p>}
                 </>
               ) : (
@@ -827,7 +836,8 @@ function ProfileView({
                 <li key={signal.id}>
                   <a href={signal.source_url}>{signal.title}</a>
                   <small>
-                    {signal.corridor} · {leadTime(signal.detected_at)} CT
+                    {RADAR_CORRIDORS.find(({ corridor }) => corridor === signal.corridor)?.label ?? signal.corridor} ·{" "}
+                    {leadDay(signal.detected_at)}
                   </small>
                   {signal.summary && <p>{signal.summary}</p>}
                 </li>

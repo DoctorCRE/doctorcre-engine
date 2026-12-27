@@ -1540,7 +1540,7 @@ for (const width of [1440, 390])
     );
     assert.equal(await timeline.locator(".activity-row > button.activity-open").count(), 22);
     const move = rows.first().getByRole("button");
-    assert.match(await line(move), /^Moved to Legal Written by the assistant · yesterday$/);
+    assert.match(await line(move), /^Moved to Legal Written by Doc · yesterday$/);
     await move.click();
     const changeTime = timeline.locator(".activity-pane time");
     assert.equal(await changeTime.getAttribute("datetime"), "2026-11-18T01:00:00Z");

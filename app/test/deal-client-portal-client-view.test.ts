@@ -122,6 +122,7 @@ test("The summary shows only shared material and names enrolled contacts", () =>
   assert.match(text, /For Demo Contact 1 · Due 2026-12-10 · Needs re-upload/);
   assert.match(text, /09:00 · 100 Demo Way · Suite 2/);
   assert.match(text, /Here is the plan\./);
+  assert.match(text, /Demo PartnerHere is the plan\./);
 });
 
 test("The summary names a shared date plainly, never by its stored kind", () => {

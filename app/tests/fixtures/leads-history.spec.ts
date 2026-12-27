@@ -94,7 +94,7 @@ test("refresh keeps the older rows when new correspondence shifts the pages", as
     "Synthetic correspondence 3 on Oct 3",
     "Synthetic correspondence 4 on Oct 2",
   ]);
-  await expect(drawer.getByText("Showing 5 of 5 captured entries.")).toBeVisible();
+  await expect(drawer.getByText("Showing 5 of 5 captured entries.")).toHaveCount(0);
   await expect(more).toHaveCount(0);
 });
 
@@ -135,7 +135,7 @@ for (const fullHistory of [false, true]) {
     await expect(page.locator("#leadBoard")).toHaveAttribute("aria-busy", "false");
     await expect(drawer.getByText(freshNotes, { exact: true })).toBeVisible();
     if (fullHistory) {
-      await expect(drawer.getByText("Showing 4 of 4 captured entries.")).toBeVisible();
+      await expect(drawer.getByText("Showing 4 of 4 captured entries.")).toHaveCount(0);
       await expect(more).toHaveCount(0);
       await expect(unavailable).toHaveCount(0);
     } else {

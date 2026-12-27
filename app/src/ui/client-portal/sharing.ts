@@ -324,9 +324,7 @@ export function sharingContent(deal: string, state: SharingState) {
     "\n    ",
     el("h2", { id: "deal-portal-shared" }, "Choose what to share"),
     "\n    ",
-    note(
-      "Everything starts private. Progress, dates and next steps follow your edits once shared. Documents and client copies stay at the shared version.",
-    ),
+    note("Nothing is shared until you share it."),
     "\n    ",
     items.length ? list(items) : "",
     "\n  ",

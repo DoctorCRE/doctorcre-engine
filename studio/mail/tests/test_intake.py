@@ -325,6 +325,16 @@ class MailBatchTests(unittest.TestCase):
                 self.assertEqual((row["request"], row["outcome"], row["activity_id"]), (activity, "stored", DRAFT))
                 self.assertEqual(row.get("send_lead_split"), True if split else None)
 
+    def test_report_without_a_contact_channel_reaches_intake(self):
+        body = "Example Lead Report EXAMPLE CLINIC LLC Dental · EXAMPLE CITY, FL Contact: AVERY SAMPLE · —"
+        worker = self.intake({}, self.fail)
+        worker.stage(snapshot(message("report", body=body), message("ordinary", body="Contact: AVERY SAMPLE · —")),
+                     {SENDER: {"name": "Contact"}}, Counter())
+        request = worker.emails["report@example.test"]["request"]
+        self.assertEqual(request["kind"], "lead_source")
+        self.assertEqual(request["prospect"], {"kind": "person", "name": "AVERY SAMPLE"})
+        self.assertEqual(worker.emails["ordinary@example.test"]["request"]["kind"], "email")
+
     def test_lead_key_reuse_records_refusal_without_fallback(self):
         door = Engine(**{"/jobs/leads/email-intake": lambda _: Reply(409, {"error": "key_reuse"})})
         worker = self.intake({}, door)

@@ -1204,7 +1204,7 @@ test("a run of the assistant's work folds into one line that counts each kind", 
 
 test("an assistant run names unfamiliar changes plainly and shortens a long record list", () => {
   const rows = ["finished the next step: Call", "set the market to Austin", "added a note", "cleared the market"].map(
-    (verb, n) => ({ id: String(n), actor: "Written by the assistant", verb, subject: `Clinic ${n + 1}` }),
+    (verb, n) => ({ id: String(n), actor: "Written by Doc", verb, subject: `Clinic ${n + 1}` }),
   );
   assert.equal(assistantRunLine(rows), "The assistant finished 1 next step, made 2 changes, and added 1 note");
   assert.equal(groupRecords(rows), "Clinic 1, Clinic 2, and 2 more");
@@ -1231,11 +1231,11 @@ test("an Updates change names a job plainly and a partner by first name", () => 
   });
   assert.deepEqual(
     changes.map((change) => change.actor),
-    ["Written by the assistant", "Alex Example", "Automatically", "Joe"],
+    ["Written by Doc", "Alex Example", "Automatically", "Joe"],
   );
   assert.equal(
     required(activityRows([{ actor: "agent", verb: "add-deal-note", recorded_at: "2026-01-15T18:30:00Z" }])[0]).actor,
-    "Written by the assistant",
+    "Written by Doc",
   );
 });
 

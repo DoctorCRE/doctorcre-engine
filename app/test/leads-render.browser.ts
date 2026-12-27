@@ -84,7 +84,7 @@ for (const width of [1440, 390])
     const cluster = page.getByRole("button", { name: /Zoom to markets/ });
     assert.equal(await renderedText(cluster), "12", "the nearby markets cluster excludes Nurture on both screens");
     assert.equal(await page.getByRole("button", { name: "1 in Nurture", exact: true }).isVisible(), true);
-    const gulfBreeze = page.getByRole("button", { name: "Gulf Breeze, FL: 1 leads · 1 need action", exact: true });
+    const gulfBreeze = page.getByRole("button", { name: "Gulf Breeze, FL: 1 lead · 1 needs action", exact: true });
     await cluster.click();
     await gulfBreeze.click();
     await page.locator("#closeDetail").click();
