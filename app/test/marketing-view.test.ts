@@ -474,7 +474,9 @@ test("Accounts drops the sign-in line once connected and the browser plumbing he
   assert.equal(view.text.match(/Signed in by/g)?.length, 1);
   assert.match(view.text, /Signed in by Avery on Mon Dec 7/);
   assert.doesNotMatch(view.text, /Chrome|7-day views/);
-  assert.match(view.text, /Pulls Instagram and Facebook reach, clicks and saves/);
+  const help = view.texts('[aria-label="Syncs"] li').filter((row) => row.includes("Pulls "));
+  assert.equal(help.length, 1);
+  assert.match(help[0] ?? "", /^Meta statsPulls Instagram and Facebook reach, clicks and saves/);
 });
 
 test("the LinkedIn view says there are no numbers yet, without browser words or account slugs", async () => {
