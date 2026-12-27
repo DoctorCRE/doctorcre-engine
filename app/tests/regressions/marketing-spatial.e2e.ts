@@ -226,20 +226,8 @@ const busyQueue = {
     })),
   ],
 };
-const busyBrief = {
-  ...marketingBrief,
-  cold: {
-    practice_types: Array.from({ length: 10 }, (_, index) => `demo_practice_type_${index + 1}`),
-    practice_stages: Array.from({ length: 5 }, (_, index) => `demo_stage_${index + 1}`),
-    markets: Array.from({ length: 10 }, (_, index) => ({
-      id: `00000000-0000-4000-8000-0000000009${String(60 + index)}`,
-      name: `Demo Market ${index + 1}`,
-    })),
-  },
-};
-
 test("Marketing Scorecard sections never overlap or spill into each other", spatial, async ({ app, browser }) => {
-  await stubMarketing(app, browser, { queue: busyQueue, brief: busyBrief });
+  await stubMarketing(app, browser, { queue: busyQueue });
   const sizes = (await isPhone(browser))
     ? [{ width: 390, height: 844 }]
     : [
@@ -250,8 +238,8 @@ test("Marketing Scorecard sections never overlap or spill into each other", spat
   for (const viewport of sizes) {
     await browser.setViewport(viewport);
     await openMarketing(app, browser, "tab=scorecard");
-    await expect(browser.locator('.marketing-scorecard [aria-label="Cold audiences"]')).toBeVisible();
-    for (const summary of await browser.locator(".marketing-score-cold summary").all()) await summary.click();
+    await expect(browser.locator('.marketing-scorecard [aria-label="Top and bottom posts"]')).toBeVisible();
+    await expect(browser.locator('.marketing-scorecard [aria-label="Cold audiences"]')).toHaveCount(0);
     await settled(browser);
     const layout = await browser.evaluate(() => {
       const sections = [...document.querySelectorAll(".marketing-scorecard > section")];

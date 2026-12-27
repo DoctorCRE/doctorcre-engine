@@ -37,7 +37,17 @@ function Readings({ post }: { post: LinkedInPost }) {
   );
 }
 
-function NumbersForm({ post, api, done }: { post: LinkedInPost; api: Api; done: (message: string) => void }) {
+function NumbersForm({
+  post,
+  account,
+  api,
+  done,
+}: {
+  post: LinkedInPost;
+  account: string;
+  api: Api;
+  done: (message: string) => void;
+}) {
   const [entries, setEntries] = useState<Record<Metric, Entry>>(() => {
     const entry = (metric: Metric): Entry => {
       const reading = post.readings.find((row) => row.metric === metric);
@@ -64,7 +74,7 @@ function NumbersForm({ post, api, done }: { post: LinkedInPost; api: Api; done: 
   return (
     <form
       className="marketing-numbers"
-      aria-label={`Day-7 numbers for ${post.account_handle}`}
+      aria-label={`Day-7 numbers for ${account}`}
       noValidate
       onSubmit={async (event) => {
         event.preventDefault();
@@ -159,11 +169,12 @@ function PostRow({
   const [correcting, setCorrecting] = useState(false);
   const missing = missingDay7(post);
   const canEnter = !allPartners && post.can_review && !post.has_hand_entry;
+  const title = post.owner.slug === null ? post.account_handle : `LinkedIn · ${post.owner.name}`;
   return (
     <li className="marketing-linkedin-post">
       <p className="marketing-row-title">
-        {post.account_handle} · published {centralDay(post.published_at)}
-        {allPartners && <span className="marketing-owner">{post.owner.name}</span>}
+        {title} · published {centralDay(post.published_at)}
+        {allPartners && post.owner.slug === null && <span className="marketing-owner">{post.owner.name}</span>}
       </p>
       <p className="marketing-row-text">{post.text_preview}</p>
       {post.has_hand_entry && <p className="marketing-muted">Logged by hand</p>}
@@ -179,25 +190,23 @@ function PostRow({
           Correct numbers
         </button>
       )}
-      {canEnter && (missing || correcting) && <NumbersForm post={post} api={api} done={onSaved} />}
+      {canEnter && (missing || correcting) && <NumbersForm post={post} account={title} api={api} done={onSaved} />}
     </li>
   );
 }
 
-/** Each partner's own Chrome sync; a company keeps no LinkedIn sign-in of its own. */
+/** Each partner's own sync; a company keeps no LinkedIn sign-in of its own. */
 function linkedInSyncLines(queue: MarketingQueue, view: PartnerView, syncs: Sync[], today: string) {
   const partners = queue.partners.filter(
     (partner) =>
       partner.slug !== null &&
       (view.kind === "all" || (view.kind === "mine" ? partner.is_self : partner.id === view.id)),
   );
-  return partners.map((partner) =>
-    syncLine(
-      view.kind === "mine" ? "LinkedIn Chrome sync" : `${partner.name}'s LinkedIn Chrome sync`,
-      syncFor({ syncs, source: "linkedin_chrome", ownerId: partner.id }),
-      today,
-    ),
-  );
+  return partners.map((partner) => {
+    const whose = view.kind === "mine" ? "" : `${partner.name}'s `;
+    const sync = syncFor({ syncs, source: "linkedin_chrome", ownerId: partner.id });
+    return sync ? syncLine(`${whose}LinkedIn sync`, sync, today) : `${whose}LinkedIn numbers: none yet`;
+  });
 }
 
 export function LinkedInDay7({

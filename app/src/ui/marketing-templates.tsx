@@ -52,9 +52,7 @@ function Preview({ template }: { template: Template }) {
   );
 }
 
-function day7(template: Template) {
-  if (!template.day_7) return "No day-7 numbers yet";
-  const { posts, engagement_per_view } = template.day_7;
+function oneWeekLine({ posts, engagement_per_view }: NonNullable<Template["day_7"]>) {
   return `${percent(engagement_per_view)} engagement per view · ${posts} ${posts === 1 ? "post" : "posts"}`;
 }
 
@@ -194,7 +192,7 @@ export function Templates({
                     ))}
                   </div>
                 )}
-                <p className="marketing-muted">{day7(template)}</p>
+                {template.day_7 && <p className="marketing-muted">{oneWeekLine(template.day_7)}</p>}
               </li>
             );
           })}

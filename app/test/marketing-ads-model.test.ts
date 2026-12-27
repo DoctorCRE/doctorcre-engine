@@ -121,7 +121,7 @@ test("paid ad badges and reasons describe recorded and pending states", () => {
       "Stopped by a partner",
       "Stopped with every ad",
       "Reached its total cap",
-      "The month's ceiling was reached",
+      "The month's budget was reached",
       "Meta did not approve the ad",
       "Its end time passed before it launched",
       "Meta did not finish building it within an hour, so nothing ran",
@@ -286,9 +286,9 @@ test("attention names the blocked account, month and ad version with the reason"
     paidAdsAttention(data, now).blocked.map(({ subject, words }) => `${subject}: ${words}`),
     [
       "Meta ad account: The ads connection is not set up yet. Approved ads wait until it is.",
-      "January ceiling: $950.00 of $1,000.00 is committed. A new ad needs at least $100.00 uncommitted, so none can be approved this month.",
-      "January ceiling: 91% spent ($910.00 of $1,000.00). Running ads stop automatically at the ceiling.",
-      "January spend: 1 running ad has no recent spend reading, so the month has spent at least $910.00. Caps and the ceiling still apply.",
+      "January budget: $950.00 of $1,000.00 is committed. A new ad needs at least $100.00 uncommitted, so none can be approved this month.",
+      "January budget: 91% spent ($910.00 of $1,000.00). Running ads stop automatically at the budget.",
+      "January spend: 1 running ad has no recent spend reading, so the month has spent at least $910.00. Caps and the budget still apply.",
       "Example ad 1 · version 2: Spend not read since Fri Jan 8, 7:30 AM. Meta still holds its caps, and resuming waits for a fresh reading.",
       "Example ad 2 · version 2: Its start time has passed, so this version cannot be approved. Save a new version with a later start.",
       "Example ad 3 · version 2: Approved and waiting for the Meta ad account before it is built.",
@@ -297,7 +297,7 @@ test("attention names the blocked account, month and ad version with the reason"
   assert.deepEqual(
     paidAdsAttention({ ...data, month: { ...january, spent_cents: 100000 }, ads_connection: "ready", ads: [] }, now)
       .blocked,
-    [{ key: "month-ceiling", subject: "January ceiling", words: "Reached. Every running ad stops automatically." }],
+    [{ key: "month-ceiling", subject: "January budget", words: "Reached. Every running ad stops automatically." }],
   );
   assert.deepEqual(
     paidAdsAttention({ month: january, ads_connection: "ready", ads: [due] }, now),
@@ -310,7 +310,7 @@ test("attention names the blocked account, month and ad version with the reason"
     paidAdsAttention({ ...data, month: { ...january, spent_cents: 0 }, ads: [unread] }, now).blocked.find(
       ({ key }) => key === "month-spend",
     )?.words,
-    "1 running ad has no recent spend reading, so the month's spend is unavailable. Caps and the ceiling still apply.",
+    "1 running ad has no recent spend reading, so the month's spend is unavailable. Caps and the budget still apply.",
   );
   assert.equal(paidAdsAttention(data, now).partialSpend, true);
 });

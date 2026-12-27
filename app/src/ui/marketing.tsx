@@ -6,6 +6,7 @@ import { markPageEntryLoaded, resolveDealroomBoot } from "./js/boot-mode.ts";
 import { businessDay } from "./js/business-date.ts";
 import { createCurrentRead, fetchRead } from "./js/live-client.ts";
 import { TOUCH_LAYOUT } from "./js/touch-layout.ts";
+import { partnerName } from "./js/visual-system.ts";
 import { Accounts } from "./marketing-accounts.tsx";
 import { accountsFor, connectionWarning, signInNotice } from "./marketing-accounts-model.ts";
 import { adsPath, PaidAdsTab } from "./marketing-ads.tsx";
@@ -42,7 +43,10 @@ import { popover } from "./primitives/index.ts";
 
 const text = z.string();
 const nullableText = text.nullable();
-const accountOwner = z.object({ id: text, slug: nullableText, name: text });
+/** Partners go by first name on this screen. An owner with no sign-in, a company, keeps its whole name. */
+const firstNamed = <T extends { slug: string | null; name: string }>(owner: T): T =>
+  owner.slug === null ? owner : { ...owner, name: partnerName(owner.name) };
+const accountOwner = z.object({ id: text, slug: nullableText, name: text }).overwrite(firstNamed);
 const marketingPartner = accountOwner.extend({ is_self: z.boolean() });
 const qualityCheck = z.object({
   check_kind: text,
@@ -204,7 +208,7 @@ const accountsSchema = z.object({
         state: z.enum(["connected", "expiring", "expired", "not_connected"]),
         signed_in_at: nullableText,
         expires_at: nullableText,
-        signed_in_by: z.object({ slug: text, name: text }).nullable(),
+        signed_in_by: z.object({ slug: text, name: text }).overwrite(firstNamed).nullable(),
         scopes: z.array(text),
       }),
       can_connect: z.boolean(),

@@ -17,9 +17,9 @@ export const marketingPaths = {
 };
 
 const owners = {
-  a: { id: id(901), slug: "demo_partner_a", name: "Demo Partner Avery" },
-  b: { id: id(902), slug: "demo_partner_b", name: "Demo Partner Blake" },
-  c: { id: id(903), slug: "demo_partner_c", name: "Demo Partner Casey" },
+  a: { id: id(901), slug: "demo_partner_a", name: "Avery Demo" },
+  b: { id: id(902), slug: "demo_partner_b", name: "Blake Demo" },
+  c: { id: id(903), slug: "demo_partner_c", name: "Casey Demo" },
   company: { id: id(904), slug: null, name: "Demo Realty Company" },
 };
 const accounts = [
