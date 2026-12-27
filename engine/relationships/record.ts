@@ -249,7 +249,7 @@ async function vendorDecision(
 		? `${credited} credited ${credited === 1 ? "referral" : "referrals"}`
 		: "No referrals yet";
 	const possible = to_confirm
-		? `Did they refer ${to_confirm} ${active >= to_confirm ? "of them" : to_confirm === 1 ? "deal" : "deals"}?`
+		? `Did they refer ${to_confirm} ${to_confirm === 1 ? "deal" : "deals"}?`
 		: "";
 	const reason = [
 		active ? `On ${active} active ${active === 1 ? "deal" : "deals"}.` : "",

@@ -825,7 +825,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
         await openCalendar(page, server, "/calendar?view=week", { now: "2026-12-04T18:00:00Z" });
         await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
         const grid = page.locator("#calGrid");
-        const rail = grid.getByRole("rowheader", { name: "7 AM to 7 PM Central" });
+        const rail = grid.getByRole("rowheader", { name: "7 AM to 7 PM" });
         const hour = rail.getByText("9 AM", { exact: true });
         const today = cellOf(page, "2026-12-04");
         const [frame, railBox, labels, selected] = await Promise.all([

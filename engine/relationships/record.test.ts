@@ -209,6 +209,36 @@ test("a lead shows its best way in, the same for both partners, and offers no as
 	});
 });
 
+test("a vendor’s unanswered referrals are counted across deals", async () => {
+	for (const [to_confirm, question] of [
+		[1, "Did they refer 1 deal?"],
+		[2, "Did they refer 2 deals?"],
+	] as const) {
+		const result = await nextPartnerRead(readerUrl, "joe", (tx) =>
+			readRecordDecision(
+				tx,
+				{ kind: "party", id: dual, context: "vendor" },
+				{
+					readSeats: async () => [],
+					readOrigins: async () => [],
+					readOriginCounts: async () => ({
+						total: 4,
+						resolved: 0,
+						answered: 1,
+						credited: 0,
+						to_confirm,
+					}),
+				},
+			),
+		);
+		const answer = decisionSchema.parse(result);
+		assert.equal(
+			answer.reason,
+			`On 1 active deal. ${question} Review the relationship`,
+		);
+	}
+});
+
 test("record decisions consume origin and seat readers and keep the origin command version", async () => {
 	const readers = {
 		readSeats: async (_tx: unknown, deals: readonly string[]) =>

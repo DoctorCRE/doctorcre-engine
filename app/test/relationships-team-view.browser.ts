@@ -373,7 +373,7 @@ for (const width of [1440, 728, 390])
       await page.keyboard.press("Enter");
       await expect(headline(page)).toHaveText(HEADLINES.open);
       await expect(page.locator("#rmapRail")).toBeVisible({ visible: width === 1440 });
-      await expect(page.locator("#rmapEvidence")).toHaveCount(width === 1440 ? 1 : 0);
+      await expect(page.locator("#rmapEvidence")).toHaveCount(0);
       if (width === 1440) await expect(first).toBeFocused();
       else await expect(headline(page)).toBeFocused();
       await expect(counts(page)).toHaveText("5 people · 2 known firms · 2 with firm uncertain");

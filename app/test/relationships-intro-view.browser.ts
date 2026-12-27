@@ -456,7 +456,7 @@ for (const width of [1440, 728, 390])
       if (wide) await expect(first).toBeFocused();
       else await expect(headline(page)).toBeFocused();
       await expect(rail(page)).toHaveCount(wide ? 1 : 0);
-      await expect(page.locator("#rmapEvidence")).toHaveCount(wide ? 1 : 0);
+      await expect(page.locator("#rmapEvidence")).toHaveCount(0);
       await expect(page.locator(".rmap-subject")).toHaveText("Example PediatricsLeadFirm unknownOwner Joe");
       await expect(counts(page)).toHaveText("5 people can introduce you");
       await expect(names(page)).toHaveText([

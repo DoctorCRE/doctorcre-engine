@@ -206,7 +206,8 @@ test("Calendar shows both partners' meetings and tours on their Central day with
           await expect(panel.locator(".cal-agenda-time")).toHaveText(["11:30 PM"]);
           await closeOnPhone();
           await openDay("2026-10-22");
-          await expect(panel).toContainText("Nothing scheduled");
+          await expect(page.locator("#dayPanel .v2-pane-eyebrow")).toHaveText("Nothing scheduled");
+          await expect(panel.locator(".cal-day-entry")).toHaveCount(0);
           await expect(page.locator("#dayPanel .v2-pane-title")).toHaveText(/Oct 22/);
           await closeOnPhone();
           await openDay("2026-10-23");
@@ -271,10 +272,15 @@ test("Calendar shows both partners' meetings and tours on their Central day with
     stale: false,
     notes: [],
   });
+  const late = (partner: (typeof meetings.meetings)[number]) => ({
+    ...fresh(partner),
+    observed_at: "2026-10-20T13:00:00Z",
+  });
   const behind = (partner: (typeof meetings.meetings)[number]) => ({ ...partner, ...fresh(partner), stale: true });
   for (const width of [320, 390])
     for (const [sync, expected] of [
-      [fresh, "Outlook synced 12 min ago · through Nov 2"],
+      [fresh, ""],
+      [late, "Outlook synced 2 hr ago"],
       [behind, "Dell's Outlook behind (last synced Oct 20) · Joe's Outlook behind (last synced Oct 20)"],
     ] as const) {
       await t.test(`a ${width}px phone shows the whole as-of line when Outlook is ${sync.name}`, async () => {
@@ -291,7 +297,8 @@ test("Calendar shows both partners' meetings and tours on their Central day with
           });
           await page.goto(`${app}/calendar?view=month&d=2026-10-01`);
           const asOf = page.locator("#appStatusLine #calAsOf");
-          await expect(asOf).toContainText(expected);
+          await expect(page.locator("#calAgenda").getByText("Lease review", { exact: true })).toBeVisible();
+          await expect(asOf).toHaveText(expected);
           const fit = await asOf.evaluate((node) => {
             const box = node.getBoundingClientRect();
             const row = node.closest("#appStatusLine")?.getBoundingClientRect();
@@ -361,7 +368,9 @@ test("Calendar shows both partners' meetings and tours on their Central day with
             );
             assert.ok(lines < 1.1, "the count stays on one line");
           }
-          await expect(page.locator("#appStatusLine #calAsOf")).toBeEmpty();
+          await expect(page.locator("#appStatusLine #calAsOf")).toHaveText(
+            "Dell's Outlook behind (last synced Oct 19)",
+          );
           const header = await page
             .locator("#pageTitle, #calPeriod, #calCount, #calPaneToggle, #calNewMeeting")
             .evaluateAll((nodes) =>

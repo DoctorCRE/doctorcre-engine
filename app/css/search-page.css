@@ -196,9 +196,8 @@
 .search-pane-deals a:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .search-pane-deals a > .v2-icon { flex: none; color: var(--fg-3); }
 
-/* Saved views along the foot: what is saved, then a name and Save; Reset clears them. */
-.search-views { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-inline-size: 0; padding: var(--space-2) var(--space-5); border-block-start: 1px solid var(--line-1); }
-#savedViewNote { margin: 0; color: var(--fg-3); white-space: nowrap; }
+.search-views { min-inline-size: 0; padding: var(--space-2) var(--space-5); border-block-start: 1px solid var(--line-1); }
+.search-view-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-inline-size: 0; margin-block-start: var(--space-2); }
 #savedViewList { flex: 1 1 8rem; }
 #savedViewList:empty { display: none; }
 #saveViewName { inline-size: 12rem; }

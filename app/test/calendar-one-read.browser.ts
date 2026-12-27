@@ -187,9 +187,12 @@ test("Calendar reads once and shows critical dates in the visible period", async
           for (const minute of [1, 2, 3, 4, 5]) {
             const focused = phone || minute % 2 ? record : todayCell;
             await focused.focus();
+            const before = await focused.elementHandle();
             await page.clock.setSystemTime(new Date(Date.UTC(2026, 9, 20, 15, minute)));
             await page.evaluate(() => window.dispatchEvent(new Event("focus")));
             await expect.poll(() => reads.length).toBe(minute + 1);
+            await expect.poll(() => before.evaluate((node) => node.isConnected)).toBe(false);
+            await before.dispose();
             focusRetained.push(await focused.evaluate((node) => node === document.activeElement));
           }
           await t.test("quiet refresh preserves focus on record links and days", () => {

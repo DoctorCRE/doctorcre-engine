@@ -134,7 +134,8 @@ test("Calendar shows commitments and excludes reminders in every view and its da
 
         if (width > 1024) {
           await page.goto(`${app}/calendar?view=month&d=2026-10-23&day=2026-10-23`);
-          await expect(page.locator("#dayPanelBody")).toContainText("Nothing scheduled");
+          await expect(page.locator("#dayPanel .v2-pane-eyebrow")).toHaveText("Nothing scheduled");
+          await expect(page.locator("#dayPanelBody .cal-day-entry")).toHaveCount(0);
         }
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       } finally {

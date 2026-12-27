@@ -472,7 +472,7 @@ for (const width of [1440, 728, 390])
       else await expect(headline(page)).toBeFocused();
       await expect(rail(page)).toHaveCount(wide ? 1 : 0);
       await expect(page.locator(".rmap-subject")).toHaveText("Avery ExampleVendorExample LendingOwner DellEstablished");
-      await expect(page.locator(".rmap-figures")).toHaveText("Offered4Chosen2Referred1 3 to confirm");
+      await expect(page.locator(".rmap-figures")).toHaveText("Offered4Chosen2Referred1To confirm3");
       await expect(brief(page).locator(".rmap-brief > li")).toHaveCount(3);
       await expect(brief(page)).toContainText("Last contact: email from them, 12 contacts on record");
 
@@ -805,7 +805,7 @@ test("a source with nothing on record is not an error, and an empty list offers 
   await expect(brief(page)).toContainText("Nothing on record to bring up.");
   await expect(lineageOf(page)).toContainText("No deals from Example Vision yet.");
   await expect(outcomes(page)).toHaveCount(0);
-  await expect(page.locator(".rmap-figures")).toHaveText("Offered0Chosen0Referred0 0 to confirm");
+  await expect(page.locator(".rmap-figures")).toHaveCount(0);
   await expect(page.getByRole("alert")).toHaveCount(0);
   await fits(page);
   await page.getByRole("button", { name: "Sources" }).click();

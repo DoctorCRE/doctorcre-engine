@@ -59,10 +59,49 @@ for (const width of [360, 390, 500]) {
   test.describe(`${width}px`, () => {
     test.use({ viewport: { width, height: 844 } });
 
-    test("Calendar timestamp clears Search and the day panel has 44px targets on phones", async ({ page }) => {
+    test("Calendar Outlook sync status clears Search and the day panel has 44px targets on phones", async ({
+      page,
+    }) => {
       await enableSwitch(page, "**/calendar?*", "data-home-today-from-engine");
-      await page.goto(`${server.url}/calendar?view=month&d=2026-10-18`);
-      const updated = page.getByRole("contentinfo").getByText(/^Updated /);
+      await page.route("**/api/engine/calendar/meetings?*", (route) =>
+        route.fulfill({
+          json: {
+            schema_version: "calendar-meetings.v1",
+            meetings: [
+              {
+                partner: "joe",
+                name: "Joe",
+                state: "empty",
+                notes: [],
+                items: [],
+                observed_at: "2026-10-18T15:00:00Z",
+                stale: false,
+              },
+            ],
+            tours: { state: "empty", items: [] },
+          },
+        }),
+      );
+      await page.route("**/api/engine/calendar/critical-dates", (route) =>
+        route.fulfill({
+          json: {
+            schema_version: "calendar-critical-dates.v1",
+            critical_dates: [
+              {
+                id: "example-notice",
+                deal_id: "d01",
+                deal_name: "Example lease",
+                kind: "Option notice",
+                due_on: "2026-10-15",
+                owner: "joe",
+                done: false,
+              },
+            ],
+          },
+        }),
+      );
+      await page.goto(`${server.url}/calendar?mode=live&view=month&d=2026-10-18`);
+      const updated = page.getByRole("contentinfo").getByText("Outlook synced 2 hr ago", { exact: true });
       const search = page.getByRole("button", { name: /Search and quick switcher/ });
       const dayPanel = page.getByRole("dialog", { name: /Oct 15/ });
       await expect(updated).toBeVisible();
