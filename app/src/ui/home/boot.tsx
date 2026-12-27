@@ -30,15 +30,10 @@ export async function bootInbox(host: HTMLElement) {
     "homeReplyOutcomes",
   ]);
   const migrate = () => {
-    if (location.pathname !== "/" || !legacy.has(location.hash.slice(1))) return false;
-    if (document.documentElement.hasAttribute("data-home-today-from-engine")) {
+    if (location.pathname === "/" && legacy.has(location.hash.slice(1)))
       history.replaceState(history.state, "", location.pathname + location.search);
-      return false;
-    }
-    location.replace(`/review-workflows${location.search}${location.hash}`);
-    return true;
   };
-  if (migrate()) return;
+  migrate();
   addEventListener("hashchange", migrate);
   try {
     const { resolveDealroomBoot } = await sibling("./ui-boot-mode.generated.js");

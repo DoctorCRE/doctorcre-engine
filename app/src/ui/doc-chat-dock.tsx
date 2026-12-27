@@ -168,11 +168,10 @@ type DocChatDockProps = {
 function composerPlaceholder(
   filingRecord: DocumentSkill | undefined,
   newEmptyChat: boolean,
-  panel: boolean,
   quickActionsReady: boolean,
 ) {
   if (filingRecord) return documentPrompts[filingRecord.skill];
-  if (newEmptyChat) return panel ? "Ask Doc a question" : "Ask about a deal, a lead, a client or your mail";
+  if (newEmptyChat) return "Ask Doc";
   return quickActionsReady ? "Ask Doc · type / for quick actions" : "Ask Doc";
 }
 
@@ -955,7 +954,7 @@ export function DocChatDock(props: DocChatDockProps) {
           privateDraft={privateDraft}
           draftKey={id ?? composerId}
           launch={Boolean(launch)}
-          placeholder={composerPlaceholder(filingRecord, newEmptyChat, panel, quickActionsReady)}
+          placeholder={composerPlaceholder(filingRecord, newEmptyChat, quickActionsReady)}
           disabled={(!ready && !composerReadOnly) || hasPendingAsk}
           readOnly={composerReadOnly}
           baseCanSend={baseCanSend}

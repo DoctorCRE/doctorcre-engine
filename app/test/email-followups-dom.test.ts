@@ -165,6 +165,7 @@ test("Home lists pending email evidence and proposed owner/date with sender meta
   const { container, view } = setup({ listEmailProposals: async () => response([proposal()]) });
   await view.refresh();
   assert.match(container.textContent, /Email follow-ups/);
+  assert.doesNotMatch(container.textContent, /untrusted evidence/i);
   assert.match(container.textContent, /Demo Harbor expansion/);
   assert.match(
     required(container.querySelector<HTMLElement>(".email-source")).textContent,

@@ -21,7 +21,6 @@ import {
 import { emailDestination, reportDocReadFailure } from "./doc-email-card.tsx";
 import { type DocLink, docLinkMessage, docProvider, providerNames } from "./doc-link.ts";
 import { type AnswerTable, answerBlocks, DocMarkdown, sourceLinks } from "./doc-markdown.tsx";
-import { MistakeButton } from "./doc-mistake-button.tsx";
 
 type DocFetch = <T>(
   path: string,
@@ -634,12 +633,12 @@ export function isPendingTurn(turn: Turn) {
   return isActiveTurn(turn) || turn.state === "waiting";
 }
 
-export function creditedModel(turn: Turn, compared: boolean) {
+export function creditedModel(turn: Turn) {
   const model = turn.answered_model;
   if (model) return [providerNames[model.provider], model.model].filter(Boolean).join(" · ");
   if (turn.answered_by === "backup") return "backup";
   const provider = docProvider.safeParse(turn.answered_by).data;
-  return provider && (provider !== "claude" || compared) ? providerNames[provider] : null;
+  return provider ? providerNames[provider] : null;
 }
 
 export function currentTurn(turns: Turn[]) {
@@ -780,7 +779,6 @@ export function DocReply({
           Doc
         </p>
         {text && <CopyButton label="Copy answer" clip={() => answerClip(text, rendered.current, links)} />}
-        {text && <MistakeButton turn={turnId} />}
       </div>
       {answer}
     </div>

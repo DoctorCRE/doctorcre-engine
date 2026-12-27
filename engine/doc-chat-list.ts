@@ -45,7 +45,13 @@ export const conversationTitleLength = 80;
 export const chatManagementFields = sql`c.title as custom_title,
 	to_jsonb(c.pinned_at) #>> '{}' as pinned_at,
 	to_jsonb(c.archived_at) #>> '{}' as archived_at`;
-export const conversationTitle = sql`coalesce(c.title, left(first.question, ${conversationTitleLength})) as title`;
+export const conversationTitle = sql`coalesce(c.title,
+	case when length(first.question) <= ${conversationTitleLength} then first.question
+	else coalesce(
+		substring(left(first.question, ${conversationTitleLength + 1}) from '^(.+?[.!?])[[:space:]]'),
+		substring(left(first.question, ${conversationTitleLength + 1}) from '^(.*[^[:space:]])[[:space:]]'),
+		left(first.question, ${conversationTitleLength})
+	) end) as title`;
 
 export const chatPageSize = 30;
 export const chatTitle = z.strictObject({

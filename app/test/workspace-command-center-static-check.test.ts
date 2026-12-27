@@ -35,11 +35,6 @@ test("workspace surfaces share navigation and standalone pages use dedicated rea
   const routes = (await import("../src/ui/js/routes.ts")).routeContract;
   for (const [route, file] of Object.entries(routes.routes)) {
     const html = await readFile(`${ROOT}/${file}`, "utf8");
-    if (route === "/client-portal") {
-      assert.match(html, /<h1>Client websites<\/h1>/);
-      assert.doesNotMatch(html, /appShell|app-shell|aria-label="Primary navigation"/);
-      continue;
-    }
     assert.match(html, /id="appShell"/, `${route}: shared shell mount`);
     const nav = required(
       required(appShellMarkup(route).match(/<nav[^>]+id="appShellNavigation"[^>]*>(.*?)<\/nav>/s))[1],

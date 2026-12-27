@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
 import type { Page, Route, WebSocketRoute } from "playwright";
@@ -1184,16 +1183,11 @@ for (const theme of ["light", "dark"] as const) {
       const copy = turn(page, "Which example deals are open?").getByRole("button", { name: "Copy answer" });
       const flag = turn(page, "Which example deals are open?").getByRole("button", { name: "Flag mistake" });
       await copy.scrollIntoViewIfNeeded();
-      for (const control of [copy, flag, page.getByRole("button", { name: "Find in chat" })]) {
+      for (const control of [copy, page.getByRole("button", { name: "Find in chat" })]) {
         const box = await control.boundingBox();
         assert.ok(box && Math.round(box.width) >= target && Math.round(box.height) === target);
       }
-      const copyBox = await copy.boundingBox();
-      const flagBox = await flag.boundingBox();
-      assert.ok(
-        copyBox && flagBox && copyBox.x + copyBox.width <= flagBox.x + 0.5,
-        "Copy and Flag mistake hit boxes stay disjoint",
-      );
+      await expect(flag).toHaveCount(0);
       await page.getByRole("button", { name: "Find in chat" }).click();
       const find = page.getByRole("textbox", { name: "Find in chat" });
       assert.equal(Math.round((await find.boundingBox())?.height ?? 0), target);
@@ -1210,33 +1204,3 @@ for (const theme of ["light", "dark"] as const) {
     });
   }
 }
-
-test("Flag mistake exports just the chosen category and a duplicate code", async (t) => {
-  const { page, errors, requests } = await docPage(t, {});
-  const writes = () => requests.filter((request) => !request.startsWith("GET "));
-  const prior = writes();
-  const flag = turn(page, "Which example deals are open?").getByRole("button", { name: "Flag mistake" });
-  const chrome = await flag.evaluate((node) => {
-    const style = getComputedStyle(node);
-    return { backgroundColor: style.backgroundColor, borderTopStyle: style.borderTopStyle };
-  });
-  assert.deepEqual(chrome, { backgroundColor: "rgba(0, 0, 0, 0)", borderTopStyle: "none" });
-  await flag.click();
-  const panel = page.getByRole("dialog", { name: "Flag a mistake" });
-  const save = panel.getByRole("button", { name: "Download report" });
-  await expect(save).toBeDisabled();
-  await panel.getByRole("combobox").selectOption("citation");
-  await panel.getByRole("button", { name: "Cancel" }).click();
-  await flag.click();
-  await expect(save).toBeDisabled();
-  await panel.getByRole("combobox").selectOption("rent");
-  const download = page.waitForEvent("download");
-  await save.click();
-  const file = await download;
-  const data = await readFile(await file.path(), "utf8");
-  assert.match(data, /^\{"version":1,"category":"rent","event":"[0-9a-f]{64}"\}$/);
-  assert.match(file.suggestedFilename(), /^doc-mistake-[0-9a-f]{16}\.json$/);
-  await expect(panel).toBeHidden();
-  assert.deepEqual(writes(), prior);
-  assert.deepEqual(errors, []);
-});

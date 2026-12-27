@@ -38,15 +38,17 @@ for (const theme of ["light", "dark"] as const) {
     const { page, origin } = await openApp(t, theme);
     await page.goto(`${origin}/knowledge`);
     await page.getByRole("button", { name: "Filter" }).click();
+    assert.equal(await page.getByLabel("Source", { exact: true }).count(), 0);
+    assert.deepEqual(await page.locator(".knowledge-tabs [role=tab]").allTextContents(), ["Articles", "Deal playbook"]);
     await page.getByLabel("Practice type", { exact: true }).fill("dental");
     await page.getByRole("button", { name: "Apply filters" }).click();
     const term = page.getByRole("button", { name: /Example equipment financing/ });
     await term.click();
-    await page.getByText("Example program sheet", { exact: true }).waitFor();
     const sources = page.getByRole("region", { name: "Sources", exact: true });
     const document = sources.getByRole("link", { name: "Filed document", exact: true });
     await document.waitFor({ timeout: 4000 });
     assert.equal(await document.getAttribute("href"), filedTermPath);
+    assert.doesNotMatch((await sources.textContent()) ?? "", /Example program sheet/);
     assert.equal(await sources.getByRole("link").count(), 1);
     const publish = page.getByRole("button", { name: "Publish", exact: true });
     await publish.waitFor();
@@ -97,7 +99,6 @@ const reviews = [
     path: `/knowledge?item=${exampleWorkflowId}&version=1`,
     reviewPath: `/api/engine/knowledge/${exampleWorkflowId}/1`,
     heading: "Example lease workflow",
-    detail: "Example workflow notes",
     reason: "Review due",
     review: { kind: "knowledge_revision", item_id: exampleWorkflowId, version: 1, stale_reasons: ["check_due"] },
   },
@@ -107,14 +108,13 @@ const reviews = [
     path: `/knowledge?confirmation=${exampleTownId}`,
     reviewPath: `/api/engine/home/cards/town_confirmation:${exampleTownId}`,
     heading: "Recheck the town for Example office park",
-    detail: "Example town map",
     reason: "Property geography changed",
     review: {
       kind: "town_confirmation",
       property_id: clientId(902),
       market_id: clientId(903),
       city: "Example town",
-      source_locator: "Example town map",
+      source_locator: "agent-central:training/example.json",
       stale_reasons: ["geography_changed"],
     },
   },
@@ -256,7 +256,7 @@ for (const theme of ["light", "dark"] as const) {
       await sheet.waitFor();
       return sheet;
     };
-    for (const { id, title, path, heading, detail, reason, review } of reviews) {
+    for (const { id, title, path, heading, reason, review } of reviews) {
       const row = moveRow(title);
       await row.waitFor();
       assert.equal(await row.count(), 1);
@@ -268,13 +268,14 @@ for (const theme of ["light", "dark"] as const) {
       await sheet.getByRole("link", { name: "Open record", exact: true }).click();
       await page.waitForURL(`${origin}${path}`);
       await page.getByRole("heading", { name: heading, exact: true }).waitFor();
-      await page.getByText(detail, { exact: true }).waitFor();
       if (review.kind === "knowledge_revision") {
+        assert.equal(await page.getByRole("region", { name: "Sources", exact: true }).count(), 0);
         await page.getByText("Version 1 · Current", { exact: true }).waitFor();
       } else {
         await page.goto(`${origin}${path}&mode=live`);
         await page.getByRole("heading", { name: heading, exact: true }).waitFor();
-        await page.getByText(detail, { exact: true }).waitFor();
+        await page.getByText("Example town", { exact: true }).waitFor();
+        await expect(page.getByText(/agent-central:/)).toHaveCount(0);
         assert.deepEqual(townReads, [`/api/engine/home/cards/town_confirmation:${id}`]);
       }
       await page.goto(`${origin}/?mode=live`);
@@ -506,6 +507,35 @@ const latestObservation = {
   sources: [{ id: clientId(908), locator: "Example November survey", observed_on: checkedOn }],
   steps: [],
 };
+
+test("articles show only web links, deals and filed documents as sources", async (t) => {
+  const { page, origin } = await openApp(t);
+  const revision = {
+    ...latestObservation,
+    sources: [
+      { id: clientId(910), locator: "agent-central:training/example.json" },
+      { id: clientId(911), locator: "post:example/v2", deal_id: clientId(912) },
+      { id: clientId(913), locator: "https://example.test/survey" },
+      { id: clientId(914), locator: "javascript:example()" },
+    ],
+  };
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+  );
+  await page.route(/\/api\/engine\/knowledge(?:\?|$)/, (route) => route.fulfill({ json: { revisions: [revision] } }));
+  await page.route(`**/api/engine/knowledge/${observationId}/2`, (route) => route.fulfill({ json: { revision } }));
+  await page.goto(`${origin}/knowledge?mode=live&item=${observationId}&version=2`);
+  const sources = page.getByRole("region", { name: "Sources", exact: true });
+  await sources.waitFor();
+  assert.deepEqual(await sources.getByRole("listitem").allInnerTexts(), [
+    "Open source deal",
+    "https://example.test/survey",
+  ]);
+  assert.equal(
+    await sources.getByRole("link", { name: "Open source deal" }).getAttribute("href"),
+    `/deals?deal=${clientId(912)}`,
+  );
+});
 
 test("Ask Doc keeps a signed-in partner on the exact Knowledge revision", async (t) => {
   const { page, origin } = await openApp(t, "dark");
@@ -1095,7 +1125,7 @@ test("Needs review labels today's deadline and retains the year on older dates",
     property_id: clientId(964),
     market_id: clientId(965),
     city: "Example town",
-    source_locator: "Example map",
+    source_locator: "https://example.test/map",
     due_on: "2026-12-09",
     stale_reasons: ["check_due", "geography_changed"],
   };
@@ -1110,7 +1140,7 @@ test("Needs review labels today's deadline and retains the year on older dates",
   await page.goto(`${origin}/knowledge?mode=live`);
   const due = page.getByRole("region", { name: "Needs review 5" });
   await due.getByRole("button", { name: /^Example review today/ }).waitFor();
-  for (const view of [due, page.getByRole("region", { name: "Revisions", exact: true })]) {
+  for (const view of [due, page.getByRole("region", { name: "Articles", exact: true })]) {
     if (view !== due) {
       await page.getByRole("button", { name: "Needs review", exact: true }).click();
       await page.locator(".knowledge-towns").waitFor();
@@ -1159,7 +1189,7 @@ test("Needs review labels today's deadline and retains the year on older dates",
     const townRow = entries.filter({ hasText: town.city });
     assert.equal(await townRow.getByRole("button").count(), 0);
     assert.equal(await townRow.locator("svg").count(), 0);
-    assert.match((await townRow.textContent()) ?? "", /Example map/);
+    assert.equal(await townRow.getByRole("link").getAttribute("href"), town.source_locator);
     assert.match((await townRow.textContent()) ?? "", /Geography changed/);
     assert.equal(await townRow.evaluate((node) => getComputedStyle(node.firstElementChild ?? node).cursor), "auto");
   }
@@ -1287,7 +1317,7 @@ for (const [width, theme] of [
       await page.getByRole("button", { name: "Needs review" }).click();
       await rows.first().waitFor();
       await assertCountBesideSearch();
-      await page.getByRole("button", { name: "All revisions" }).click();
+      await page.getByRole("button", { name: "All", exact: true }).click();
       await page.getByRole("button", { name: "Filter", exact: true }).click();
       await page.getByLabel("Kind", { exact: true }).fill("lender_term");
       await page.getByRole("button", { name: "Apply filters", exact: true }).click();
@@ -1347,7 +1377,7 @@ test("shared coverage opens on demand and reports gaps on a phone", async (t) =>
   await coverage.getByText("Deal workflow", { exact: true }).waitFor();
   await coverage.getByText("No live workflow", { exact: true }).first().waitFor();
   assert.ok(await page.locator("body").evaluate((node) => node.scrollWidth <= innerWidth));
-  await page.getByRole("button", { name: "All revisions" }).click();
+  await page.getByRole("button", { name: "All", exact: true }).click();
   assert.equal(await coverage.count(), 0);
   await search.waitFor();
   await page.locator(".knowledge-count").waitFor();

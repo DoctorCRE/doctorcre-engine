@@ -300,7 +300,7 @@ function TurnAnswerBody({
   docFetch: TurnRequests["docFetch"];
 }) {
   if (!turn.answer) return null;
-  const credited = creditedModel(turn, !!turn.second_opinion_of || isCompared);
+  const credited = turn.second_opinion_of || isCompared ? creditedModel(turn) : null;
   return (
     <>
       <DocReply text={turn.answer.text} sources={turn.answer.sources} turnId={turn.id} />

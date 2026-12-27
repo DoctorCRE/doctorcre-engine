@@ -960,18 +960,11 @@ test("Closing anniversaries rejects an engine response with a missing record ID 
 });
 
 for (const width of [1440, 390]) {
-  test(`Review workflows guides partners back to Home at ${width}px`, async (t) => {
+  test(`Review workflows opens Home without a redirect loop at ${width}px`, async (t) => {
     const { server, context } = await app(t, { width, touch: width === 390 });
     const page = await context.newPage();
     const response = await page.goto(server.origin + "/review-workflows?email=example#homeEmailFollowups");
     assert.equal(response?.status(), 200);
-    const main = page.getByRole("main");
-    await expect(main.getByRole("heading", { name: "Review workflows", exact: true })).toBeVisible({
-      timeout: WAIT_MS,
-    });
-    await expect(main.getByRole("link", { name: "Deals", exact: true })).toHaveAttribute("href", "/deals");
-    await expect(main.getByRole("link", { name: "Calendar", exact: true })).toHaveAttribute("href", "/calendar");
-    await main.getByRole("link", { name: "Home", exact: true }).click();
     await expect(page).toHaveURL(server.origin + "/");
     await expect(page.locator("#homeRoot[data-home-ready]")).toBeVisible({ timeout: WAIT_MS });
   });

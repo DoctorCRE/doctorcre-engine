@@ -45,7 +45,9 @@ export function ShareChatDialog({
 
   async function loadShares(signal: AbortSignal) {
     const next = await docFetch(path, outgoingShares, { signal });
-    if (!signal.aborted) setList(next);
+    if (signal.aborted) return;
+    const recipients = next.recipients.map(({ id, name }) => ({ id, name: name.trim().split(/\s+/, 1)[0] ?? "" }));
+    setList({ ...next, recipients });
   }
 
   const loadFirst = useEffectEvent(loadShares);

@@ -108,7 +108,7 @@ type DocFetch = <T>(
 
 type TestedDisplayExports = {
   AnswerTableBlock: ComponentType<{ table: AnswerTable }>;
-  creditedModel(turn: Turn, compared: boolean): string | null;
+  creditedModel(turn: Turn): string | null;
   currentTurn(turns: Turn[]): Turn | undefined;
   DocRecordPicker: ComponentType<{
     leadOnly?: boolean;
@@ -544,18 +544,17 @@ test("isActiveTurn, isPendingTurn, creditedModel, and currentTurn reflect turn s
   assert.equal(currentTurn([answered, waiting]), undefined);
 
   assert.equal(
-    creditedModel(makeTurn({ answered_model: { provider: "codex", model: "gpt-5", effort: "high" } }), false),
+    creditedModel(makeTurn({ answered_model: { provider: "codex", model: "gpt-5", effort: "high" } })),
     "Codex · gpt-5",
   );
   assert.equal(
-    creditedModel(makeTurn({ answered_model: { provider: "claude", model: "", effort: "high" } }), false),
+    creditedModel(makeTurn({ answered_model: { provider: "claude", model: "", effort: "high" } })),
     "Claude Code",
   );
-  assert.equal(creditedModel(makeTurn({ answered_by: "backup" }), false), "backup");
-  assert.equal(creditedModel(makeTurn({ answered_by: "claude" }), false), null);
-  assert.equal(creditedModel(makeTurn({ answered_by: "claude" }), true), "Claude Code");
-  assert.equal(creditedModel(makeTurn({ answered_by: "codex" }), false), "Codex");
-  assert.equal(creditedModel(makeTurn({ answered_by: "unknown" }), true), null);
+  assert.equal(creditedModel(makeTurn({ answered_by: "backup" })), "backup");
+  assert.equal(creditedModel(makeTurn({ answered_by: "claude" })), "Claude Code");
+  assert.equal(creditedModel(makeTurn({ answered_by: "codex" })), "Codex");
+  assert.equal(creditedModel(makeTurn({ answered_by: "unknown" })), null);
 });
 
 test("ReplyExplanation renders target, evidence, reason, confirmation time, and outcome variants", () => {
@@ -840,7 +839,7 @@ test("AnswerTableBlock and DocReply render tables, markdown, speaker controls, a
     [...withTurn.querySelectorAll(".doc-chat__speaker-row button")].map(
       (button) => button.getAttribute("aria-label") ?? button.textContent?.trim(),
     ),
-    ["Copy answer", "Flag mistake"],
+    ["Copy answer"],
   );
   assert.equal(withTurn.querySelector('a[href="https://example.com/signal"]')?.textContent, "Signal");
   assert.equal(withTurn.querySelector('a[href="https://unlisted.example/item"]'), null);

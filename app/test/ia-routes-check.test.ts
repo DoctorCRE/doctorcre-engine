@@ -69,10 +69,16 @@ const originalPaths = [
   "/calls",
   "/calls.html",
   "/reports",
+  "/charts",
+  "/review-workflows",
+  "/client-portal",
 ];
 
 const newHomes: Record<string, string> = {
   "/reports": "/?view=charts",
+  "/charts": "/?view=charts",
+  "/review-workflows": "/",
+  "/client-portal": "/deals",
   "/workspace": "/",
   "/pipeline": "/deals?view=board",
   "/business": "/",
@@ -130,6 +136,21 @@ test("the approved map accounts for every original path with a permanent home", 
       navigationItems.map((item) => item.label),
       `${path}: identical navigation`,
     );
+  }
+});
+
+test("unknown browser pages offer Home while missing API routes keep JSON", async () => {
+  for (const method of ["GET", "HEAD"]) {
+    const options = { method, headers: { accept: "text/html,application/xhtml+xml" } };
+    const page = await handleDoctorcreRequest(new Request(origin + "/missing-page", options), env);
+    assert.equal(page.status, 404);
+    assert.match(page.headers.get("content-type") ?? "", /^text\/html/);
+    if (method === "GET") assert.match(await page.text(), /Page not found\. <a href="\/">Go to Home<\/a>\./);
+    else assert.equal(page.body, null);
+    const api = await handleDoctorcreRequest(new Request(origin + "/api/missing", options), env);
+    assert.equal(api.status, 404);
+    assert.match(api.headers.get("content-type") ?? "", /^application\/json/);
+    if (method === "GET") assert.deepEqual(await api.json(), { error: "not_found" });
   }
 });
 

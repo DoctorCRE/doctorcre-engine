@@ -172,7 +172,7 @@ test("ShareChatDialog loads shares with loading status, recovers on retry, previ
       loadAttempt += 1;
       if (loadAttempt === 1) return schema.parse(await initialLoad.promise);
       return schema.parse({
-        recipients: [{ id: partnerId, name: "Dell" }],
+        recipients: [{ id: partnerId, name: "Dell Example" }],
         shares: activeShares,
       });
     }
@@ -223,6 +223,7 @@ test("ShareChatDialog loads shares with loading status, recovers on retry, previ
   await act(async () => previewButton.click());
 
   assert.match(host.textContent, /Preview for Dell/);
+  assert.doesNotMatch(host.textContent, /Dell Example/);
   assert.match(host.textContent, /Initial question\?/);
   assert.deepEqual(calls.at(-1), {
     path: `/conversations/${chatId}/shares/preview`,
@@ -239,6 +240,7 @@ test("ShareChatDialog loads shares with loading status, recovers on retry, previ
   await act(async () => buttonByText(host, "Confirm share").click());
   assert.equal(host.querySelector('[role="status"]')?.textContent, "Copy shared.");
   assert.match(host.textContent, /Shared with Dell/);
+  assert.doesNotMatch(host.textContent, /Dell Example/);
   assert.equal(host.querySelectorAll('[aria-label="Active shares"] > li').length, 1);
 
   await act(async () => buttonByText(host, "Revoke").click());
@@ -257,7 +259,7 @@ test("ShareChatDialog disables Confirm share for empty previews and shows partia
     if (path === `/conversations/${chatId}/shares` && !options?.body) {
       loadCalls += 1;
       if (loadCalls === 2) throw Error("Reload failed");
-      return schema.parse({ recipients: [{ id: partnerId, name: "Dell" }], shares: [] });
+      return schema.parse({ recipients: [{ id: partnerId, name: "Joe Example" }], shares: [] });
     }
     if (path === `/conversations/${chatId}/shares/preview`) {
       previewCalls += 1;
@@ -270,10 +272,10 @@ test("ShareChatDialog disables Confirm share for empty previews and shows partia
   };
 
   const { host } = await mount(t, createElement(ShareChatDialog, { chatId, onClose: () => {}, docFetch }));
-  await act(async () => buttonByText(host, "Preview for Dell").click());
+  await act(async () => buttonByText(host, "Preview for Joe").click());
   assert.equal(buttonByText(host, "Confirm share").disabled, true);
 
-  await act(async () => buttonByText(host, "Preview for Dell").click());
+  await act(async () => buttonByText(host, "Preview for Joe").click());
   assert.equal(buttonByText(host, "Confirm share").disabled, false);
   await act(async () => buttonByText(host, "Confirm share").click());
   assert.equal(host.querySelector('[role="status"]')?.textContent, "Copy shared. Active shares couldn’t be loaded.");

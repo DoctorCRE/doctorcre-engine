@@ -1311,7 +1311,7 @@ for (const [width, height] of [
         for (const reload of [false, true]) {
           if (reload) await page.reload();
           await expect(firstAnswer).toBeVisible();
-          await expect(firstCredit).toBeVisible();
+          await expect(firstCredit).toHaveCount(fails ? 0 : 1);
           await expect(firstLink).toHaveAttribute("href", firstEvidence.href);
           await expect(turns.getByRole("link", { name: firstEvidence.label, exact: true })).toHaveCount(0);
           if (fails) {

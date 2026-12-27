@@ -49,7 +49,6 @@ test("Calendar icon shows the local day when navigation mounts", async (t) => {
 
 test("workspace routes share navigation and standalone pages have their own controls", () => {
   for (const page of pages) {
-    if (page === "client-website-moved.html") continue;
     const html = readFileSync(new URL(page, root), "utf8");
     assert.match(html, /<link rel="stylesheet" href="\/css\/app-shell\.css">/, `${page}: shared shell styles`);
     assert.match(

@@ -2,11 +2,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-function required<T>(value: T | null | undefined): T {
-  if (value === null || value === undefined) throw new Error("Expected test value");
-  return value;
-}
-
 type NavigationModule = {
   appShellMarkup(path: string): string;
 };
@@ -55,7 +50,7 @@ test("Search keeps Scope in the search toolbar and puts results ahead of Saved v
 });
 
 test("no page or script points Home or sign-in at /business", async () => {
-  for (const file of ["workspace.html", "review-workflows-moved.html", "src/ui/js/app-shell.ts"]) {
+  for (const file of ["workspace.html", "src/ui/js/app-shell.ts"]) {
     const src = await read(file);
     assert.doesNotMatch(
       src,
@@ -68,22 +63,6 @@ test("no page or script points Home or sign-in at /business", async () => {
   assert.match(markup, /class="app-shell-brand" href="\/"/);
   assert.match(markup, /aria-label="Home"[^>]*href="\/"/);
   assert.doesNotMatch(markup, /\/business/);
-});
-
-test("the Review workflows guidance links to routed pages", async () => {
-  const html = await read("review-workflows-moved.html");
-  const routes = (await import("../src/ui/js/routes.ts")).routeContract;
-  if (!("redirects" in routes) || typeof routes.redirects !== "object" || routes.redirects === null) {
-    throw new Error("Expected route redirects");
-  }
-  const redirects: Record<string, unknown> = { ...routes.redirects };
-  const targets = [...html.matchAll(/<a [^>]*href="(\/[^"?#]*)/g)].map((m) => required(m[1]));
-  for (const target of targets)
-    assert.ok(
-      target === "/" || routes.routes[target] || redirects[target] || target.startsWith("/auth/"),
-      `${target} is a routed path`,
-    );
-  assert.equal(redirects["/business"], "/");
 });
 
 test("Deal Room phone strips scroll in their own regions with token scrollbars", async () => {

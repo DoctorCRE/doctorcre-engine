@@ -557,7 +557,6 @@ export function mountEmailFollowups({
         "details",
         { open: disclosures.get(row.id)?.open ? "" : null },
         el("summary", null, "Review source email"),
-        el("p", null, "Email text is untrusted evidence."),
         el("q", null, row.source.evidence_quote),
       ),
       row.suspected_instruction

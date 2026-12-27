@@ -1496,9 +1496,14 @@ function redirectTarget(url: URL, redirect: string) {
 async function redirectResponse(request: Request, env: AppEnv, url: URL, redirect: string) {
   if (!isRead(request)) return methodNotAllowed();
   const destination = new URL(redirectTarget(url, redirect), url.origin);
-  for (const [key, value] of url.searchParams)
-    if (!destination.searchParams.has(key)) destination.searchParams.append(key, value);
-  destination.hash = url.hash;
+  if (url.pathname === "/client-portal") {
+    const deal = url.searchParams.get("deal");
+    if (deal) destination.search = new URLSearchParams({ deal, tab: "client-portal" }).toString();
+  } else if (url.pathname !== "/review-workflows") {
+    for (const [key, value] of url.searchParams)
+      if (!destination.searchParams.has(key)) destination.searchParams.append(key, value);
+    destination.hash = url.hash;
+  }
   if (UNGATED_PAGES.has(destination.pathname)) return Response.redirect(destination, 308);
   const targetRequest = new Request(destination, request);
   const gate = await pageGate(request, env, gateRequestFor(targetRequest, destination.pathname));
@@ -1556,7 +1561,6 @@ type PageRoute = {
   route: string;
   engineChat: boolean;
   reviewView: boolean;
-  clientPortalDeal: string | null;
   asset: string | undefined;
 };
 
@@ -1578,7 +1582,6 @@ function pageRoute(url: URL): PageRoute {
     route,
     engineChat,
     reviewView: dealView === "review" || dealView === "dropped-prospect",
-    clientPortalDeal: route === "/client-portal" ? searchParams.get("deal") : null,
     asset: pageAsset(url, route, engineChat, dealView),
   };
 }
@@ -1586,7 +1589,7 @@ function pageRoute(url: URL): PageRoute {
 const pageRedirect = (gate: Response, location: string) =>
   gatedResponse(gate, new Response(null, { status: 302, headers: { location, "cache-control": "no-store" } }));
 
-// Action links, review views and client website links open only after the gate passes.
+// Action links and review views open only after the gate passes.
 async function gatedPageLink(request: Request, env: AppEnv, url: URL, gate: Response, page: PageRoute) {
   const engineActionLink = page.route === "/a/:ref";
   if (engineActionLink && retiredActionLink(url.pathname.slice(3)))
@@ -1596,8 +1599,6 @@ async function gatedPageLink(request: Request, env: AppEnv, url: URL, gate: Resp
     url.searchParams.delete("view");
     return pageRedirect(gate, url.pathname + url.search);
   }
-  if (page.clientPortalDeal)
-    return pageRedirect(gate, `/deals?${new URLSearchParams({ deal: page.clientPortalDeal, tab: "client-portal" })}`);
   return gatedPage(request, env, gate, `/${page.asset}`);
 }
 
@@ -1606,8 +1607,7 @@ async function pageResponse(request: Request, env: AppEnv, url: URL) {
   if (!page.asset) return null;
   if (!isRead(request)) return methodNotAllowed();
   const gateRequest = page.engineChat ? request : gateRequestFor(request, url.pathname);
-  if (page.route !== "/a/:ref" && !page.reviewView && !page.clientPortalDeal)
-    return gatedAsset(request, env, gateRequest, `/${page.asset}`);
+  if (page.route !== "/a/:ref" && !page.reviewView) return gatedAsset(request, env, gateRequest, `/${page.asset}`);
   const gate = await pageGate(request, env, gateRequest);
   if (gate.status !== 200) return gate;
   return gatedPageLink(request, env, url, gate, page);
@@ -1752,6 +1752,20 @@ async function dataResponse(request: Request, env: AppEnv, url: URL) {
   return null;
 }
 
+function missingRoute(request: Request, pathname: string) {
+  if (!isRead(request) || pathname.startsWith("/api/") || !request.headers.get("accept")?.includes("text/html"))
+    return notFound();
+  const html =
+    '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Page not found</title><main>Page not found. <a href="/">Go to Home</a>.</main></html>';
+  return secure(
+    new Response(request.method === "HEAD" ? null : html, {
+      status: 404,
+      headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+    }),
+    pathname,
+  );
+}
+
 // Each stage answers only the paths it owns, in the order the App has always matched them.
 async function handleRequest(request: Request, env: AppEnv) {
   const url = new URL(request.url);
@@ -1759,7 +1773,7 @@ async function handleRequest(request: Request, env: AppEnv) {
     (await entryResponse(request, env, url)) ??
     (await pageResponse(request, env, url)) ??
     (await dataResponse(request, env, url)) ??
-    notFound()
+    missingRoute(request, url.pathname)
   );
 }
 

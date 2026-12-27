@@ -323,7 +323,6 @@ export function LeadJobs({
             queueJobs();
           }}
         >
-          <p>Up to five active jobs across chats. Doc runs two at a time.</p>
           <label>
             Instructions for each lead
             <textarea

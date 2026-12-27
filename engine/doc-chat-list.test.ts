@@ -460,6 +460,35 @@ test("listChats validates ids, q, and before inputs before querying", async () =
 	});
 });
 
+test("chat names keep a complete sentence or the last whole word of a long question", async () => {
+	const handlers = makeHandlers();
+	const topic =
+		"Compare the proposed renewal terms with the current agreement before the next";
+	for (const [question, expected] of [
+		["First contact. " + topic, "First contact."],
+		[topic + " meeting with the team", topic],
+		[
+			"What is the estimate? Include fees.",
+			"What is the estimate? Include fees.",
+		],
+	] as const) {
+		const { id } = await seedChat({
+			turns: [
+				{
+					position: 1,
+					createdAt: "2026-06-15T12:00:00Z",
+					question,
+					state: "queued",
+				},
+			],
+		});
+		const { conversations } = await runAs("joe", (tx) =>
+			handlers.listChats(tx, { ids: id }, ownerSession),
+		);
+		assert.equal(conversations[0]?.title, expected);
+	}
+});
+
 test("listChats orders pinned and unpinned chats, paginates cleanly via before cursor, and filters archived and ids", async () => {
 	const handlers = makeHandlers();
 	const pinnedNew = await seedChat({

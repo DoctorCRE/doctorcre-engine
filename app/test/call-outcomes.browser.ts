@@ -201,7 +201,7 @@ test("each applied change says what changed, quotes the call, and opens the guid
   assert.equal(callChangeText({ kind: "phase_move", payload: { value: "pending" } }), "Phase moved to On Deck");
   const dom = callOutcomeDom(synthetic());
   const html = dom.window.document.body.innerHTML;
-  assert.match(html, /Applied from the Oct 26 pipeline call/);
+  assert.match(html, /From the Oct 26 Monday review/);
   assert.match(html, /<q>Bayside moves to negotiation<\/q>/);
   assert.doesNotMatch(html, /data-call-undo|data-call-reviewed|Looks right/);
   assert.match(html, /Review call/);
@@ -254,10 +254,10 @@ test("a failed read says it could not check; a signed-out read stays quiet", asy
   });
   await view.refresh();
   assert.equal(container.hidden, false);
-  assert.match(container.textContent, /Couldn't check for changes from the pipeline call\./);
+  assert.match(container.textContent, /Couldn't check for changes from the Monday review\./);
   fail = null;
   await view.click({ target: container.querySelector("[data-call-recheck]") });
-  assert.match(container.innerHTML, /Applied from the Oct 26 pipeline call/);
+  assert.match(container.innerHTML, /From the Oct 26 Monday review/);
   fail = Object.assign(new Error("signed out"), { status: 401 });
   await view.refresh();
   assert.equal(container.hidden, true);

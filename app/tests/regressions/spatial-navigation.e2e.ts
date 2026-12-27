@@ -32,9 +32,7 @@ test(
       expect((await land(path)).pathname, path).toBe("/deals");
     const workflow = await land("/deal-workflow");
     expect(`${workflow.pathname}?tab=${workflow.searchParams.get("tab")}`).toBe("/knowledge?tab=playbook");
-    await expect(
-      browser.locator("[role=tab][aria-selected=true]").filter({ hasText: "Workflow playbook" }),
-    ).toBeVisible();
+    await expect(browser.locator("[role=tab][aria-selected=true]").filter({ hasText: "Deal playbook" })).toBeVisible();
     const withDeal = await land(`/deal-workflow?deal=${deal}`);
     expect(withDeal.pathname).toBe("/knowledge");
     expect(withDeal.searchParams.get("deal")).toBe(deal);

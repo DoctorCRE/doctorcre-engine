@@ -106,7 +106,7 @@ async function openApp(t: TestContext, mobile: boolean) {
 test("the phone playbook wraps step titles between words", async (t) => {
   const { page, origin } = await openApp(t, true);
   await page.goto(`${origin}/knowledge`);
-  await page.getByRole("tab", { name: "Workflow playbook" }).click();
+  await page.getByRole("tab", { name: "Deal playbook" }).click();
   const label = page
     .getByRole("button", { name: "Count the example keys" })
     .locator(".playbook-step-copy > span")
@@ -130,11 +130,11 @@ for (const mobile of [false, true]) {
   test(`Knowledge opens the playbook in ${mobile ? "light on a phone" : "dark on desktop"}`, async (t) => {
     const { page, origin } = await openApp(t, mobile);
     await page.goto(`${origin}/knowledge`);
-    const playbookTab = page.getByRole("tab", { name: "Workflow playbook" });
+    const playbookTab = page.getByRole("tab", { name: "Deal playbook" });
     if (mobile) await playbookTab.click();
     else {
       // Keyboard users reach the inactive tab with the arrow keys.
-      await page.getByRole("tab", { name: "Revisions" }).focus();
+      await page.getByRole("tab", { name: "Articles" }).focus();
       await page.keyboard.press("ArrowRight");
       assert.equal(await playbookTab.evaluate((tab) => tab === document.activeElement), true);
     }

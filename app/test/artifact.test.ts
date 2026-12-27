@@ -379,6 +379,9 @@ test("Home remains in the artifact while retired Work pages are gone", async (t)
   const paths = built.manifest.files.map((file) => file.path);
   for (const path of [
     "review-workflows.html",
+    "review-workflows-moved.html",
+    "client-website-moved.html",
+    "calls.html",
     "js/workspace-command-center.js",
     "js/workspace-command-center-model.js",
     "business-workspace.html",
@@ -393,7 +396,6 @@ test("Home remains in the artifact while retired Work pages are gone", async (t)
   }
   for (const path of [
     "workspace.html",
-    "review-workflows-moved.html",
     "js/ui-visual-system.generated.js",
     "js/ui-command-feedback.generated.js",
     "css/business-workspace.css",

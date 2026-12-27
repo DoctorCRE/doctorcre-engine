@@ -376,6 +376,7 @@ test("the queue uses the picked lead and trimmed instructions and reuses the bat
     }),
   );
   const queue = button("Queue lead jobs");
+  assert.doesNotMatch(document.body.textContent, /five active jobs|two at a time/i);
   const instructions = element("textarea");
   assert.equal(queue.disabled, true);
   await click(button("Pick a lead"));

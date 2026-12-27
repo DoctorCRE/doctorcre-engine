@@ -82,7 +82,7 @@ function callOutcomeTitle(call: CallOutcomeRecord, calls: readonly CallOutcomeRe
     .map((other) => other.session_id)
     .sort();
   const suffix = matching.length > 1 ? ` · call ${matching.indexOf(call.session_id) + 1}` : "";
-  return `Applied from the ${dayLabel(call.call_date)} pipeline call${time ? ` · ${time}` : ""}${suffix}`;
+  return `From the ${dayLabel(call.call_date)} Monday review${time ? ` · ${time}` : ""}${suffix}`;
 }
 
 export function callOutcomeCards(document: Document, calls: readonly CallOutcomeRecord[]): HTMLElement[] {
@@ -135,7 +135,7 @@ const uncheckedNotice = (el: El): HTMLElement =>
   el(
     "p",
     { class: "call-outcome-note", role: "status" },
-    "Couldn't check for changes from the pipeline call.\n  ",
+    "Couldn't check for changes from the Monday review.\n  ",
     el("button", { type: "button", class: "call-outcome-action", "data-call-recheck": "" }, "Check again"),
   );
 
