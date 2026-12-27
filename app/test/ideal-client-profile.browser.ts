@@ -13,7 +13,7 @@ type Profile = {
   state: string | null;
   won_deals: number;
   clients: number;
-  evidence: { deal_id: string; closed_on: string }[];
+  evidence: { deal_id: string; deal_name?: string; closed_on: string }[];
   hypothesis?: string;
 };
 
@@ -36,7 +36,11 @@ const snapshot = (): { schema_version: string; coverage: string; profiles: Profi
       won_deals: 2,
       clients: 1,
       evidence: [
-        { deal_id: "00000000-0000-4000-8000-000000000001", closed_on: "2025-02-01" },
+        {
+          deal_id: "00000000-0000-4000-8000-000000000001",
+          deal_name: "Example Orthodontic Specialists of the Northern Coast",
+          closed_on: "2025-02-01",
+        },
         { deal_id: "00000000-0000-4000-8000-000000000002", closed_on: "2025-03-01" },
       ],
       hypothesis: "Historical fit, not a prediction or qualification rule.",
@@ -173,6 +177,18 @@ for (const width of [1280, 390])
       await region.locator("summary").first().click();
       await region.getByText("Dental", { exact: true }).waitFor();
       await region.getByRole("row").filter({ hasText: "Dental" }).locator("summary").click();
+      const dateLines = await dental.locator("time").evaluateAll((dates) =>
+        dates.map((date) => {
+          const text = document.createRange();
+          text.selectNodeContents(date);
+          return new Set([...text.getClientRects()].map(({ top }) => Math.round(top))).size;
+        }),
+      );
+      assert.deepEqual(dateLines, [1, 1], "each closing month and year stays on one line");
+      if (width === 390) {
+        const [list, row] = await Promise.all([dental.locator("ul").boundingBox(), dental.boundingBox()]);
+        assert.ok(list && row && list.width > row.width * 0.9, "the wins list takes the full card on a phone");
+      }
       assert.equal(await region.evaluate((el) => el.scrollWidth <= el.clientWidth), true);
       assert.deepEqual(
         await page

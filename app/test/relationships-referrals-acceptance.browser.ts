@@ -627,11 +627,14 @@ const choice = (scope: Locator, name: RegExp) =>
   visible(scope.getByRole("radio", { name }).or(scope.getByRole("button", { name }))).first();
 const submit = (scope: Locator) =>
   visible(scope.getByRole("button", { name: /^(save|record|send|log|confirm|done|yes)\b/i }));
-const isChosen = (target: Locator) =>
-  target.evaluate(
-    (element) =>
-      element.matches(":checked") ||
-      ["aria-pressed", "aria-checked", "aria-selected"].some((name) => element.getAttribute(name) === "true"),
+/** Whether each match is chosen, read at once: none when a save has already taken the choice away. */
+const chosenStates = (target: Locator) =>
+  target.evaluateAll((elements) =>
+    elements.map(
+      (element) =>
+        element.matches(":checked") ||
+        ["aria-pressed", "aria-checked", "aria-selected"].some((name) => element.getAttribute(name) === "true"),
+    ),
   );
 
 /** Shows a choice that may sit on the page or in a sheet behind its own button. */
@@ -651,8 +654,9 @@ async function finish({ page, state }: App, chosen: Locator, sent: number) {
   const next = await settles(async () => {
     if (state.writes.length > sent) return "saved";
     const scope = await top(page);
-    assert.ok(!(await chosen.count()) || (await isChosen(chosen)), "the choice is not made yet");
-    assert.ok(await submit(scope).last().isEnabled(), "the form cannot be saved yet");
+    assert.ok((await chosenStates(chosen)).every(Boolean), "the choice is not made yet");
+    const enabled = page.getByRole("button", { disabled: false });
+    assert.ok(await submit(scope).last().and(enabled).count(), "the form cannot be saved yet");
     return "ready";
   }, WAIT);
   if (next === "ready")
@@ -1389,7 +1393,7 @@ matrix("Failure: a conflict in referral review keeps the answer and shows the ne
   await expect(visible(sheet.getByText(/changed since you opened it/i)).first()).toBeVisible();
   await expect(visible(sheet.getByText(conflictFact)).first()).toBeVisible();
   await expect(chosen).toBeVisible();
-  assert.ok(await isChosen(chosen), "the answer is still chosen");
+  assert.deepEqual(await chosenStates(chosen), [true], "the answer is still chosen");
   assert.equal(state.writes.length, 1, "a conflict is the partner's to retry");
 });
 

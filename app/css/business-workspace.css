@@ -166,6 +166,8 @@ a.tab[aria-current="page"] { border-color: var(--hairline-strong); background: v
 .historical-fit table { width: 100%; min-width: 580px; font-size: var(--font-size-small); }
 .historical-fit th, .historical-fit td { padding: 8px; text-align: left; vertical-align: top; }
 .historical-fit td:last-child { max-width: 320px; overflow-wrap: anywhere; }
+.historical-fit td a { column-gap: 0.5ch; }
+.historical-fit time { white-space: nowrap; }
 .historical-fit .chart-scroll { overflow-x: auto; max-width: 100%; }
 @media (max-width: 600px) {
   .historical-fit table { min-width: 0; }
@@ -175,7 +177,7 @@ a.tab[aria-current="page"] { border-color: var(--hairline-strong); background: v
   .historical-fit tr { padding-block: 12px; border-top: 1px solid var(--hairline); }
   .historical-fit td { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .historical-fit td::before { content: attr(data-label); font-weight: var(--font-weight-strong); }
-  .historical-fit td:last-child { max-width: none; }
+  .historical-fit td:last-child { grid-template-columns: 1fr; max-width: none; }
   .historical-fit td ul { padding-left: 16px; }
   .historical-fit form button { flex: 1 1 auto; }
 }
