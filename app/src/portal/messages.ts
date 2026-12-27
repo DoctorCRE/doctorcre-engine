@@ -1,4 +1,4 @@
-import { dayLabel, esc, fields, list, text, viewerOf } from "./home.ts";
+import { dayLabel, esc, fields, list, messageLabel, text, viewerOf } from "./home.ts";
 
 const sentTime = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Chicago",
@@ -8,11 +8,15 @@ const sentTime = new Intl.DateTimeFormat("en-US", {
 
 export const messageSendFailed = "Couldn't send. Your message is still here. Try again.";
 
-export function messageForm(action: string, composer: Record<string, unknown>, body: unknown = "", status = "") {
+export function messageForm(
+  action: string,
+  composer: Record<string, unknown>,
+  { label = messageLabel(), body = "", status = "" } = {},
+) {
   return `<form action="${esc(action)}" method="post" data-portal-message>
   <input type="hidden" name="csrf" value="${esc(composer.csrf)}">
   <input type="hidden" name="idempotency_key" value="${esc(composer.idempotency_key)}">
-  <label for="portal-message-body">Message your broker</label>
+  <label for="portal-message-body">${esc(label)}</label>
   <textarea id="portal-message-body" name="body" rows="3" required>
 ${esc(body)}</textarea>
   <button class="portal-primary" type="submit">Send message</button>
@@ -26,6 +30,7 @@ export function messagesSection(data: unknown): string {
   const page = fields(data);
   const deal = fields(page.deal);
   const id = text(deal.id);
+  const label = messageLabel(viewer.deals.find((current) => current.id === id)?.partner_first_name);
   const unread = typeof page.unread === "number" ? page.unread : null;
   const lastSeen = Date.parse(text(page.last_seen_at));
   const messages = list(page.messages);
@@ -42,22 +47,22 @@ export function messagesSection(data: unknown): string {
   );
   const items = messages
     .map((message) => {
-      const broker = message.author_kind === "broker";
+      const fromPartner = message.author_kind === "broker";
       const fresh = recent.has(message);
       const body = esc(message.body).replace(/\n/g, "<br>");
       const sent = Date.parse(text(message.sent_at));
       const timestamp = Number.isFinite(sent)
         ? `<time datetime="${esc(message.sent_at)}">${dayLabel(message.sent_at)} at ${sentTime.format(sent)}</time>`
         : "";
-      return `<li class="${broker ? "broker" : "client"}"><p><strong>${esc(message.author)}</strong>${fresh ? " · <strong>New</strong>" : ""}${timestamp}</p><p>${body}</p></li>`;
+      return `<li class="${fromPartner ? "broker" : "client"}"><p><strong>${esc(message.author)}</strong>${fresh ? " · <strong>New</strong>" : ""}${timestamp}</p><p>${body}</p></li>`;
     })
     .join("");
   const composer = fields(page.composer);
   const form =
     !viewer.preview && text(composer.csrf)
-      ? messageForm(`/deals/${id}/messages`, composer)
+      ? messageForm(`/deals/${id}/messages`, composer, { label })
       : `<div class="portal-panel preview-composer">
-          <strong>Message your broker</strong>
+          <strong>${esc(label)}</strong>
           <div class="muted">${viewer.preview ? "Preview is read only" : "This deal is closed. Messages are read only."}</div>
           <button class="portal-primary" type="button" disabled>Send message</button>
         </div>`;

@@ -198,6 +198,8 @@ test("portal renders the Managed Turnstile form and the script-free, token-free 
   );
   assert.match(signIn.headers.getSetCookie()[0] ?? "", /^__Host-doctorcre_portal_form=/);
   const form = await signIn.text();
+  assert.match(form, /Use the email address on your invitation\./);
+  assert.doesNotMatch(form, /\bbroker\b/i);
   assert.match(form, /name="email"/);
   assert.match(form, /name="nonce" value="form-nonce"/);
   assert.match(form, /data-sitekey="fixture-widget" data-action="portal_magic_link"/);
@@ -239,7 +241,7 @@ test("the portal shell exposes sign out with the session token and renders an en
   const home = await handleDoctorcreRequest(request("/", browser), env);
   assert.equal(home.status, 200);
   const html = await home.text();
-  assert.match(html, /Waiting on your broker/);
+  assert.match(html, /Waiting on an update/);
   assert.match(html, /<form action="\/sign-out" method="post">/);
   assert.match(html, /name="csrf" value="session-proof"/);
   const preview = await handleDoctorcreRequest(request("/preview", browser), env);
@@ -474,7 +476,7 @@ for (const preview of [false, true]) {
       const html = await response.text();
       assert.match(html, /This page isn’t available/);
       assert.ok(html.includes(`href="${path}">Portal home`));
-      assert.doesNotMatch(html, /Waiting on your broker|Example Contact|Deal sections|Broker Preview/);
+      assert.doesNotMatch(html, /Waiting on an update|Example Contact|Deal sections|Partner Preview/);
     }
     env.CLIENT_PORTAL.fetch = async () =>
       Response.json({ deal, composer: { csrf: "proof", idempotency_key: deal.id } });

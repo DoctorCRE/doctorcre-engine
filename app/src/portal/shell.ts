@@ -262,7 +262,7 @@ async function readMessageDraft(request: Request): Promise<MessageDraft | undefi
 
 function messageFailurePage(path: string, status: number, draft?: MessageDraft) {
   const controls = draft
-    ? messageForm(path, draft, draft.body, messageSendFailed)
+    ? messageForm(path, draft, { body: draft.body, status: messageSendFailed })
     : `<p>This message could not be read.</p><a href="${escapeHtml(path)}">Return to Messages</a>`;
   return new Response(
     `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Try sending your message again</title><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/portal.css"><main class="portal-content"><h1>Try sending your message again</h1>${controls}</main></html>`,

@@ -550,6 +550,8 @@ grant select on portal_tour_response to portal_projection_owner;
 grant select (deal_id, last_seen_at) on portal_message_seen to portal_projection_owner;
 grant select (id, deal_id, author_party_id, author_user_id, body, sent_at) on portal_message to portal_projection_owner;
 grant select (id, name) on party, deal to portal_projection_owner;
+grant select (owner_user_id) on deal to portal_projection_owner;
+grant select (id, slug, is_account_partner) on app_user to portal_projection_owner;
 grant select (deal_id, phase, happened_at) on deal_phase_change to portal_projection_owner;
 grant select (slug, label) on phase to portal_projection_owner;
 grant select (id, deal_id, what, due_on, owner_party_id, status) on next_step to portal_projection_owner;
@@ -567,8 +569,10 @@ create policy portal_client_copy_read on playbook_snapshot for select to portal_
 	using (released_at is not null and portal_is_released(deal_id, 'client_copy', id));
 
 create view portal_deals with (security_barrier = true) as
-select e.deal_id, d.name
+select e.deal_id, d.name,
+	case u.slug when 'joe' then 'Joe' when 'dell' then 'Dell' end as partner_first_name
 from portal_enrollment e join deal d on d.id = e.deal_id
+left join app_user u on u.id = d.owner_user_id and u.is_account_partner
 where e.revoked_at is null and e.party_id = portal_session_party();
 
 create view portal_identity with (security_barrier = true) as

@@ -52,8 +52,17 @@ export const viewerSchema: z.ZodType<PortalViewer> = z.object({
   name: z.string(),
   preview: z.boolean(),
   app_origin: z.string().nullable(),
-  deals: z.array(z.object({ id: z.guid(), name: z.string(), has_website: z.boolean().optional() })),
+  deals: z.array(
+    z.object({
+      id: z.guid(),
+      name: z.string(),
+      has_website: z.boolean().optional(),
+      partner_first_name: z.string().nullish(),
+    }),
+  ),
 });
+
+export const messageLabel = (partner?: string | null) => (partner ? `Message ${partner}` : "Send a message");
 
 export function viewerOf(data: unknown) {
   const page = fields(data);
@@ -111,8 +120,8 @@ function previewBanner(viewer: PortalViewer, deal: string) {
   const back = /^https:\/\/[^/]+$/.test(viewer.app_origin ?? "")
     ? `<a href="${esc(`${viewer.app_origin}/deals?${new URLSearchParams(deal ? { deal, tab: "client-portal" } : {})}`)}">Back to the App</a>`
     : "";
-  return `<aside class="portal-preview-banner" aria-label="Broker preview">
-  <div class="portal-width">${icon("preview")}<strong>Broker Preview — Viewing as ${esc(viewer.name)}</strong>
+  return `<aside class="portal-preview-banner" aria-label="Partner preview">
+  <div class="portal-width">${icon("preview")}<strong>Partner Preview · Viewing as ${esc(viewer.name)}</strong>
   <span>Read only</span>${back}</div>
 </aside>`;
 }
@@ -146,13 +155,13 @@ export function portalNavigation(viewer: PortalViewer, deal = "", active = "home
   return `${banner}<nav class="portal-sections" aria-label="Deal sections"><div class="portal-width">${links}</div></nav>${deals}`;
 }
 
-function nextStepCard(viewer: PortalViewer, deal: string, value: unknown) {
+function nextStepCard(viewer: PortalViewer, deal: string, value: unknown, partner: string | null | undefined) {
   const step = fields(value);
   const due = dayLabel(step.due_on);
   const owner = text(step.owner);
   return `<section class="portal-step" aria-labelledby="portal-next-step">
     <h2 id="portal-next-step">${icon("step")}Your next step</h2>
-    <p class="step-title">${esc(step.what) || "Waiting on your broker"}</p>
+    <p class="step-title">${esc(step.what) || `Waiting on ${esc(partner) || "an update"}`}</p>
     ${
       due || owner
         ? `<div class="step-meta">
@@ -161,7 +170,7 @@ function nextStepCard(viewer: PortalViewer, deal: string, value: unknown) {
     </div>`
         : ""
     }
-    ${text(step.what) ? `<a class="portal-primary" href="${sectionPath(viewer, deal, "messages")}">Message your broker${icon("messages")}</a>` : ""}
+    ${text(step.what) ? `<a class="portal-primary" href="${sectionPath(viewer, deal, "messages")}">${esc(messageLabel(partner))}${icon("messages")}</a>` : ""}
   </section>`;
 }
 
@@ -193,7 +202,7 @@ function dealLinks(viewer: PortalViewer, id: string, page: Fields) {
   </section>`;
 }
 
-function dealStatus(page: Fields) {
+function dealStatus(page: Fields, partner: string | null | undefined) {
   const phase = text(page.phase_label);
   const updated = dayLabel(page.updated_at);
   const dates = list(page.dates)
@@ -206,7 +215,7 @@ function dealStatus(page: Fields) {
   return `<div class="deal-status">
     <section aria-labelledby="portal-status-heading">
       <h2 id="portal-status-heading">Where things stand</h2>
-      ${phase ? `<p class="portal-phase">${esc(phase)}</p>` : "<p>Your broker will share progress here.</p>"}
+      ${phase ? `<p class="portal-phase">${esc(phase)}</p>` : `<p>${partner ? `${esc(partner)} will share progress here.` : "Progress will be shared here."}</p>`}
       ${updated ? `<p class="muted">Updated ${esc(updated)}</p>` : ""}
     </section>
     ${dates ? `<section aria-labelledby="portal-dates"><h2 id="portal-dates">${icon("date")}Upcoming dates</h2><ul>${dates}</ul></section>` : ""}
@@ -218,11 +227,12 @@ export function homeSection(data: unknown, viewer = viewerSchema.parse(fields(da
   const page = fields(data);
   const deal = fields(page.deal);
   const id = text(deal.id);
-  if (!id) return `<h1>Your deals</h1>${switcher(viewer, "") || "<p>Waiting on your broker</p>"}`;
+  if (!id) return `<h1>Your deals</h1>${switcher(viewer, "") || "<p>Waiting on an update</p>"}`;
+  const partner = viewer.deals.find((current) => current.id === id)?.partner_first_name;
   return `<h1>${esc(deal.name)}</h1>
     <div class="portal-dashboard">
-      ${nextStepCard(viewer, id, page.next_step)}
-      ${dealStatus(page)}
+      ${nextStepCard(viewer, id, page.next_step, partner)}
+      ${dealStatus(page, partner)}
       ${dealLinks(viewer, id, page)}
     </div>`;
 }

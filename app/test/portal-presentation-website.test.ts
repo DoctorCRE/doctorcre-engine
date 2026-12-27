@@ -72,7 +72,7 @@ test("the server page carries only verified portal media and keeps client feedba
     assert.equal(document.querySelector(`a[href="${prefix}/deals/${deal}/properties"]`)?.textContent, "Share feedback");
     assert.equal(
       document.querySelector(`a[href="${prefix}/deals/${deal}/messages"]`)?.textContent,
-      "Message your broker",
+      preview ? "Message Dell" : "Message Joe",
     );
   }
 });
@@ -136,7 +136,7 @@ test("the portal bundle renders the partner-approved website with map, filters, 
     assert.equal(document.querySelector(`a[href="${prefix}/deals/${deal}/properties"]`)?.textContent, "Share feedback");
     assert.equal(
       document.querySelector(`a[href="${prefix}/deals/${deal}/messages"]`)?.textContent,
-      "Message your broker",
+      preview ? "Message Dell" : "Message Joe",
     );
     assert.ok(urls(document).every((url) => !url?.includes("/api/engine")));
   }

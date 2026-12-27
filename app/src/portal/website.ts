@@ -10,7 +10,7 @@ import {
   type WebsiteCitation,
 } from "../ui/presentation/property-detail.ts";
 import { citations, renderWebsite } from "../ui/presentation/website.ts";
-import { esc, portalPath, viewerOf } from "./home.ts";
+import { esc, messageLabel, portalPath, viewerOf } from "./home.ts";
 
 const id = z.guid();
 const citationSchema = z.object({
@@ -206,9 +206,9 @@ function websiteFallback({ title, brand, candidates, assets }: PortalWebsite) {
   </div>`;
 }
 
-function presentationWebsite(website: PortalWebsite, feedback: string, messages: string) {
+function presentationWebsite(website: PortalWebsite, feedback: string, messages: string, message: string) {
   return `<div data-portal-website="${esc(JSON.stringify(website))}">${websiteFallback(website)}</div>
-    <section class="portal-presentation-feedback">${shortlistQuestions()}<div class="portal-presentation-actions"><a class="portal-primary" href="${esc(feedback)}">Share feedback</a> <a href="${esc(messages)}">Message your broker</a></div></section>`;
+    <section class="portal-presentation-feedback">${shortlistQuestions()}<div class="portal-presentation-actions"><a class="portal-primary" href="${esc(feedback)}">Share feedback</a> <a href="${esc(messages)}">${esc(message)}</a></div></section>`;
 }
 
 export function mountPortalWebsite() {
@@ -225,12 +225,14 @@ export function websiteSection(data: unknown): string {
   const { deal_id, release_id, properties, presentation } = website;
   const viewer = viewerOf(data);
   const prefix = portalPath(viewer, "");
-  const title = viewer.deals.find((deal) => deal.id === deal_id)?.name ?? "Deal website";
+  const deal = viewer.deals.find(({ id }) => id === deal_id);
+  const title = deal?.name ?? "Deal website";
   if (presentation)
     return presentationWebsite(
       portalWebsite(deal_id, prefix, title, presentation),
       `${prefix}/deals/${deal_id}/properties`,
       shortlistFeedbackPath(deal_id, viewer.preview),
+      messageLabel(deal?.partner_first_name),
     );
   const cards = properties
     .map((property) => {

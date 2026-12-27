@@ -153,7 +153,7 @@ for (const [width, height] of [
         `${prefix}/deals/${deal}/properties`,
       );
       assert.equal(
-        await page.getByRole("link", { name: "Message your broker" }).getAttribute("href"),
+        await page.getByRole("link", { name: preview ? "Message Dell" : "Message Joe" }).getAttribute("href"),
         `${prefix}/deals/${deal}/messages`,
       );
       assert.equal(await page.locator('[src*="/api/engine"], [href*="/api/engine"]').count(), 0);

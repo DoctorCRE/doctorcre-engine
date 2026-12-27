@@ -12,10 +12,11 @@ const assets = await appAssetSnapshot();
 const shots = process.env.CLIENT_PORTAL_SHOTS;
 if (shots) await mkdir(shots, { recursive: true });
 
-function portalPages(preview: boolean) {
+function portalPages(preview: boolean, partner: string | null) {
   const name = "Example Contact";
-  const broker = "Example Broker";
-  const viewer = { name, preview, app_origin: preview ? "https://app.example.test" : null, deals: [deal] };
+  const author = partner ?? "Example Partner";
+  const current = { ...deal, partner_first_name: partner };
+  const viewer = { name, preview, app_origin: preview ? "https://app.example.test" : null, deals: [current] };
   const access = { viewer, deal: deal.id, preview, writable: !preview, csrf: preview ? null : "test-csrf" };
   const properties = ["Cedar Medical Center", "North Park Offices"].map((name, index) => ({
     property_id: id(index + 2),
@@ -29,11 +30,11 @@ function portalPages(preview: boolean) {
   return {
     home: {
       viewer,
-      deal,
+      deal: current,
       phase_label: "Site selection",
       unread: 1,
       updated_at: "2027-01-05T13:10:00Z",
-      next_step: { what: "Confirm your tour of the two shortlisted spaces", due_on: "2027-01-08", owner: broker },
+      next_step: { what: "Confirm your tour of the two shortlisted spaces", due_on: "2027-01-08", owner: author },
       overview: { documents: 2, requested: 1, properties: 2, tours: 1, next_tour: date },
       dates: [
         { label: "loi_expiry", due_on: "2027-01-27" },
@@ -46,7 +47,7 @@ function portalPages(preview: boolean) {
         {
           id: id(4),
           label: "Current lease",
-          requested_by: broker,
+          requested_by: author,
           due_on: date,
           state: "requested",
           accepted_types: ["application/pdf", "image/png", "image/jpeg"],
@@ -67,7 +68,7 @@ function portalPages(preview: boolean) {
         release_id: id(7 + index),
         suite_label: index ? "Suite 210" : "Suite 110",
         has_photo: false,
-        estimated_monthly_cost: index ? "8100" : "8400",
+        estimated_monthly_cost: index ? "8100" : null,
         cost_as_of_on: "2027-01-04",
         parking_summary: "On-site parking",
         build_out_contribution: "$40 per sq ft",
@@ -99,7 +100,7 @@ function portalPages(preview: boolean) {
     website: { viewer, deal_id: deal.id, release_id: id(11), properties },
     messages: {
       viewer,
-      deal,
+      deal: current,
       unread: 1,
       composer: preview ? null : { csrf: access.csrf, idempotency_key: id(12) },
       messages: [
@@ -111,7 +112,7 @@ function portalPages(preview: boolean) {
         },
         {
           author_kind: "broker",
-          author: broker,
+          author,
           body: "Yes, we’ll start at Cedar Medical Center at 9:30.",
           sent_at: "2027-01-05T13:10:00Z",
         },
@@ -129,12 +130,12 @@ const expected = {
   messages: "Can we see both spaces",
 };
 
-for (const [width, height] of [
-  [320, 640],
-  [390, 844],
-  [1440, 900],
+for (const [width, height, partner] of [
+  [320, 640, null],
+  [390, 844, "Dell"],
+  [1440, 900, "Joe"],
 ] as const) {
-  test(`client and broker navigate the same deal at ${width}px without preview writes`, async (t) => {
+  test(`client and partner navigate the same deal at ${width}px without preview writes`, async (t) => {
     const browser = await chromium.launch();
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width, height } });
@@ -183,7 +184,7 @@ for (const [width, height] of [
     for (const preview of [false, true]) {
       const prefix = preview ? "/preview" : "";
       const base = `${prefix}/deals/${deal.id}`;
-      const content = portalPages(preview);
+      const content = portalPages(preview, partner);
       pages.clear();
       for (const [key, data] of Object.entries(content)) pages.set(key === "home" ? base : `${base}/${key}`, data);
       await page.goto(origin + base);
@@ -201,6 +202,17 @@ for (const [width, height] of [
         assert.equal(await nav.locator('[aria-current="page"]').getAttribute("href"), path);
         assert.equal(await page.locator(".portal-preview-banner").isVisible(), preview);
         assert.ok((await main.textContent())?.includes(sample), section);
+        const message = partner ? `Message ${partner}` : "Send a message";
+        if (section === "home") assert.equal(await main.getByRole("link", { name: message, exact: true }).count(), 1);
+        if (section === "properties")
+          assert.equal(
+            await main.getByRole("link", { name: partner ? `Ask ${partner}` : message, exact: true }).count(),
+            1,
+          );
+        if (section === "messages") assert.equal(await main.getByText(message, { exact: true }).count(), 1);
+        if (preview)
+          assert.ok(await page.getByText("Partner Preview · Viewing as Example Contact", { exact: true }).isVisible());
+        assert.doesNotMatch((await page.locator("body").textContent()) ?? "", /\bbroker\b/i);
         const editable = await main
           .locator("input:not([type=hidden]):enabled, textarea:enabled, button[type=submit]:enabled")
           .count();

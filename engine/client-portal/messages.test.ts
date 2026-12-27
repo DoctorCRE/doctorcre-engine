@@ -29,6 +29,7 @@ const appOrigin = "https://app.example.test";
 
 type Thread = {
 	viewer: PortalViewer;
+	deal: PortalViewer["deals"][number];
 	unread: number;
 	last_seen_at: string | null;
 	messages: { id: string; author: string; author_kind: string; body: string }[];
@@ -178,6 +179,12 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 		"V-MS-01 a retried key saves one message and notifies both partners once",
 		async () => {
 			const opened = await thread(tokens.a);
+			assert.deepEqual(opened.deal, {
+				id: deal,
+				name: "Example Deal",
+				has_website: false,
+				partner_first_name: "Joe",
+			});
 			assert.deepEqual(opened.messages, []);
 			assert.ok(opened.composer);
 			const { csrf, idempotency_key: key } = opened.composer;
