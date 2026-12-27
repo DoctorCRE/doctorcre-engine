@@ -126,7 +126,7 @@ for (const [width, height] of [
     );
 
     const focus = page.getByRole("region", { name: "Selected move" });
-    await expect(focus).toContainText("Doc's take:");
+    await expect(focus).not.toContainText("Doc's take:");
     for (const fact of ["Why now", "Due", "Stage", "Next step", "Last contact", "Est. fee"])
       await expect(focus).toContainText(fact);
     await expect(focus.getByText(`${quote} Call with Riley Example yesterday.`, { exact: true })).toBeVisible();
@@ -1466,7 +1466,7 @@ test("An incomplete decision list keeps the failure visible and never claims all
   await page.route("**/api/engine/home/held-steps", (route) => route.fulfill({ status: 503 }));
   await page.reload();
   await waitForHome(page);
-  const outlookHint = page.getByText("Check Outlook for missing meetings.", { exact: true });
+  const outlookHint = page.getByText("Calendar is out of date.", { exact: true });
   await expect(outlookHint).toBeVisible();
   await expect(outlookHint).toHaveCSS("border-top-width", "1px");
   await expect(page.getByText(/Automatic completions unavailable/)).toBeVisible();

@@ -257,6 +257,7 @@ test("meeting rounds are property bound and amended lease notices require verifi
 		option = choices.find((c) => c.kind === "lease");
 	assert.ok(meeting && option);
 	assert.ok(option.scope.includes(deal) && option.scope.includes(renewal));
+	assert.match(meeting.source, / · 10:00 AM · Example Plaza · /);
 	assert.ok(
 		await change({
 			action: "create",
@@ -298,7 +299,7 @@ test("meeting rounds are property bound and amended lease notices require verifi
 	);
 	const notice = refreshed.find((i) => i.choice?.kind === "lease");
 	assert.equal(notice?.state, "verify");
-	assert.match(notice?.summary ?? "", /2027-02-28.*2027-03-31/);
+	assert.match(notice?.summary ?? "", /Feb 28, 2027.*Mar 31, 2027/);
 	assert.equal(notice?.history.length, 2);
 	assert.deepEqual(notice?.comparison, {
 		kind: "date",
@@ -444,8 +445,14 @@ test("decision watches stay off legacy reads and lose private notes on reassignm
 		partner,
 		(tx) => watchChoices(tx, now, true),
 	);
-	assert.ok(choices.some((c) => c.key === target));
-	assert.ok(choices.some((c) => c.key.startsWith(`deadline:${deal}:`)));
+	assert.match(
+		choices.find((c) => c.key === target)?.source ?? "",
+		/^Stalled · Deal created · Nov \d{1,2}$/,
+	);
+	assert.equal(
+		choices.find((c) => c.key.startsWith(`deadline:${deal}:`))?.source,
+		"Confirm date · Dec 15",
+	);
 	assert.ok(await change({ action: "create", key: target }, partner));
 	const item = (await expanded()).find((i) => i.choice?.key === target);
 	assert.ok(item);
@@ -517,4 +524,41 @@ test("an ended decision watch without a note returns only while its nudge is liv
 	);
 	assert.ok(!sent.some((text) => /with picked as/.test(text)));
 	assert.ok(!sent.some((text) => /^select nullif\(current_setting/.test(text)));
+});
+
+test("a waiting follow-up names its email day and when Doc checks next", async () => {
+	const ask = randomUUID(),
+		later = randomUUID();
+	await db.query(`begin; set local engine.job='old_system';
+ insert into activity(id,kind,happened_at) values ('${ask}','email','2026-12-11T18:00Z'),('${later}','email','2026-12-10T18:00Z');
+ insert into email(activity_id,message_id,conversation_id,sender,subject,body) values
+ ('${ask}','ask','waiting-soon','studio@example.test','Floor plan','Soon'),
+ ('${later}','later','waiting-later','studio@example.test','Survey','Later');
+ insert into activity_about(activity_id,party_id) values ('${ask}','${owner}'),('${later}','${owner}');
+ insert into email_mailbox(activity_id,user_id) values ('${ask}','${owner}'),('${later}','${owner}'); commit;`);
+	const choices = await docLinkOwnerTransaction(connectionString, owner, (tx) =>
+		watchChoices(tx, now),
+	);
+	assert.equal(
+		choices.find((c) => c.key === `thread:${ask}`)?.source,
+		"studio@example.test · Dec 11",
+	);
+	for (const [activity, due, detail] of [
+		[ask, "2026-12-16T14:00:00.000Z", "the floor plan"],
+		[later, "2027-01-20T15:00:00.000Z", "the survey"],
+	])
+		assert.ok(
+			await change({
+				action: "create",
+				key: `thread:${activity}`,
+				detail,
+				due,
+			}),
+		);
+	const summaries = (await read()).map((item) => item.summary);
+	for (const summary of [
+		"Waiting for the floor plan. Next check Wed 8:00 AM.",
+		"Waiting for the survey. Next check Jan 20, 2027, 9:00 AM.",
+	])
+		assert.ok(summaries.includes(summary), summaries.join("\n"));
 });

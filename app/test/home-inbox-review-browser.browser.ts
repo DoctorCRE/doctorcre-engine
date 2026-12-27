@@ -1129,7 +1129,7 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
       `/deals?deal=${id(99)}`,
     );
     await expect(row.getByText("Same thread", { exact: false })).toBeVisible();
-    await expect(row.getByText("9:35 AM CT")).toBeVisible();
+    await expect(row.getByText("9:35 AM", { exact: true })).toBeVisible();
     await expect(row.getByRole("link", { name: "Open email" })).toHaveAttribute("href", first.source.href);
     await expect(page.getByText("Matched deal", { exact: false })).toBeVisible();
 
@@ -1411,7 +1411,7 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
     await trigger.press("Enter");
     await expect(trigger).toHaveAttribute("aria-expanded", "true");
     await expect(page.getByText("Changed", { exact: true })).toBeVisible();
-    await expect(page.getByText("Mon 12:15 AM CT")).toBeVisible();
+    await expect(page.getByText("Mon 12:15 AM", { exact: true })).toBeVisible();
     assert.deepEqual(reads, [null, "week"]);
     assert.ok(await page.locator(".home-queue").evaluate((queue) => queue.scrollWidth === queue.clientWidth));
     const today = page.getByRole("button", { name: "Today", exact: true });
@@ -1437,7 +1437,7 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
     await page.getByRole("button", { name: "Doc handled 1 update this week" }).click();
     await expect(page.getByRole("button", { name: "This week", exact: true })).toHaveAttribute("aria-pressed", "true");
     const row = page.getByRole("listitem").filter({ hasText: earlier.subject });
-    await expect(row.getByText("Fri 10:00 AM CT")).toBeVisible();
+    await expect(row.getByText("Fri 10:00 AM", { exact: true })).toBeVisible();
     await row.getByRole("button", { name: "Undo", exact: true }).click();
     await expect(row.getByText("Undone", { exact: true })).toBeVisible();
     assert.deepEqual(required(writes[0]).effect, earlier.effect);
@@ -5607,7 +5607,7 @@ describe("Home deal decisions", () => {
       await expect(moves.getByRole("button", { name: "All 1" })).toBeVisible();
       await expect(moves.getByRole("button", { name: "Email 1" })).toBeVisible();
       await expect(moves.getByRole("button", { name: "Tasks 1" })).toBeVisible();
-      await expect(moves.getByText(/1 move\./)).toBeVisible();
+      await expect(moves.getByText(/1 to do\./)).toBeVisible();
       await expect(page).toHaveTitle(/^\(1\)/);
       await inboundRow.click();
       const workbench = page.getByRole("region", { name: "Deal decision" });

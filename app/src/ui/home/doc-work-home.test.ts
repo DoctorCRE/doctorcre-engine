@@ -540,6 +540,41 @@ test("only approved weekly letters offer Mark sent, and Cover has no controls", 
   assert.doesNotMatch(render({ ...letter, kind: "deal_quiet" }), /Mark sent/);
 });
 
+test("a suggested step's due date reads as a day", async () => {
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { DocWorkCard } = await import("./doc-work-card.tsx");
+  const html = renderToStaticMarkup(
+    createElement(DocWorkCard, {
+      work: {
+        ...work,
+        drafts: [],
+        proposals: [
+          {
+            id: id(230),
+            kind: "next_step",
+            what: "Confirm the tour",
+            due_on: "2027-12-17",
+            to_phase: null,
+            to_stage: null,
+            evidence: "Example",
+          },
+        ],
+      },
+      rankReason: "Waiting",
+      phone: false,
+      disabled: false,
+      readOnly: false,
+      close() {},
+      saving() {},
+      changed: async () => undefined,
+      decided() {},
+    }),
+  );
+  assert.match(html, />Due Dec 17(, 2027)?</);
+  assert.doesNotMatch(html, /2027-12-17</);
+});
+
 test("weeklyUpdateRef enforces matching audience and role, and formats audience labels", () => {
   const base = {
     call_id: id(201),

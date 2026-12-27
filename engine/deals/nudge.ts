@@ -127,10 +127,15 @@ export async function nudgeSources(
 	);
 }
 
+/** The schedule's catch-all date kind names nothing. */
+export function shownLabel({ source, label }: Source) {
+	return source.kind === "deadline" && label === "other" ? "" : label;
+}
+
 export function nudgeReason({ source, delta }: Source) {
 	if (source.kind === "thread") return "Awaiting broker";
 	if (source.kind === "stalled") return "Stalled";
-	if (source.status === "proposed") return "Verify date";
+	if (source.status === "proposed") return "Confirm date";
 	if (!delta) return "Today";
 	const days = Math.abs(delta);
 	return `${delta < 0 ? "Late by" : "Due in"} ${days} day${days === 1 ? "" : "s"}`;
@@ -217,7 +222,7 @@ function current(s: Source, items: Binding[]) {
 }
 
 function nextAction(s: Source) {
-	if (proposed(s)) return "Verify date";
+	if (proposed(s)) return "Confirm date";
 	if (s.newer_file) return "Review the latest file";
 	if (s.competing) return "Review the existing email";
 	if (s.blocked) return "Review the contact restriction";
@@ -246,7 +251,7 @@ function decision(s: Source, binding: Binding | undefined): NudgeDecision {
 					{ label: s.name, href },
 					{ label: s.summary, href },
 				]
-			: [{ label: s.name + " · " + s.label, href }],
+			: [{ label: [s.name, shownLabel(s)].filter(Boolean).join(" · "), href }],
 		effects: [],
 		questions: [],
 		covered: [],

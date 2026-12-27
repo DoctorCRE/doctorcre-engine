@@ -267,7 +267,7 @@ export function renderNotificationBadge(
   badge.hidden = !visible;
   badge.textContent = visible ? String(count) : "";
   if (visible) {
-    badge.setAttribute("aria-label", count === 1 ? "1 unread notification" : `${count} unread notifications`);
+    badge.setAttribute("aria-label", `${count} to do`);
   } else {
     badge.removeAttribute("aria-label");
   }

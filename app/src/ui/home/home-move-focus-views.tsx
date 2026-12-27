@@ -516,7 +516,7 @@ export function renderOrdinaryMoveFocus(move: HomeMove, ports: MoveFocusPorts) {
       locked={openingLocked}
       close={closeSheet}
       record={record}
-      take={!filing && !reply && briefingMoves ? docsTake(move, briefingMoves, meetingDay, glance?.next?.text) : null}
+      take={!filing && !reply && briefingMoves ? docsTake(move, briefingMoves, meetingDay) : null}
       fee={filing || reply ? undefined : moveDealFee(move)?.estimatedFee}
       filing={filing}
       reply={reply}

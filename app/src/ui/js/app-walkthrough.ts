@@ -25,7 +25,7 @@ const allSteps: readonly Step[] = [
   {
     target: "#callModeButton",
     title: "Call mode",
-    text: "Use Call Mode to record and review your weekly pipeline call.",
+    text: "Record and review your Monday call here.",
   },
 ];
 const GUIDE_HTML =

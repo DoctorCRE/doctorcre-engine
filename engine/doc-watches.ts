@@ -9,11 +9,11 @@ import type {
 	WatchItem,
 } from "../shared/doc-watches.ts";
 import { Refusal } from "./answer.ts";
-import { nudgeReason, nudgeSources } from "./deals/nudge.ts";
+import { nudgeReason, nudgeSources, shownLabel } from "./deals/nudge.ts";
 import { readAgendaPreps } from "./home-today.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
-import { activityDay, daysUntil } from "./plain-activity.ts";
+import { activityDay, daysUntil, shortDay } from "./plain-activity.ts";
 import { SaveRefusal } from "./save.ts";
 
 type Tx = Transaction<DB>;
@@ -94,6 +94,25 @@ const usd = new Intl.NumberFormat("en-US", {
 export const allowance = (target: number, offer: number, area: number) =>
 	(target - offer) * area;
 
+const clockTime = new Intl.DateTimeFormat("en-US", {
+	hour: "numeric",
+	minute: "2-digit",
+	timeZone: "America/Chicago",
+});
+const weekday = new Intl.DateTimeFormat("en-US", {
+	weekday: "short",
+	timeZone: "America/Chicago",
+});
+/** "Wed 8:00 AM" within the week, "Jan 20, 2027, 9:00 AM" beyond it. */
+function checkTime(at: string, now: string) {
+	const today = activityDay(now),
+		day = activityDay(at),
+		time = clockTime.format(new Date(at));
+	return daysUntil(today, day) < 7
+		? `${weekday.format(new Date(at))} ${time}`
+		: `${shortDay(day, today)}, ${time}`;
+}
+
 async function meetings(
 	tx: Tx,
 	now: string,
@@ -149,11 +168,7 @@ async function meetings(
 			);
 			const source = [
 				b.day_label,
-				new Intl.DateTimeFormat("en-US", {
-					hour: "numeric",
-					minute: "2-digit",
-					timeZone: "America/Chicago",
-				}).format(new Date(b.start_at)) + " CT",
+				clockTime.format(new Date(b.start_at)),
 				p?.address,
 				offer && `Round ${offer.round} · ${offer.from_role} · ${offer.status}`,
 			]
@@ -288,7 +303,8 @@ async function threads(
 				kind: "thread",
 				key: "thread:" + r.id,
 				title: r.subject || "Untitled email",
-				source: r.sender + " · " + r.at.slice(0, 10),
+				source:
+					r.sender + " · " + shortDay(activityDay(r.at), activityDay(now)),
 				scope: [r.id],
 				href: "/doc-chats?email=" + (r.later ?? r.id),
 			},
@@ -312,15 +328,7 @@ async function threads(
 				if (!s.due || Date.parse(s.due) > Date.parse(now))
 					return finding(
 						"waiting",
-						"Waiting for " +
-							s.detail +
-							". Check after " +
-							new Intl.DateTimeFormat("en-US", {
-								dateStyle: "medium",
-								timeStyle: "short",
-								timeZone: "America/Chicago",
-							}).format(new Date(s.due ?? now)) +
-							" CT.",
+						`Waiting for ${s.detail}. Next check ${checkTime(s.due ?? now, now)}.`,
 					);
 				return finding(
 					"ready",
@@ -367,6 +375,7 @@ async function leases(
  order by o.notice_on,v.lease_id,o.number ${pick ? sql`limit 80` : sql``}`.execute(
 		tx,
 	);
+	const day = (on: string) => shortDay(on, activityDay(now));
 	return rows.map((r) => ({
 		choice: {
 			kind: "lease",
@@ -393,9 +402,9 @@ async function leases(
 			return finding(
 				"verify",
 				"Possible notice date · " +
-					r.notice +
+					day(r.notice) +
 					"." +
-					(previous ? " Previous version · " + previous + "." : "") +
+					(previous ? " Previous version · " + day(previous) + "." : "") +
 					caution +
 					" Verify the signed clause and amendments. " +
 					r.terms.slice(0, 360),
@@ -417,6 +426,7 @@ async function decisionSources(tx: Tx, now: string, owner?: string) {
 
 function decisionEvidence(
 	sources: Awaited<ReturnType<typeof nudgeSources>>,
+	now: string,
 	keys?: string[],
 ): Evidence[] {
 	return sources.flatMap((s) => {
@@ -424,7 +434,13 @@ function decisionEvidence(
 			return [];
 		const proposed =
 			s.source.kind === "deadline" && s.source.status === "proposed";
-		const summary = nudgeReason(s) + " · " + s.label + " · " + s.due_on;
+		const summary = [
+			nudgeReason(s),
+			shownLabel(s),
+			shortDay(s.due_on, activityDay(now)),
+		]
+			.filter(Boolean)
+			.join(" · ");
 		return [
 			{
 				choice: {
@@ -484,7 +500,7 @@ async function evidence(
 		}
 	}
 	return [
-		...decisionEvidence(sources, keys),
+		...decisionEvidence(sources, now, keys),
 		...(wants("meeting") ? await meetings(tx, now, keys) : []),
 		...mail,
 		...(wants("lease") ? await leases(tx, now, keys ?? [], !keys) : []),

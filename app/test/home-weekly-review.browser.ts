@@ -17,14 +17,14 @@ const checkIns = [
     id: id(151),
     name: "Example Pediatrics",
     href: `/clients?record=${id(151)}`,
-    reason: "Past client — no contact in 104 days",
+    reason: "Past client, no contact in 104 days",
     last_contact_on: "2026-09-02",
   },
   {
     id: id(152),
     name: "Example Advisors",
     href: `/vendors?record=${id(152)}`,
-    reason: "Referral source — no contact in 95 days",
+    reason: "Referral source, no contact in 95 days",
     last_contact_on: "2026-09-11",
   },
 ];
@@ -357,7 +357,7 @@ describe("test/home-weekly-review.browser.ts", () => {
                     ],
               check_ins: empty ? [] : checkIns,
               follow_ups: empty ? [] : follow,
-              prepared: [],
+              prepared: empty ? [] : [{ id: id(153), name: coastal.name, href: coastal.href }],
               replies: [],
               unavailable: practicesUnavailable ? ["practices"] : [],
             };
@@ -503,8 +503,14 @@ describe("test/home-weekly-review.browser.ts", () => {
           await expect(link).toHaveAttribute("href", row.href);
           await boxAtLeast(link, 44);
           await expect(weekly.getByText(row.reason)).toBeVisible();
-          await expect(weekly.getByText(`Last contact ${row.last_contact_on}`)).toBeVisible();
+          await expect(
+            weekly.getByText(`Last contact ${row.last_contact_on === "2026-09-02" ? "Sep 2" : "Sep 11"}`),
+          ).toBeVisible();
         }
+        await expect(weekly.getByRole("link", { name: `${coastal.name} · Review draft` })).toHaveAttribute(
+          "href",
+          coastal.href,
+        );
         if (phone) {
           await animationsSettled(page);
           for (const control of await weekly.locator("a, button").all()) await boxAtLeast(control, 44);
@@ -633,7 +639,7 @@ describe("test/home-weekly-review.browser.ts", () => {
 
         await open("/?mode=live");
         await openWeekly();
-        await weekly.getByRole("link", { name: "Explore territory coverage" }).click();
+        await weekly.getByRole("link", { name: "Open territory map" }).click();
         const coverage = page.locator(".territory-coverage");
         await expect(coverage.getByText("Coverage", { exact: true })).toBeVisible();
         if (!(await coverage.evaluate((node) => node instanceof HTMLDetailsElement && node.open)))
@@ -925,6 +931,7 @@ describe("test/home-weekly-review.browser.ts", () => {
           ? page.getByRole("dialog", { name: "Weekly opportunities", exact: true })
           : page.getByRole("region", { name: "Selected move" });
         await expect(weekly.getByRole("heading", { name: "Practices to review" })).toBeVisible();
+        await expect(weekly.getByRole("heading", { name: "Offers ready" })).toHaveCount(0);
         await expect(page.locator(`[data-inbox-row="${followUpId(harborStep)}"]`)).toHaveCount(0);
 
         await weekly.getByRole("button", { name: `${harbor.name} · Follow up` }).click();

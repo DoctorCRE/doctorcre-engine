@@ -42,11 +42,11 @@ export function replySender(value: unknown) {
     return { ready: true, message: `Outlook replies send from ${value.sender}.` };
   const message =
     state === "ambiguous"
-      ? "Multiple Outlook profiles match this mailbox."
+      ? "Multiple Outlook profiles match this mailbox, so scheduled emails are paused."
       : state === "stale"
-        ? "The Outlook sender check expired."
-        : "No verified Outlook sender is available.";
-  return { ready: false, message: `${message} Scheduled delivery is paused.` };
+        ? "The Outlook sender check expired, so scheduled emails are paused."
+        : "Outlook isn't connected, so scheduled emails are paused.";
+  return { ready: false, message };
 }
 
 export function parseReplyRelease(value: unknown): ReplyRelease | null {

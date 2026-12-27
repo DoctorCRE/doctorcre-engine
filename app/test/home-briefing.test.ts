@@ -89,18 +89,18 @@ const feed = (reminders: (typeof harborview)[], waiting = [cypress], preps: (typ
 test("Doc's read names the highest-fee actionable deal, then updates after it leaves the feed", () => {
   assert.equal(
     docsRead(feed([harborview, brightwater, noFee]), today, now, rows),
-    "4 moves. Start with Brightwater Pediatrics: largest fee today. Next meeting 10:30 AM.",
+    "4 to do. First: Brightwater Pediatrics, largest fee today. Next meeting 10:30 AM.",
   );
   assert.equal(
     docsRead(feed([harborview, noFee]), today, now, rows),
-    "3 moves. Start with Harborview Family Dental: largest fee today. Next meeting 10:30 AM.",
+    "3 to do. First: Harborview Family Dental, largest fee today. Next meeting 10:30 AM.",
   );
 });
 
 test("Doc's read gives the lead prep time once when it is for the next meeting", () => {
   assert.equal(
     docsRead(feed([harborview, brightwater, noFee], [cypress], [prep]), today, now, rows),
-    "5 moves. Start with Cypress Ridge Dermatology: 10:30 AM prep.",
+    "5 to do. First: Cypress Ridge Dermatology, 10:30 AM prep.",
   );
 });
 
@@ -108,16 +108,20 @@ test("Doc's read handles one unnamed overdue move and an agenda with no meeting 
   const late = card(5, { title: "Confirm access", context_label: null, due_on: "2026-12-13", days_late: 1 });
   assert.equal(
     docsRead(feed([late], []), today, Date.parse(prep.end_at), rows),
-    "1 move. Start with Confirm access: 1 day late.",
+    "1 to do. First: Confirm access, 1 day overdue.",
   );
-  assert.equal(docsRead(feed([], [cypress]), today, now), "1 move.");
+  assert.equal(docsRead(feed([], [cypress]), today, now), "1 to do.");
+});
+
+test("Doc's read does not repeat that the first move is first", () => {
+  assert.equal(docsRead(feed([noFee], []), today, now), "1 to do. First: Confirm vendor availability.");
 });
 
 test("Doc's read waits for the dashboard and omits the meeting line when its read is unavailable", () => {
   assert.equal(docsRead(undefined, today, now, rows), null);
   assert.equal(
     docsRead(feed([brightwater], []), today, now),
-    "1 move. Start with Brightwater Pediatrics: largest fee today.",
+    "1 to do. First: Brightwater Pediatrics, largest fee today.",
   );
   assert.equal(docsRead([], today, now), null);
 });

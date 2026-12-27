@@ -96,6 +96,7 @@ import {
 } from "./request-shape.ts";
 import { SaveRefusal, sortedHash } from "./save.ts";
 import { isArguments } from "./save-door.ts";
+import { replyableSender } from "./superseded-prompts.ts";
 import {
 	checkWeeklyRelease,
 	ownerWeeklyReleaseCheck,
@@ -624,6 +625,18 @@ export const replyJobs = new Hono<ReplyEnv>()
 				const { activity_id, evidence, subject, body, mail } = request;
 				const source = { activity_id, owner_user_id: user.id };
 				await requireReplySource(tx, activity_id);
+				const unanswerable = await tx
+					.selectFrom("email")
+					.select("activity_id")
+					.where("activity_id", "=", activity_id)
+					.where(sql<boolean>`not ${replyableSender("email.sender")}`)
+					.executeTakeFirst();
+				if (unanswerable)
+					fail(
+						new Refusal(422, "invalid_field_value", {
+							fields: ["activity_id"],
+						}),
+					);
 				if (mail)
 					await checkTypedMail(tx, {
 						activity_id,

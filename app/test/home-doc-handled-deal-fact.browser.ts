@@ -60,7 +60,7 @@ describe("test/home-doc-handled-deal-fact.browser.ts", () => {
     await page.getByRole("button", { name: "Doc handled 2 updates today" }).click();
 
     const kindRow = page.getByRole("listitem").filter({ hasText: kind.subject });
-    await expect(kindRow.getByText("Filled deal fact", { exact: false })).toBeVisible();
+    await expect(kindRow.getByText("Updated deal ·", { exact: false })).toBeVisible();
     await expect(kindRow.getByRole("link", { name: "Open email" })).toHaveAttribute("href", kind.source.href);
     await expect(kindRow.getByRole("link", { name: "Example Dental" })).toBeVisible();
     await kindRow.getByRole("button", { name: "Undo", exact: true }).click();

@@ -15,7 +15,7 @@ export const wholeDollars = new Intl.NumberFormat("en-US", {
 function leadReason({ move, reason }: LeadMove): string {
   switch (reason.kind) {
     case "overdue":
-      return `${reason.days} day${reason.days === 1 ? "" : "s"} late`;
+      return `${reason.days} day${reason.days === 1 ? "" : "s"} overdue`;
     case "prep":
       return `${formatClock(new Date(reason.start))} prep`;
     case "date":
@@ -36,11 +36,11 @@ export function docsRead(
 ): string | null {
   if (!moves) return null;
   const sentences: string[] = [];
-  if (count) sentences.push(`${count} move${count === 1 ? "" : "s"}.`);
+  if (count) sentences.push(`${count} to do.`);
   const lead = leadMove(moves, today);
   if (lead) {
     const name = paneHeader(lead.move) ?? lead.move.title;
-    sentences.push(`Start with ${name}: ${leadReason(lead)}.`);
+    sentences.push(lead.reason.kind === "queue" ? `First: ${name}.` : `First: ${name}, ${leadReason(lead)}.`);
   }
   const next = meetings[nowLine(meetings, now)]?.meeting;
   if (next && !(lead?.reason.kind === "prep" && Date.parse(lead.reason.start) === Date.parse(next.start))) {
@@ -90,24 +90,13 @@ const docLines: Record<DocWork, string> = {
 };
 
 /** Doc's take on the open move, from what Doc did for it and why it leads the queue. */
-export function docsTake(
-  move: QueueMove,
-  moves: readonly QueueMove[],
-  today: string,
-  nextStep?: string | null,
-): string | null {
+export function docsTake(move: QueueMove, moves: readonly QueueMove[], today: string): string | null {
   if (move.kind === "decision") return null;
   const work = docWork(move);
   const lead = leadMove(moves, today);
   const isLead = lead?.move.id === move.id;
-  if (!work && isLead && move.kind === "item") {
-    const trimmed = nextStep?.trim();
-    if (trimmed && trimmed.toLowerCase() !== move.title.trim().toLowerCase()) {
-      const step = trimmed.charAt(0).toLowerCase() + trimmed.slice(1).replace(/\.$/, "");
-      return `Clear this first so you can ${step}, or ask Doc to draft it.`;
-    }
-    return "Clear this first to keep the deal moving, or ask Doc below to draft an update.";
-  }
+  // A plain step's card already says what to do.
+  if (!work && isLead && move.kind === "item") return null;
   const sentences = [work && docLines[work], isLead && lead && `Start here: ${leadReason(lead)}.`].filter(Boolean);
   return sentences.join(" ") || null;
 }

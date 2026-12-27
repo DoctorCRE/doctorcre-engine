@@ -12,6 +12,7 @@ import {
 	insightSubjectKey,
 	type RecordInsight,
 } from "../../shared/record-insight.ts";
+import { shortDay } from "../plain-activity.ts";
 import type { LocalContextMeta } from "../record-insights/read.ts";
 
 export type SuggestionLead = Pick<
@@ -145,6 +146,7 @@ function localContextReason(
 // One rule per reason, strongest first; a lead shows the first that applies.
 function strongestReason(
 	lead: SuggestionLead,
+	todayYmd: string,
 	today: number,
 	insight: RecordInsight | undefined,
 	meta: LocalContextMeta | undefined,
@@ -167,7 +169,7 @@ function strongestReason(
 			kind: "new_from_email",
 			summary:
 				lead.last_outbound_kind && lead.last_outbound_at
-					? `Lead from email · ${outboundVerbs[lead.last_outbound_kind]} ${centralDay(lead.last_outbound_at)}`
+					? `From email · ${outboundVerbs[lead.last_outbound_kind]} ${shortDay(centralDay(lead.last_outbound_at), todayYmd)}`
 					: "New lead from email awaiting review",
 			rank: newest,
 		};
@@ -176,7 +178,7 @@ function strongestReason(
 	if (due !== null && dueDay !== null && dueDay <= today)
 		return {
 			kind: "overdue_next_step",
-			summary: `Next step due ${due}`,
+			summary: `Next step due ${shortDay(due, todayYmd)}`,
 			rank: [dueDay],
 		};
 	const lease = lead.est_lease_event;
@@ -189,7 +191,7 @@ function strongestReason(
 	)
 		return {
 			kind: "upcoming_lease_window",
-			summary: `Estimated lease window ${lease}`,
+			summary: `Estimated lease window ${shortDay(lease, todayYmd)}`,
 			rank: [leaseDay],
 		};
 	return localContextReason(insight, meta) ?? quietReason(lead, today);
@@ -265,7 +267,14 @@ function rankLeadSuggestions(
 			const subject = insightSubjectKey({ kind: "lead", id: lead.party_id });
 			const insight = insights?.winners.get(subject);
 			const meta = insights?.localContextMeta.get(subject);
-			const reason = strongestReason(lead, today, insight, meta, !insights);
+			const reason = strongestReason(
+				lead,
+				todayYmd,
+				today,
+				insight,
+				meta,
+				!insights,
+			);
 			if (!reason) return [];
 			const rank = [
 				KIND_ORDER.indexOf(reason.kind),

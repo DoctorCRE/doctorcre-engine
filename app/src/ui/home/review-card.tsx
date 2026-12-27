@@ -1303,9 +1303,8 @@ export function ReviewCard<Item extends ReviewItem>({
                       {review.managedSender.message}
                       {!review.managedSender.ready &&
                         canEditDraft &&
-                        (review.operations.some((op) => op.verb === "submit-email-draft")
-                          ? " Send reply uses the existing mailbox outbox."
-                          : " Your draft is saved. You can still edit it.")}
+                        !review.operations.some((op) => op.verb === "submit-email-draft") &&
+                        " Your draft is saved. You can still edit it."}
                     </p>
                   )}
                 {review.statusMessage && !evidence ? (
@@ -1478,12 +1477,6 @@ export function ReviewCard<Item extends ReviewItem>({
                       version: String(editOperation.args.base_version),
                     })}`}
                   />
-                )}
-                {!item.engine_marks && canSaveDraft && (
-                  <p>
-                    Save draft sends nothing. Submit reply authorizes the existing sender to send this exact content to
-                    these recipients.
-                  </p>
                 )}
                 {canDeclineDraft && !item.engine_marks && (
                   <label>

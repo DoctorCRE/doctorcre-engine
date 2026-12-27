@@ -235,7 +235,7 @@ export function HomeWorkspaceView({
         )}
         {!meetings.isError && meetings.data?.incomplete && (
           <p className="home-read-message" role="status">
-            Check Outlook for missing meetings.
+            Calendar is out of date.
           </p>
         )}
         {incomplete?.map((label) => (

@@ -207,6 +207,15 @@ const compact = (text: string) =>
 const address = (text: string | null) =>
 	text && !text.includes("@") ? text : null;
 
+// Some sources store the city at the end of the street line.
+function withoutCity(street: string, city: string | null) {
+	const comma = street.lastIndexOf(",");
+	const last = street.slice(comma + 1).trim();
+	return comma >= 0 && last.toLowerCase() === city?.toLowerCase()
+		? street.slice(0, comma).trim()
+		: street;
+}
+
 function fieldNotes(
 	p: OpportunityPractice,
 	c: Contact,
@@ -225,17 +234,9 @@ function fieldNotes(
 		...(c.staff ? [`Front desk · ${c.staff}`] : []),
 		...(c.rapport ? [c.rapport] : []),
 	];
-	if (!c.staff && !c.rapport)
-		bullets.push(
-			"Learn the front desk team’s names and what makes a visit convenient.",
-		);
 	if (planned) bullets.push(`Return on ${c.return_on}`);
-	if (c.visits === 0) {
-		bullets.push(
-			"Visit 1 · Build rapport at the front desk and learn the office manager’s name.",
-			"Listen for lease timing, relocation or expansion plans.",
-		);
-	} else {
+	if (c.visits === 0) bullets.push("First visit");
+	else {
 		bullets.push(
 			[
 				`Visit ${c.visits + 1}`,
@@ -290,7 +291,7 @@ function touchFor(
 	const state = c.postal_region;
 	const zip = field("zip", "postal_code");
 	const location = [
-		street,
+		street && withoutCity(street, p.city),
 		field("suite", "unit"),
 		p.city,
 		[state, zip].filter(Boolean).join(" "),

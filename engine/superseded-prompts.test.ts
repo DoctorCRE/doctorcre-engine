@@ -54,6 +54,12 @@ const laterInvoicedDeal = id(54);
 const closedAfterInvoiceDeal = id(55);
 const importedDeal = id(56);
 const laterImportedDeal = id(57);
+const siblingAsk = id(60);
+const siblingReply = id(61);
+const siblingDraft = id(62);
+const otherDealAsk = id(63);
+const otherDealReply = id(64);
+const otherDealDraft = id(65);
 
 const replyAsks = [
 	"Reply to Casey about the tour",
@@ -232,7 +238,15 @@ before(async () => {
 		${mail(handedAsk, "2026-10-04T15:00Z", "handed-thread", "broker@example.test")}
 		${mail(handoff, "2026-10-05T15:00Z", "handed-thread", "partner@example.test", "colleague@example.test", { subject: "RE: Example LOI", cc: "broker@example.test" })}
 		insert into activity_about (activity_id, deal_id)
-			select id, '${quietDeal}' from activity where kind = 'email';
+			select id, case when id in ('${answered}', '${partnerReply}') then '${answeredDeal}'::uuid else '${quietDeal}'::uuid end
+			from activity where kind = 'email';
+		${mail(siblingAsk, "2026-10-06T15:00Z", "tour-thread", "broker@example.test")}
+		${mail(siblingReply, "2026-10-07T15:00Z", "new-times-thread", "partner@example.test", "broker@example.test", { subject: "Updated tour times" })}
+		${mail(otherDealAsk, "2026-10-06T15:00Z", "survey-thread", "broker@example.test")}
+		${mail(otherDealReply, "2026-10-07T15:00Z", "parking-thread", "partner@example.test", "broker@example.test", { subject: "Parking count" })}
+		insert into activity_about (activity_id, deal_id) values
+			('${siblingAsk}', '${owedDeal}'), ('${siblingReply}', '${owedDeal}'),
+			('${otherDealAsk}', '${shortDeal}'), ('${otherDealReply}', '${unpricedDeal}');
 		${docWork(1, "deal_quiet", "deal", quietDeal, "Follow up with the client on the warehouse", "2026-12-17T08:00Z")}
 		${docWork(2, "deal_quiet", "deal", quietDeal, "Example Warehouse: follow up with the client", "2026-12-18T08:00Z")}
 		${docWork(3, "deal_quiet", "deal", quietDeal, "Follow up with the client on the warehouse listing", "2026-12-19T08:00Z")}
@@ -259,6 +273,8 @@ before(async () => {
 		${docWork(24, "deal_quiet", "deal", closedAfterInvoiceDeal, "Follow up with the landlord", "2026-12-15T08:00Z")}
 		${docWork(25, "deal_quiet", "deal", importedDeal, "Follow up with the landlord", "2026-12-18T20:00Z")}
 		${docWork(26, "deal_quiet", "deal", laterImportedDeal, "Ask the tenant about the move", "2026-12-20T08:00Z")}
+		${docWork(27, "email_unanswered", "activity", siblingAsk, "Reply to the broker about tour times", "2026-12-17T08:00Z")}
+		${docWork(28, "email_unanswered", "activity", otherDealAsk, "Reply to the broker about the survey", "2026-12-17T08:00Z")}
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, created_at)
 			values ('${ownStep}', 'next_step', '${answered}', 'email', 'Any update?', 'old_system', '${answeredDeal}', 'Follow up with Casey on the LOI', '${partner}', '2026-09-01T16:00Z'),
 				('${openStep}', 'next_step', '${open}', 'email', 'Any update?', 'old_system', '${quietDeal}', 'Answer the broker on the open thread', '${partner}', '2026-10-01T16:00Z'),
@@ -279,7 +295,9 @@ before(async () => {
 			values ('${answeredDraft}', '${answered}', '${partner}', 'old_system', 'Re: Example LOI', 'Thanks.', 'Any update?', '2026-12-20T08:00Z'),
 				('${openDraft}', '${open}', '${partner}', 'old_system', 'Re: Example LOI', 'Thanks.', 'Any update?', '2026-12-20T08:00Z'),
 				('${forwardedDraft}', '${forwardedAsk}', '${partner}', 'old_system', 'Re: Example LOI', 'Thanks.', 'Any update?', '2026-12-20T08:00Z'),
-				('${handedDraft}', '${handedAsk}', '${partner}', 'old_system', 'Re: Example LOI', 'Thanks.', 'Any update?', '2026-12-20T08:00Z');
+				('${handedDraft}', '${handedAsk}', '${partner}', 'old_system', 'Re: Example LOI', 'Thanks.', 'Any update?', '2026-12-20T08:00Z'),
+				('${siblingDraft}', '${siblingAsk}', '${partner}', 'old_system', 'Re: Example LOI', 'Thanks.', 'Any update?', '2026-12-20T08:00Z'),
+				('${otherDealDraft}', '${otherDealAsk}', '${partner}', 'old_system', 'Re: Example LOI', 'Thanks.', 'Any update?', '2026-12-20T08:00Z');
 	`);
 });
 after(cleanup);
@@ -299,9 +317,9 @@ function ids(items: unknown) {
 	return items.filter(isArguments);
 }
 
-const standing = [3, 4, 6, 8, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 26].map(
-	work,
-);
+const standing = [
+	3, 4, 6, 8, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 26, 28,
+].map(work);
 
 test("Doc work shows only the newest copy per record or thread and drops answered threads, paid commission prompts and a quiet follow-up from before its deal's close was recorded", async () => {
 	const ready = ids((await read("doc/work/ready")).items).map(
@@ -336,7 +354,7 @@ test("a paid commission settles only prompts that ask about nothing but its own 
 	assert.deepEqual(shownTitles(await homeDecisions(), payments), otherPayments);
 });
 
-test("Home leaves out drafts a later partner reply answered, paid commission prompts and repeated Doc follow-ups", async () => {
+test("Home leaves out drafts a later partner reply answered, on that thread or a sibling one about the deal, paid commission prompts and repeated Doc follow-ups", async () => {
 	const listed = new Set<unknown>(
 		[...docAsks, ...payments].map(({ id }) => id),
 	);
@@ -355,6 +373,7 @@ test("Home leaves out drafts a later partner reply answered, paid commission pro
 			openDraft,
 			forwardedDraft,
 			handedDraft,
+			otherDealDraft,
 		].sort(),
 	);
 });
@@ -368,7 +387,7 @@ async function releasedSources() {
 
 test("the attention badge leaves out answered drafts and the older copy of a repeated Doc follow-up", async () => {
 	const sources = await releasedSources();
-	for (const gone of [answeredDraft, olderDocStep])
+	for (const gone of [answeredDraft, siblingDraft, olderDocStep])
 		assert.equal(sources.includes(gone), false, gone);
 	for (const kept of [
 		answeredStep,
@@ -376,6 +395,7 @@ test("the attention badge leaves out answered drafts and the older copy of a rep
 		docStep,
 		openDraft,
 		forwardedDraft,
+		otherDealDraft,
 	])
 		assert.equal(sources.includes(kept), true, kept);
 });

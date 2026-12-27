@@ -109,7 +109,7 @@ test("Central midnight starts day 14 and the inclusive seven-day window, keeping
 	);
 	assert.deepEqual(
 		decisions.slice(0, 3).map((d) => d.reason),
-		["Late by 2 days", "Today", "Verify date"],
+		["Late by 2 days", "Today", "Confirm date"],
 	);
 	assert.ok(decisions[0]?.evidence.some((e) => e.label.includes("2026-12-01")));
 	assert.deepEqual((await f.read(tue, f.other)).decisions, []);

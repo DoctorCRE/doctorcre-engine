@@ -215,7 +215,7 @@ export function mountHomeCallTasks({ document, client, host, onChanged, openRepo
     return el(
       "p",
       { class: "home-call-source", "data-source-call": task.sourceCallLabelKey },
-      `From the pipeline call · ${time}, `,
+      `From Monday review · ${time}, `,
       el("time", { datetime: task.sourceCallStartedAt, title: time }, relativeAge(task.sourceCallStartedAt)),
     );
   }

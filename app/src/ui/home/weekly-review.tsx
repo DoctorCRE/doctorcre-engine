@@ -1,6 +1,8 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { OpportunityPractice } from "../../../../shared/opportunities.ts";
+import { shortDay } from "../../../../shared/plain-activity.ts";
 import { publicInsightUrl } from "../../../../shared/record-insight.ts";
+import { businessDay } from "../js/business-date.ts";
 import { contactLabel, createOpportunityClient, timingLabel, useLeadRead } from "../lead-management/client.ts";
 import { RecordInsightBlock } from "../record-insight.tsx";
 
@@ -121,7 +123,8 @@ export function WeeklyReview({
                   <span>{item.reason}</span>
                   {item.last_contact_on && (
                     <span>
-                      Last contact <time dateTime={item.last_contact_on}>{item.last_contact_on}</time>
+                      Last contact{" "}
+                      <time dateTime={item.last_contact_on}>{shortDay(item.last_contact_on, businessDay())}</time>
                     </span>
                   )}
                 </li>
@@ -149,20 +152,20 @@ export function WeeklyReview({
             <p>No follow-ups to review.</p>
           )}
         </section>
-        <section>
-          <h3>Offers ready</h3>
-          {unavailable.includes("prepared") ? (
-            <p role="alert">Prepared work is unavailable.</p>
-          ) : prepared.length ? (
-            prepared.map((item) => (
-              <a key={item.id} href={item.href}>
-                {item.name} · Review prepared work
-              </a>
-            ))
-          ) : (
-            <p>No prepared offers to review.</p>
-          )}
-        </section>
+        {(unavailable.includes("prepared") || prepared.length > 0) && (
+          <section>
+            <h3>Offers ready</h3>
+            {unavailable.includes("prepared") ? (
+              <p role="alert">Prepared work is unavailable.</p>
+            ) : (
+              prepared.map((item) => (
+                <a key={item.id} href={item.href}>
+                  {item.name} · Review draft
+                </a>
+              ))
+            )}
+          </section>
+        )}
         <section>
           <h3>Replies</h3>
           {unavailable.includes("replies") ? (
@@ -181,7 +184,7 @@ export function WeeklyReview({
           <a href="/leads?tab=campaigns#campaign-scorecard">See what paid off</a>
         </section>
         <section>
-          <a href="/leads?coverage=1">Explore territory coverage</a>
+          <a href="/leads?coverage=1">Open territory map</a>
         </section>
       </div>
     </div>

@@ -32,7 +32,7 @@ type FileEmail = (destination: FilingDestination, label: string, reason?: string
 type FilingRefusal = { filing: FilingReasonRefusal | null } | null;
 type DealChoice = { target: Destination; phase: "checking" | "ready" | "reason" | "unavailable"; hint?: string };
 
-const dealStages: Readonly<Record<string, string>> = { ...PHASES, pending: "Prospective Client", dead: "Lost" };
+const dealStages: Readonly<Record<string, string>> = { ...PHASES, dead: "Lost" };
 const roleNames = { deal: "Deal", vendor: "Vendor", client: "Client", lead: "Lead" } satisfies Record<Kind, string>;
 const destinationArgs = {
   deal: (id: string) => ({ deal_id: id }),
@@ -248,7 +248,6 @@ export function FilingControls({
   const recommended = new Set(suggested.map(({ kind, id }) => `${kind}:${id}`));
   return (
     <section aria-label="Filing directory" className="home-filing-directory" ref={host} onKeyDown={moveFocus}>
-      <p className="home-filing-sharing">Filing shares this email with partners who can read the record.</p>
       {!!options?.filed_deals.length && (
         <p>
           Filed to {options.filed_deals.map(({ name }) => name).join(", ")}. Filing to a client, lead, or vendor keeps

@@ -409,6 +409,13 @@ test("full rows keep Home shortcuts, Inbox record links, and button actions", (t
   assert.deepEqual(finish.mock.calls[1]?.arguments, [item, "complete"]);
 });
 
+test("a row Doc is working on says so by name", (t) => {
+  const view = mount(t);
+  const { presentation, ...bare } = step;
+  view.show(renderInboxRow({ ...bare, source_state: "working" }, ports()));
+  assert.match(view.host.textContent ?? "", /Doc is working\./);
+});
+
 function touch(target: HTMLElement, type: "touchstart" | "touchend", clientX: number, clientY: number) {
   const event = new dom.window.Event(type, { bubbles: true });
   Object.defineProperty(event, type === "touchstart" ? "touches" : "changedTouches", { value: [{ clientX, clientY }] });

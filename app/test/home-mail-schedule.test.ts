@@ -273,6 +273,7 @@ test("Outlook readiness requires a verified sender and explains scheduling holds
   }
   assert.match(replySender({ state: "ambiguous" }).message, /multiple/i);
   assert.match(replySender({ state: "stale" }).message, /expired/i);
+  assert.equal(replySender(undefined).message, "Outlook isn't connected, so scheduled emails are paused.");
   assert.deepEqual(replySender({ state: "ready", sender: "reply@example.test" }), {
     ready: true,
     message: "Outlook replies send from reply@example.test.",

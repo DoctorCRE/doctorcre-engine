@@ -20,7 +20,7 @@ test("every Doc event kind reads as a plain label wherever evidence names it", (
 			for (const [stored, shown] of [
 				[slug, label],
 				[`Found it. ${slug} again.`, `Found it. ${label} again.`],
-				[`Flagged ${slug} on 2026-12-17.`, `Flagged ${inside} on 2026-12-17.`],
+				[`Flagged ${slug} today.`, `Flagged ${inside} today.`],
 				[
 					`(event ${slug}, detected today)`,
 					`(event ${inside}, detected today)`,
@@ -81,9 +81,30 @@ test("plain words, addresses, links and file names keep their text", () => {
 	);
 	for (const text of [
 		"The reply is due.\n\n• Call the office  today",
-		"From casey_example@example.test on 2026-12-01",
+		"From casey_example@example.test about plan-2026-12-01.pdf",
+		"Open https://example.test/plans/2026-12-01 for unit 2026-99-99",
+		"The reply is pending.",
 		"Read floor_plan.pdf and https://example.test/a_b?c_d=1",
 		"Order 0a1b2c3d ships at 555-0100",
 	])
 		assert.equal(plainDocText(text), text);
+});
+
+test("dates, timestamps and the pending phase read the way partners say them", () => {
+	for (const [stored, shown] of [
+		["They emailed on 2026-11-05.", "They emailed on Nov 5."],
+		[
+			"Received 2026-11-05T20:25:33Z, flagged (2026-12-17).",
+			"Received Nov 5, flagged (Dec 17).",
+		],
+		["Sent 2026-11-06T03:00:00+00:00", "Sent Nov 5"],
+		["The lease ends 2028-01-31.", "The lease ends Jan 31, 2028."],
+		["The deal is in the pending phase.", "The deal is still a prospect."],
+		["It was still in pending phase", "It was still a prospect"],
+		[
+			"Move it out of the pending phase.",
+			"Move it out of the Prospects phase.",
+		],
+	] as const)
+		assert.equal(plainDocText(stored, new Map(), "2026-12-27"), shown);
 });

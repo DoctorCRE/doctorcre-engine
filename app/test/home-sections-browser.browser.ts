@@ -627,7 +627,7 @@ describe("test/home-sections-browser.browser.ts", () => {
     const filing = review.getByRole("region", { name: "File this email" });
     const reason = filing.getByRole("textbox", { name: "Reason for filing", exact: true });
     const text = "The sender confirmed the sample clinic.";
-    const destination = (name: string) => filing.getByRole("button", { name: `Deal · ${name} Prospective Client` });
+    const destination = (name: string) => filing.getByRole("button", { name: `Deal · ${name} Prospects` });
     async function selectDeal() {
       await card.click();
       await destination("Sample clinic").click();
@@ -679,7 +679,7 @@ describe("test/home-sections-browser.browser.ts", () => {
       return {
         review,
         filing,
-        destination: (name: string) => filing.getByRole("button", { name: `Deal · ${name} Prospective Client` }),
+        destination: (name: string) => filing.getByRole("button", { name: `Deal · ${name} Prospects` }),
         reason: filing.getByRole("textbox", { name: "Reason for filing", exact: true }),
       };
     }

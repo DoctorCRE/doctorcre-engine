@@ -554,7 +554,9 @@ export function MoveGroupSwitcher({
       ? `${items.length} waiting on ${label}`
       : kind === "thread" && label
         ? `${items.length} waiting in ${label}`
-        : `${items.length} waiting items`;
+        : kind === "single"
+          ? `${items.length} stops` // Only Field Notes group without a deal or thread.
+          : `${items.length} waiting`;
   return (
     <section className="home-group-switcher" aria-label={heading}>
       <header className="home-group-switcher-head">

@@ -81,6 +81,40 @@ test("eight eligible practices survive overlapping runs and a changed ranking wi
 	}
 });
 
+for (const [written, unit, line] of [
+	["3 Example Way,DESTIN", "", "3 Example Way"],
+	["3 Example Way,  DESTIN", "", "3 Example Way"],
+	["3 Example Way, DESTIN", "Suite 4", "3 Example Way, Suite 4"],
+	["9 Example Way, Destin Commons", "", "9 Example Way, Destin Commons"],
+] as const)
+	test(`letters and walk-ins name the city once for ${written}`, async (t) => {
+		const { db, connectionString } = await opportunityDatabase(t);
+		const source = (street_address: string) =>
+			JSON.stringify({
+				street_address,
+				suite: unit,
+				practice_state: "Florida",
+			});
+		await db.query(`
+			set engine.user_id = '${f.avery}';
+			insert into candidate (source, source_key, source_row, name, qualification, status, promoted_party_id) values
+				('fixture', 'letter', '${source(written)}'::jsonb || '{"zip":"00001"}', 'Example office', 'Matched', 'promoted', '${f.emerald}'),
+				('fixture', 'visit', '${source(written.replace(/destin/i, (city) => (city === "DESTIN" ? "PACE" : "Pace")))}', 'Example visit', 'Matched', 'promoted', '${f.coastal}');
+		`);
+		const list = await buildWeeklyDocList(connectionString, "avery", monday);
+		const touch = (id: string) => list.queued.find((item) => item.id === id);
+		assert.equal(touch(f.emerald)?.channel, "mail");
+		assert.equal(
+			touch(f.emerald)?.why_now.split("\n")[1],
+			`${line}, Destin, FL 00001`,
+		);
+		assert.equal(touch(f.coastal)?.channel, "walk_in");
+		assert.equal(
+			touch(f.coastal)?.why_now.split("\n")[1],
+			`• ${line.replace("Destin Commons", "Pace Commons")}, Pace, FL`,
+		);
+	});
+
 test("a complete address with practice_state qualifies for mail before a walk-in", async (t) => {
 	const { db, connectionString } = await opportunityDatabase(t);
 	await db.query(`
@@ -148,12 +182,8 @@ test("channel order, research refusal and short Field Notes progress with the pa
 	};
 	const first = await notes(f.week);
 	for (const fact of [
-		/Visit 1/,
+		/^• First visit$/m,
 		/front desk/i,
-		/office manager/i,
-		/lease timing/i,
-		/expansion/i,
-		/relocation/i,
 		/Dental/,
 		/Example Group/,
 		/2 Example Way/,
@@ -161,7 +191,10 @@ test("channel order, research refusal and short Field Notes progress with the pa
 		/Example Lee prefers morning visits/,
 	])
 		assert.match(first, fact);
-	assert.doesNotMatch(first, /Pine Lantern/);
+	assert.doesNotMatch(
+		first,
+		/Pine Lantern|rapport|office manager|lease timing|relocation/i,
+	);
 	assert.deepEqual(
 		(
 			await db.query(`select (select count(*)::int from lead_sequence_enrollment) as enrollments,
@@ -194,7 +227,7 @@ test("channel order, research refusal and short Field Notes progress with the pa
 		/introduction/i,
 	])
 		assert.match(second, fact);
-	assert.doesNotMatch(second, /Visit 1/);
+	assert.doesNotMatch(second, /First visit/);
 });
 
 test("holds, opt-outs and other partners' claims never become alternative touches", async (t) => {
@@ -339,7 +372,8 @@ test("a partner's mailed letter informs the next visit without counting as a vis
 	const touch = list.queued.find((item) => item.id === f.emerald);
 	assert.equal(touch?.channel, "walk_in");
 	assert.match(touch.why_now, /Letter mailed · 2026-12-07/);
-	assert.match(touch.why_now, /Visit 1/);
+	assert.match(touch.why_now, /First visit/);
+	assert.doesNotMatch(touch.why_now, /Learn the front desk/);
 	await approvePractice({ db, connectionString }, f.emerald);
 	const plan = await nextTransaction(connectionString, "job", async (tx) => {
 		await stampNextSave(tx, { user: "avery" });

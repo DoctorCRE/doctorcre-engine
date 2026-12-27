@@ -250,9 +250,9 @@ const checkInList = (
 		select e.*, coalesce(last_contact_on, created_on) as anchor_on,
 			coalesce(last_contact_on, created_on) + ${days}::int as due_on,
 			case when client_id is null then 'Referral source' else 'Past client' end ||
-			case when last_contact_on is null then ' — no contact logged'
-				when last_contact_on = ${chicagoDay(at)} - 1 then ' — no contact in 1 day'
-				else ' — no contact in ' || (${chicagoDay(at)} - last_contact_on) || ' days' end as reason
+			case when last_contact_on is null then ', no contact yet'
+				when last_contact_on = ${chicagoDay(at)} - 1 then ', no contact in 1 day'
+				else ', no contact in ' || (${chicagoDay(at)} - last_contact_on) || ' days' end as reason
 		from eligible e
 		where coalesce(last_contact_on, created_on) + ${days}::int <= ${chicagoDay(at)}
 	)`;

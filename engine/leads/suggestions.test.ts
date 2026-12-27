@@ -171,8 +171,8 @@ test("each lead shows its strongest recorded reason, strongest kind first", () =
 		[
 			["a", "new_inquiry", "Unseen inquiry: Lease timeline audit"],
 			["b", "new_from_email", "New lead from email awaiting review"],
-			["c", "overdue_next_step", "Next step due 2026-12-01"],
-			["d", "upcoming_lease_window", "Estimated lease window 2027-06-01"],
+			["c", "overdue_next_step", "Next step due Dec 1"],
+			["d", "upcoming_lease_window", "Estimated lease window Jun 1, 2027"],
 			[
 				"e",
 				"territory_radar_signal",
@@ -253,8 +253,8 @@ test("only valid lease dates within the next 540 days count", () => {
 			lead("today", { est_lease_event: today }),
 		]).map(([id, , summary]) => [id, summary]),
 		[
-			["today", "Estimated lease window 2026-12-10"],
-			["edge", "Estimated lease window 2028-06-02"],
+			["today", "Estimated lease window Dec 10"],
+			["edge", "Estimated lease window Jun 2, 2028"],
 		],
 	);
 });
@@ -529,9 +529,9 @@ test("an email lead someone already contacted shows that touch instead of awaiti
 			lead("c", touched("meeting", "2026-12-06T15:00:00Z")),
 		]),
 		[
-			["a", "new_from_email", "Lead from email · emailed 2026-12-03"],
-			["b", "new_from_email", "Lead from email · called 2026-12-05"],
-			["c", "new_from_email", "Lead from email · met 2026-12-06"],
+			["a", "new_from_email", "From email · emailed Dec 3"],
+			["b", "new_from_email", "From email · called Dec 5"],
+			["c", "new_from_email", "From email · met Dec 6"],
 		],
 	);
 });

@@ -161,9 +161,7 @@ export function paneHeader(move: QueueMove) {
 /** The work a tile asks for when its title names the contact, or a non-deal step its own reason explains. */
 export function moveSummary(move: QueueMove): string | null {
   if (move.kind === "quiet")
-    return move.quiet.last_contact_on || move.quiet.established
-      ? "Check in. The usual check-in date has passed."
-      : "Make first contact. No touch is on record yet.";
+    return move.quiet.last_contact_on || move.quiet.established ? "Check-in is overdue." : "Make first contact.";
   if (move.kind === "warm_reply") return "Follow up. They replied to your outreach.";
   if (move.kind !== "item") return null;
   const { item } = move;
@@ -672,7 +670,7 @@ export function queueMoves(
         { label: "Why reach out", value: "They replied to your outreach. Follow up while the conversation is fresh." },
         { label: "Sequence", value: reply.sequence_name },
         { label: "Touch", value: reply.touch === null ? "Unknown" : String(reply.touch) },
-        { label: "Replied", value: `${replyTime.format(new Date(reply.replied_at))} CT` },
+        { label: "Replied", value: replyTime.format(new Date(reply.replied_at)) },
       ],
       openHref: reply.open_url,
     }),

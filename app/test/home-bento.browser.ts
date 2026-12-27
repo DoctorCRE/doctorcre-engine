@@ -997,7 +997,7 @@ test("Failed-save alerts and Retry/Dismiss stay visible and clickable inside the
   await dialog.getByRole("alert").waitFor();
   await dismiss.click();
   await retry.waitFor({ state: "detached" });
-  await alert.getByText(/Request dismissed/i).waitFor();
+  await alert.getByText("Dismissed. Refresh before doing anything else.").waitFor();
 });
 
 test("Selected deal moves show stage, a distinct next step, and a clamped last contact", async (t) => {
