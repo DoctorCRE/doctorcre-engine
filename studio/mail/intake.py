@@ -162,7 +162,7 @@ def lead_notice(body, sender, labels):
         prospect["phone"] = phone
     if facts.get("street_address") and facts.get("city"):
         prospect.update(street_address=facts["street_address"], city=facts["city"])
-    if len(prospect) == 2:
+    if len(prospect) == 2 and not (labels.get("name") == "Contact" and "Lead Report" in body):
         return {}
     selected = [span for field, span in spans.items() if field in prospect or field == "request"]
     return {"kind": "lead_source", "prospect": prospect,

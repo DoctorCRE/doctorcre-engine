@@ -521,6 +521,84 @@ for (const { number, separator, marker } of [
 	});
 }
 
+test("a structured report preserves the practice, city and known specialty outside the quote", async () => {
+	await db.query(
+		"begin; set local engine.job = 'old_system'; insert into specialty (slug,label) values ('psychiatry', 'Psychiatry'); commit",
+	);
+	const name = "EXAMPLE JANE M";
+	const evidence = `Contact: ${name} · — · report-person@example.test`;
+	const request = notice("structured-report", {
+		kind: "person",
+		name,
+		email: "report-person@example.test",
+	});
+	request.email.body = [
+		"Example Lead Report · 1 Needs Space",
+		"EXAMPLE PRACTICE LLCNEEDS SPACESeeking an office.",
+		"Psychiatr, Wellness · EXAMPLE CITY, FL",
+		evidence,
+	].join("\n");
+	const result = await intake({ ...request, evidence });
+	assert.equal(result.status, 201);
+	await assertRows(
+		1,
+		`select from party p join party_company pc on pc.person_id = p.id
+		join party company on company.id = pc.company_id join party_specialty ps on ps.person_id = p.id
+		where p.id = $1 and p.name = 'Jane M. Example' and p.city = 'Example City'
+		and company.name = 'Example Practice LLC' and ps.specialty = 'psychiatry'`,
+		result.body.party_id,
+	);
+});
+
+test("a lead report uses corroborating name order and reuses the practice without treating a suite as a city", async () => {
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (kind, name) values ('company', 'Example Place LLC');
+		commit`);
+	const request = notice("name-order", {
+		kind: "person",
+		name: "EXAMPLE ALEX",
+		email: undefined,
+	});
+	const evidence = "Contact: EXAMPLE ALEX · —";
+	request.email.body = `Example Lead Report EXAMPLE PLACE LLCEXPANDING Unlisted · SUITE C, FL ${evidence} Alex Example is opening a clinic.`;
+	const result = await intake({ ...request, evidence });
+	assert.equal(result.status, 201);
+	await assertRows(
+		1,
+		`select from party p join party_company pc on pc.person_id = p.id
+		join party company on company.id = pc.company_id
+		where p.id = $1 and p.name = 'Alex Example' and p.city is null and company.name = 'Example Place LLC'`,
+		result.body.party_id,
+	);
+	await assertRows(
+		1,
+		"select from party where lower(name) = 'example place llc'",
+	);
+});
+
+test("a flattened lead report can identify a contact by practice without direct contact details", async () => {
+	const migration = await readSchema("allow-structured-lead-reports.sql");
+	await db.query(migration);
+	await db.query(migration);
+	const activity = randomUUID();
+	await copiedNotice(
+		activity,
+		"practice-source@example.test",
+		"Example Lead Report EXAMPLE HEALTH LLC Unlisted Specialty · EXAMPLE TOWN, FL Contact: AVERY SAMPLE · — No Google Listing",
+		"Contact",
+	);
+	const { body } = await reconcile(activity);
+	assert.ok(body.party_id);
+	await assertRows(
+		1,
+		`select from party p join party_company pc on pc.person_id = p.id
+		join party company on company.id = pc.company_id
+		where p.id = $1 and p.name = 'Avery Sample' and p.city = 'Example Town'
+		and company.name = 'Example Health LLC' and not exists(select from party_specialty where person_id = p.id)`,
+		body.party_id,
+	);
+});
+
 test("reconciliation moves a copied one-line notice with default labels", async () => {
 	const activity_id = id(88);
 	await copiedNotice(
@@ -1267,6 +1345,11 @@ test("the database requires a prospect name and valid contact facts on a lead so
 			{ name: "Example Clinic" },
 			{ name: "Example Clinic", email: "invalid", phone: "123" },
 			{ name: "Example Clinic", street_address: "42 Example Way" },
+			{
+				name: "Example Person",
+				practice: "Example Clinic",
+				city: "Example City",
+			},
 		]) {
 			await assert.rejects(
 				db.query(
