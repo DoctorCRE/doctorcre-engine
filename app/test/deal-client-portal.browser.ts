@@ -35,6 +35,7 @@ type PortalOptions = {
   overview?: boolean;
   collecting?: boolean;
   touch?: boolean;
+  shareableProperty?: string;
   lazyReferences?: boolean;
 };
 
@@ -114,6 +115,7 @@ async function openPortal(
     overview = false,
     collecting = false,
     touch = false,
+    shareableProperty,
     lazyReferences = false,
   }: PortalOptions = {},
 ) {
@@ -240,7 +242,9 @@ async function openPortal(
               },
             ],
             releases: [],
-            shareable: [],
+            shareable: shareableProperty
+              ? [{ kind: "property", subject_id: contactId, label: shareableProperty, due_on: null }]
+              : [],
             website_parity_revision: websiteParity ? 2 : null,
           });
         if (collecting && path === `${portalPath}/requests/${confirmedUpload}/filing`) {
@@ -482,6 +486,18 @@ test("the deal header keeps portal preview in Client portal", async (t) => {
   await page.getByRole("tab", { name: "Client portal" }).click();
   await expect(page.getByRole("button", { name: /^View as Example Contact/ })).toBeVisible();
 });
+
+for (const width of [1440, 820, 390])
+  test(`Property details keeps a native disclosure marker at ${width}px`, async (t) => {
+    const { page } = await openPortal(t, { width, touch: width < 1024, shareableProperty: "Example site" });
+    const summary = page.locator("summary").filter({ hasText: /^Property details$/ });
+    await expect(summary).toHaveCSS("display", "list-item");
+    await expect(summary).toHaveCSS("list-style-type", "disclosure-closed");
+    const box = await summary.boundingBox();
+    if (width < 1024) assert.ok(box && box.height >= 44);
+    await summary.press("Enter");
+    await expect(summary).toHaveCSS("list-style-type", "disclosure-open");
+  });
 
 test("Build presentation is a touch-sized, keyboard-operable disclosure", async (t) => {
   const { page } = await openPortal(t, { width: 390, touch: true });

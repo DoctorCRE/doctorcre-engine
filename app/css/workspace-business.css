@@ -51,7 +51,7 @@
 :is(.client-note, #recordActivity) .record-details[open] > summary > :first-child { display: none; }
 .unresolved-flag { display: block; color: var(--status-warn-ink); font-size: var(--font-size-small); }
 .note-summary { margin: 0; font-size: var(--font-size-small); line-height: var(--line-height-body); }
-.record-details summary { display: flex; align-items: center; min-height: 28px; color: var(--fg-muted); font-size: var(--font-size-small); cursor: pointer; }
+.record-details > summary { display: flex; align-items: center; min-height: 28px; color: var(--fg-muted); font-size: var(--font-size-small); cursor: pointer; }
 .record-details summary:hover { color: var(--fg); }
 .record-details p { margin-top: 0; }
 .entry-detail { color: var(--fg-muted); font-size: var(--font-size-small); line-height: var(--line-height-body); white-space: pre-wrap; overflow-wrap: anywhere; }

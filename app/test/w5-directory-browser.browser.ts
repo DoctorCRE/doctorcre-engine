@@ -51,13 +51,17 @@ async function returnToTab(page: Page) {
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
 }
 
-async function open(t: TestContext, width = 1440) {
+async function open(t: TestContext, width = 1440, touch = false) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 1000 } }),
-    errors: string[] = [],
-    overrides = new Map<string, unknown>(),
-    calls: string[] = [];
+  const page = await browser.newPage({
+    viewport: { width, height: width === 390 ? 844 : width === 820 ? 1180 : 1000 },
+    hasTouch: touch,
+    isMobile: touch,
+  });
+  const errors: string[] = [];
+  const overrides = new Map<string, unknown>();
+  const calls: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.clock.install({ time: new Date("2026-10-01T18:00:00Z") });
   await page.route("https://**", (r) => r.abort());
@@ -596,10 +600,12 @@ for (const dataset of ["clients", "vendors"])
     assert.deepEqual(errors, []);
   });
 
-for (const width of [390, 1440])
+for (const width of [390, 820, 1440])
   for (const theme of ["light", "dark"]) {
     test(`Clients show recorded facts and open activity at ${width}px in ${theme}`, async (t) => {
-      const { page, errors } = await open(t, width);
+      const touch = width < 1024;
+      const recordRole = touch ? "dialog" : "complementary";
+      const { page, errors } = await open(t, width, touch);
       await page.addInitScript((theme) => localStorage.setItem("dealroom-theme", theme), theme);
       const id = "00000000-0000-4000-8000-000000000001";
       const deal = { id: "00000000-0000-4000-8000-000000000071", name: "Demo expansion" };
@@ -681,6 +687,13 @@ for (const width of [390, 1440])
           },
           { verb: "email", summary: "Email from demo@example.test: (no subject)", detail: "The saved email body." },
           { verb: "call", summary: "Called about timing", actor: "agent" },
+          {
+            verb: "email",
+            email_subject: "Earlier lease update",
+            summary: "Email from Demo Practice 01: Earlier lease update",
+            deal_id: deal.id,
+            detail: "The first lease draft is ready.",
+          },
           { verb: "note", summary: "Earlier note" },
         ];
         await route.fulfill({
@@ -697,7 +710,7 @@ for (const width of [390, 1440])
                     catch_up: {
                       timeline: entries.reverse().map((entry, index) => ({
                         entry_kind: "activity",
-                        occurred_at: `2026-09-2${index}T15:00:00Z`,
+                        occurred_at: `2026-09-${19 + index}T15:00:00Z`,
                         actor: "old_system",
                         ...entry,
                       })),
@@ -714,7 +727,7 @@ for (const width of [390, 1440])
       assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
       const first = page.locator(".record-row", { hasText: "Demo Practice 01" });
       // A phone's two-line row leaves the open deals to the record.
-      if (width >= 768)
+      if (!touch)
         assert.equal(await page.getByRole("link", { name: deal.name, exact: true }).getAttribute("href"), url);
       assert.match(await first[renderedText](), /Primary care/);
       assert.doesNotMatch(
@@ -726,7 +739,7 @@ for (const width of [390, 1440])
         path: `out/test-artifacts/w5/clients-list-${width}-${theme}.png`,
       });
       await first.click();
-      const panel = page.getByRole(width < 768 ? "dialog" : "complementary", { name: /Demo Practice 01/ });
+      const panel = page.getByRole(recordRole, { name: /Demo Practice 01/ });
       assert.equal(await panel.getByRole("link", { name: deal.name, exact: true }).getAttribute("href"), url);
       assert.match(await panel[renderedText](), /How found\s+Cold outreach/);
       assert.match(await panel[renderedText](), /\(202\) 555-0101 x45/);
@@ -747,7 +760,17 @@ for (const width of [390, 1440])
       assert.equal(await linkedEmail.getByText("The updated lease is ready.").isVisible(), false);
       const readEmail = linkedEmail.getByText("Read email", { exact: true });
       assert.equal(await readEmail.isVisible(), true);
-      await readEmail.click();
+      await readEmail.scrollIntoViewIfNeeded();
+      const disclosureStyle = (el: Element) => ({
+        display: getComputedStyle(el).display,
+        marker: getComputedStyle(el).listStyleType,
+        height: el.getBoundingClientRect().height,
+      });
+      const summary = await readEmail.evaluate(disclosureStyle);
+      assert.equal(summary.display, "list-item");
+      assert.equal(summary.marker, "disclosure-closed");
+      if (touch) assert.ok(summary.height >= 44);
+      await readEmail.press("Enter");
       assert.equal(await linkedEmail.getByText("Re: Fwd: Lease update", { exact: true }).isVisible(), true);
       assert.match(await linkedEmail.locator("details")[renderedText](), /Demo Practice 01/);
       assert.equal(await linkedEmail.locator("details time").getAttribute("datetime"), "2026-09-23T15:00:00Z");
@@ -760,15 +783,27 @@ for (const width of [390, 1440])
       assert.equal(await activity.getByText("The saved email body.").isVisible(), false);
       await activity.getByText("Email without a subject", { exact: true }).click();
       assert.equal(await activity.getByText("The saved email body.").isVisible(), true);
-      await activity.getByText("Show all", { exact: true }).click();
+      const showAll = activity.locator("summary").filter({ has: page.getByText("Show all", { exact: true }) });
+      const olderEmail = showAll.locator("..").getByText("Read email", { exact: true });
+      assert.equal(await olderEmail.isVisible(), false);
+      await showAll.scrollIntoViewIfNeeded();
+      const showAllStyle = await showAll.evaluate(disclosureStyle);
+      assert.equal(showAllStyle.display, "flex");
+      if (touch) assert.ok(showAllStyle.height >= 44);
+      await showAll.click();
       assert.equal(await activity.getByText("Earlier note").isVisible(), true);
+      await olderEmail.scrollIntoViewIfNeeded();
+      const nested = await olderEmail.evaluate(disclosureStyle);
+      assert.equal(nested.display, "list-item", "Read email inside Show all keeps its native disclosure");
+      assert.equal(nested.marker, "disclosure-closed");
+      if (touch) assert.ok(nested.height >= 44);
       await page.screenshot({
         animations: "disabled",
         path: `out/test-artifacts/w5/clients-activity-${width}-${theme}.png`,
       });
       await panel.getByRole("button", { name: "Close record", exact: true }).click();
       await page.getByRole("link", { name: /^1234/ }).click();
-      const unchanged = page.getByRole(width < 768 ? "dialog" : "complementary", { name: "1234", exact: true });
+      const unchanged = page.getByRole(recordRole, { name: "1234", exact: true });
       await unchanged.getByText("Imported from Salesforce. Original source not recorded.").waitFor();
       assert.match(await unchanged[renderedText](), /How found\s+Not recorded/);
       assert.match(await unchanged[renderedText](), /12345; Demo City/);
@@ -777,11 +812,8 @@ for (const width of [390, 1440])
       assert.ok(listContracts.length >= 1 && listContracts.every((value) => value === "vendor-directory.v2"));
       assert.ok(recordContracts.length >= 2 && recordContracts.every((value) => value === "vendor-directory.v3"));
       await unchanged.getByRole("button", { name: "Close record", exact: true }).click();
-      if (width < 768) await first.click();
-      const dealLink =
-        width < 768
-          ? panel.getByRole("link", { name: deal.name, exact: true })
-          : page.getByRole("link", { name: deal.name, exact: true });
+      if (touch) await first.click();
+      const dealLink = (touch ? panel : page).getByRole("link", { name: deal.name, exact: true });
       await Promise.all([page.waitForURL("**" + url), dealLink.click()]);
       assert.deepEqual(errors, []);
     });

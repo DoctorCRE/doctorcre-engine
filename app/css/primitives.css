@@ -176,7 +176,9 @@ body {
 .v2-count--unread { min-inline-size: 18px; min-block-size: 18px; padding-inline: var(--space-1); }
 .v2-avatar { inline-size: 20px; min-inline-size: 20px; block-size: 20px; font-weight: var(--font-weight-medium); flex: none; }
 
-.v2-field {
+.v2-field,
+.party-step-fields :where(input, textarea),
+select[name="cadence"] {
   box-sizing: border-box;
   min-block-size: var(--touch);
   min-inline-size: 0;
@@ -189,7 +191,7 @@ body {
 }
 .v2-field::placeholder { color: var(--fg-3); }
 /* A menu field draws the field's own chevron in place of the browser's. */
-select.v2-field {
+select:is(.v2-field, [name="cadence"]) {
   appearance: none;
   padding-inline-end: var(--space-6);
   background-image: var(--field-chevron);
@@ -197,14 +199,26 @@ select.v2-field {
   background-position: right var(--space-2) center;
   background-size: 16px;
 }
-.v2-field:is(:hover, [data-preview-state="hover"]) { border-color: var(--fg-3); }
+.v2-field:is(:hover, [data-preview-state="hover"]),
+.party-step-fields :where(input, textarea):hover,
+select[name="cadence"]:hover { border-color: var(--fg-3); }
 .v2-field[aria-invalid="true"] { border-color: var(--danger); }
-.v2-field:is(:focus-visible, [data-preview-state="focus"]) { border-color: var(--focus); outline-offset: -1px; }
-.v2-field:disabled { border-color: var(--line-2); color: var(--fg-4); background: transparent; }
+.v2-field:is(:focus-visible, [data-preview-state="focus"]),
+.party-step-fields :where(input, textarea):focus-visible,
+select[name="cadence"]:focus-visible { border-color: var(--focus); outline-offset: -1px; }
+.v2-field:disabled,
+.party-step-fields :where(input, textarea):disabled,
+select[name="cadence"]:disabled { border-color: var(--line-2); color: var(--fg-4); background: transparent; }
 .v2-field-wrap { position: relative; display: inline-flex; align-items: center; }
 .v2-field-wrap[aria-busy="true"] .v2-field { padding-inline-end: var(--space-6); }
 .v2-field-wrap .v2-spinner { position: absolute; inset-inline-end: var(--space-2); pointer-events: none; }
 .v2-field-error { color: var(--danger-ink); }
+
+.party-step-fields { display: grid; min-inline-size: 0; gap: var(--space-2); margin: var(--space-2) 0; padding: 0; border: 0; }
+.party-step-fields > label { display: grid; gap: var(--space-1); color: var(--fg-2); }
+.party-step-fields :is(input, textarea, select) { inline-size: 100%; }
+.party-step-fields :is(input, textarea) { padding-block: var(--space-1); }
+.party-step-fields textarea { resize: vertical; }
 
 .v2-row, .v2-card, .v2-day { display: block; inline-size: 100%; min-inline-size: 0; border-radius: var(--radius-2); }
 .v2-row, .v2-day { min-block-size: 36px; padding: var(--space-2) var(--space-3); }
