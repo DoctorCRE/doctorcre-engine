@@ -147,7 +147,9 @@ function noteBy({ by, at }: ReturnType<typeof parseNote>, authorLabel: AuthorLab
   const formatter = sameYear(centralDay.format(date), centralDay.format(new Date()))
     ? noteDate.current
     : noteDate.other;
-  return `${authorLabel(by)} · ${formatter.format(date)}`;
+  const author = authorLabel(by);
+  const when = formatter.format(date);
+  return author ? `${author} · ${when}` : when;
 }
 const owner = (value: Partner | null) => (value ? partners[value] : "Unclaimed");
 
