@@ -244,12 +244,13 @@ test("Clients Renewals lists closed deals waiting for lease dates beside an empt
     name: "Lease dates from closed deals",
   });
   await closed.getByRole("heading", { name: "Lease dates from closed deals" }).waitFor();
+  assert.equal(await closed.getByText(/Filed leases whose dates/).count(), 0);
   const rows = closed.locator("tbody tr");
   assert.deepEqual(await rows.locator("td:nth-child(3)").allInnerTexts(), [
     "Mar 1, 2025 – Feb 28, 2035",
-    "Scanned PDF — confirm on deal",
+    "Dates needed",
     "Not read yet",
-    "Dates not found — confirm on deal",
+    "Dates needed",
   ]);
   assert.equal(
     await rows.first().getByRole("link", { name: proposal.client_name }).getAttribute("href"),

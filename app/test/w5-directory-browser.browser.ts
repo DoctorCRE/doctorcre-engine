@@ -744,8 +744,8 @@ for (const width of [390, 820, 1440])
       assert.match(await panel[renderedText](), /How found\s+Cold outreach/);
       assert.match(await panel[renderedText](), /\(202\) 555-0101 x45/);
       assert.match(await panel[renderedText](), /\+442079460123/);
-      assert.equal(await panel.locator("#recordBody").getByText("Details", { exact: true }).count(), 1);
-      assert.doesNotMatch(await panel[renderedText](), /Notes\/Demo\.md/);
+      assert.equal(await panel.locator("#recordBody").getByText("Details", { exact: true }).count(), 0);
+      assert.doesNotMatch(await panel[renderedText](), /Internal reference|Notes\/Demo\.md/);
       await page.screenshot({
         animations: "disabled",
         path: `out/test-artifacts/w5/clients-drawer-${width}-${theme}.png`,
@@ -755,7 +755,7 @@ for (const width of [390, 820, 1440])
       const activity = panel.getByRole("region", { name: "Recent activity" });
       const linkedEmail = activity.getByRole("listitem").first();
       assert.equal(await linkedEmail.getByRole("link")[renderedText](), "Lease update from Client");
-      assert.match(await linkedEmail.locator(".activity-when")[renderedText](), /^on Sep 23/);
+      assert.equal(await linkedEmail.locator(".activity-when")[renderedText](), "on Sep 23");
       assert.equal(await linkedEmail.getByRole("link", { name: "Lease update from Client" }).getAttribute("href"), url);
       assert.equal(await linkedEmail.getByText("The updated lease is ready.").isVisible(), false);
       const readEmail = linkedEmail.getByText("Read email", { exact: true });
@@ -776,9 +776,11 @@ for (const width of [390, 820, 1440])
       assert.equal(await linkedEmail.locator("details time").getAttribute("datetime"), "2026-09-23T15:00:00Z");
       assert.equal(await linkedEmail.getByText("The updated lease is ready.").isVisible(), true);
       const recent = await activity[renderedText]();
-      assert.doesNotMatch(recent, /demo@example\.test|old_system|· agent|\(no subject\)/);
-      assert.match(recent, /Imported from prior records/);
-      assert.match(recent, /Written by the assistant/);
+      assert.doesNotMatch(
+        recent,
+        /demo@example\.test|old_system|· agent|Imported from prior records|Written by the assistant|\(no subject\)/,
+      );
+      assert.match(recent, /Written by Doc/);
       assert.equal(await activity.getByText("Earlier note").isVisible(), false);
       assert.equal(await activity.getByText("The saved email body.").isVisible(), false);
       await activity.getByText("Email without a subject", { exact: true }).click();
@@ -804,8 +806,10 @@ for (const width of [390, 820, 1440])
       await panel.getByRole("button", { name: "Close record", exact: true }).click();
       await page.getByRole("link", { name: /^1234/ }).click();
       const unchanged = page.getByRole(recordRole, { name: "1234", exact: true });
-      await unchanged.getByText("Imported from Salesforce. Original source not recorded.").waitFor();
+      await unchanged.getByText(/How found/).waitFor();
+      assert.doesNotMatch(await unchanged[renderedText](), /Imported from Salesforce|Old system|Internal reference/);
       assert.match(await unchanged[renderedText](), /How found\s+Not recorded/);
+      assert.match(await unchanged[renderedText](), /Source details\s+Not recorded/);
       assert.match(await unchanged[renderedText](), /12345; Demo City/);
       assert.match(await unchanged[renderedText](), /202-555-0100/);
       assert.equal(await unchanged.getByRole("link", { name: deal.name, exact: true }).count(), 0);

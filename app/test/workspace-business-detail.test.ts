@@ -19,7 +19,6 @@ import {
   paneButton,
   recordAskDoc,
   recordBodyHtml,
-  recordReference,
   recordSectionCards,
 } from "../src/ui/js/workspace-business-detail.ts";
 import { type DirectoryDataset, defaultQuery, type ViewState } from "../src/ui/js/workspace-business-model.ts";
@@ -175,17 +174,6 @@ test("record head and title render vendor firm, category, owner, relationship ma
   assert.equal(render(required(heads.at(-1)).relationship).textContent, "");
   paintRecordTitle(workspace, { name: "Clinic (C-001)" }, false, null);
   assert.equal(workspace.dom.panelTitle.textContent, "Clinic (C-001)");
-});
-
-test("recordReference shows internal reference only for clients with a known ref", (t) => {
-  const { workspace, render } = setup(t);
-  const clientRef = render(recordReference(workspace, { ref: "CLI-042" }, false));
-  assert.equal(clientRef.querySelector("details")?.dataset.detailsKey, "reference");
-  assert.deepEqual(contents(clientRef, "summary, dt, dd"), ["Details", "Internal reference", "CLI-042"]);
-
-  assert.equal(recordReference(workspace, { ref: "V-042" }, true), "");
-  assert.equal(recordReference(workspace, { ref: null }, false), "");
-  assert.equal(recordReference(workspace, { ref: "   " }, false), "");
 });
 
 test("recordSectionCards filters hidden fields, deduplicates person-vendor contacts and intro notes, and renders notes and unresolved flags", (t) => {
@@ -353,11 +341,10 @@ test("recordBodyHtml assembles client and vendor body sections behind ports", (t
     clientSetup.workspace,
     "clients",
     {
-      record: { id: clientId, party_id: partyId, name: "Example Clinic", also_vendor: true },
+      record: { id: clientId, party_id: partyId, name: "Example Clinic", ref: "C-042", also_vendor: true },
       source: { observed_at: when },
     },
     [clientSetup.workspace.el("section", { class: "record-section" }, "Details")],
-    recordReference(clientSetup.workspace, { ref: "CLI-10" }, false),
     {
       partySavesOn: () => true,
       vendorOutreachOn: () => false,
@@ -376,7 +363,9 @@ test("recordBodyHtml assembles client and vendor body sections behind ports", (t
     `/relationships?node=party:${partyId}&view=team&context=client`,
   );
   assert.equal(clientRoot.querySelector(".client-note")?.textContent, "Example Clinic");
-  assert.ok(clientRoot.querySelector('details[data-details-key="reference"]'));
+  assert.equal(clientRoot.querySelector('details[data-details-key="reference"]'), null);
+  assert.equal(clientRoot.textContent?.includes("Internal reference"), false);
+  assert.equal(clientRoot.textContent?.includes("C-042"), false);
   assert.ok(clientRoot.querySelector("#recordActivity"));
   assert.match(clientRoot.querySelector(".observed")?.textContent ?? "", /^Updated /);
 
@@ -389,7 +378,6 @@ test("recordBodyHtml assembles client and vendor body sections behind ports", (t
     "vendors",
     { record: { id: vendorId, name: "Sample Lending" }, source: { observed_at: when } },
     [],
-    "",
     {
       partySavesOn: () => true,
       vendorOutreachOn: () => true,

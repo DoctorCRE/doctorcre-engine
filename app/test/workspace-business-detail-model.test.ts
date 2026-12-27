@@ -124,8 +124,12 @@ test("client detail sections render stage, phones, source, and owner", () => {
   assert.equal(fields.phone, "(202) 555-0142 x12");
   assert.equal(fields.cell, "(415) 555-0143");
   assert.equal(fields.acquisition_source, "National account or corporate lead");
-  assert.equal(fields.acquisition_detail, "Imported from Salesforce. Original source not recorded.");
+  assert.equal(fields.acquisition_detail, "Not recorded");
   assert.equal(fields.owner_label, "Avery");
+  const legacySource = recordSections("clients", { acquisition_source: "old_system" })
+    .flatMap(({ fields }) => fields)
+    .find(({ key }) => key === "acquisition_source");
+  assert.equal(legacySource?.text, "Not recorded");
   assert.equal(
     recordSections("clients", {})
       .flatMap(({ fields }) => fields)
