@@ -629,3 +629,143 @@ test("November meetings show Central standard time, all-day meetings say so, and
   await expect(page.locator("#calNotices")).toBeEmpty();
   assert.equal(ranges.length, 3, "Refresh and Retry each read the meetings again");
 });
+
+test("Calendar keeps adjacent today legible and touch views steady", async (t) => {
+  const outDir = await temporaryDirectory("calendar-layout-", t);
+  await buildArtifact({ root, outDir, commit: "0".repeat(40) });
+  const server = await (await createQaServer({ buildRoot: join(outDir, "site") })).start();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+
+  const seed = (page: Page) =>
+    page.request.post(`${server.origin}/api/test/seed`, { data: { namespace: "calendar-layout", reset: true } });
+
+  for (const width of [390, 1440])
+    for (const theme of ["light", "dark"])
+      await t.test(`adjacent today at ${width}px in ${theme}`, async (t) => {
+        const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
+        t.after(() => page.close());
+        await page.clock.setFixedTime(new Date("2026-12-27T15:00:00Z"));
+        await page.addInitScript((theme) => {
+          localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme }));
+        }, theme);
+        await routeApp(page, server.origin, [], () => meetings);
+        await seed(page);
+        await page.goto(`${app}/calendar?view=month&d=2026-12-27`);
+        await expect(page.locator("#calGrid")).toHaveAttribute("aria-busy", "false");
+        await page.getByRole("button", { name: "Next month" }).click();
+        await expect(page.locator("#calPeriod")).toHaveText("January 2027");
+        await expect(page.locator("#calGrid")).toHaveAttribute("aria-busy", "false");
+        await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+
+        const day = page.locator('#calGrid [data-out-month="true"] .cal-day-num[data-today="true"]');
+        await expect(day).toBeVisible();
+        await expect(day).toHaveText("27");
+        const ink = await day.evaluate((node) => {
+          const sample = document.createElement("span");
+          node.append(sample);
+          const color = (token: string) => {
+            sample.style.color = `var(${token})`;
+            return getComputedStyle(sample).color;
+          };
+          const style = getComputedStyle(node);
+          const result = {
+            actual: style.color,
+            onAccent: color("--on-accent"),
+            muted: color("--cal-out-month-ink"),
+            quiet: color("--fg-3"),
+            weight: style.fontWeight,
+            strong: style.getPropertyValue("--font-weight-strong").trim(),
+          };
+          sample.remove();
+          return result;
+        });
+        assert.equal(ink.actual, ink.onAccent);
+        assert.notEqual(ink.actual, ink.muted);
+        assert.notEqual(ink.actual, ink.quiet);
+        assert.equal(ink.weight, ink.strong);
+      });
+
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 820, height: 1180 },
+  ]) {
+    await t.test(`pending meetings at ${viewport.width}px`, async (t) => {
+      const page = await browser.newPage({ viewport, hasTouch: true, reducedMotion: "reduce" });
+      t.after(() => page.close());
+      let pending: Promise<void> | undefined;
+      await routeApp(page, server.origin, [], async () => {
+        await pending;
+        return meetings;
+      });
+      await seed(page);
+      await page.goto(`${app}/calendar?view=list&d=2026-12-27`);
+      const state = page.locator("#calState");
+      await expect(page.locator("#calAgenda .cal-agenda-day").first()).toBeVisible();
+      await expect(state).toBeHidden();
+      const top = async (selector: string) =>
+        page.locator(selector).evaluate((node) => node.getBoundingClientRect().top + scrollY);
+      const jumps: { action: string; surface: string; pixels: number }[] = [];
+      for (const [action, surfaces] of [
+        ["Next week", ["#calStrip", "#calAgenda"]],
+        ["Month", ["#calGrid", "#calAgenda"]],
+        ["Next month", ["#calGrid", "#calAgenda"]],
+        ["Week", ["#calGrid"]],
+        ["Next week", ["#calGrid"]],
+      ] as const) {
+        const read = Promise.withResolvers<void>();
+        pending = read.promise;
+        let loadingTop: { surface: string; y: number }[];
+        try {
+          await page.getByRole("button", { name: action, exact: true }).click();
+          await expect(state).toBeVisible();
+          await expect(state).toHaveText("Reading Calendar…");
+          loadingTop = await Promise.all(surfaces.map(async (surface) => ({ surface, y: await top(surface) })));
+        } finally {
+          read.resolve();
+        }
+        await expect(state).toBeHidden();
+        for (const { surface, y } of loadingTop) {
+          const pixels = y - (await top(surface));
+          if (pixels !== 0) jumps.push({ action, surface, pixels });
+        }
+      }
+      assert.deepEqual(jumps, [], "No Calendar surface moves while loading");
+    });
+
+    await t.test(`full-board messages at ${viewport.width}px`, async (t) => {
+      const page = await browser.newPage({ viewport, hasTouch: true, reducedMotion: "reduce" });
+      t.after(() => page.close());
+      await routeApp(
+        page,
+        server.origin,
+        [],
+        () => meetings,
+        () => new Response(null, { status: 503 }),
+      );
+      await seed(page);
+      await page.goto(`${app}/calendar?view=month&d=2026-12-27`);
+      const state = page.locator("#calState");
+      await expect(state).toHaveText("Calendar unavailable. Refresh.");
+      await expect(state).toBeVisible();
+      await expect(page.locator("#calGrid")).toBeHidden();
+      await expect(page.locator("#calAgenda")).toBeHidden();
+      assert(
+        await state.evaluate(
+          (node) => node.getBoundingClientRect().bottom <= (node.parentElement?.getBoundingClientRect().bottom ?? 0),
+        ),
+        "The board has room for the Calendar message",
+      );
+      // The shared session shell redirects on 403, so exercise Calendar's fallback link in the same board state.
+      await state.locator("p").evaluate((node) => {
+        const link = document.createElement("a");
+        link.href = "/auth/login?return_to=%2Fcalendar";
+        link.textContent = "Sign in";
+        node.replaceChildren("Your session has ended. ", link);
+      });
+      await state.getByRole("link", { name: "Sign in" }).click();
+      await expect(page.getByRole("heading", { name: "Fixture sign in required" })).toBeVisible();
+    });
+  }
+});
