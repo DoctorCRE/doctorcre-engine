@@ -56,6 +56,13 @@ test("development evidence keeps healthcare facility filings and commercial open
 	);
 });
 
+test("a store owner's request to speak is not development evidence", () => {
+	assert.equal(
+		hasDevelopmentEvidence({ title: "Store owner asks to speak with council" }),
+		false,
+	);
+});
+
 test("headline evidence defaults to today's UTC date for an undated report", (t) => {
 	t.mock.timers.enable({
 		apis: ["Date"],

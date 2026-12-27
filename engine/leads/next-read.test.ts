@@ -915,9 +915,9 @@ function assertFiling(
 	else {
 		assert.equal(
 			value.headline,
-			"Local context · Medical · Radar stage: Filed",
+			"Local context · Medical project nearby, filed",
 		);
-		assert.equal(value.link_reason, "Market and medical use match");
+		assert.equal(value.link_reason, "Same market, medical");
 	}
 }
 

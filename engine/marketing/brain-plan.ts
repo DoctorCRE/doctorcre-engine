@@ -1,9 +1,8 @@
 import { sql, type Transaction } from "kysely";
-import {
-	canDraftFromRadar,
-	type MarketingPlan,
-} from "../../shared/marketing-plan-wire.ts";
+import type { MarketingPlan } from "../../shared/marketing-plan-wire.ts";
+import type { RadarStage } from "../../shared/territory-radar-wire.ts";
 import type { DB } from "../next-database.d.ts";
+import { radarEvidence } from "../territory-radar/noise.ts";
 import { postTextLinks, scanPostIdentifierGroups } from "./identifier-scan.ts";
 
 const audiences = {
@@ -135,20 +134,53 @@ export function resolvePlanSources(
 	return [...items];
 }
 
+const medicalUse =
+	/\b(?:medical|clinics?|hospitals?|surg(?:ery|ical)|outpatient|inpatient|ambulatory|urgent care|dental|dentistry|dialysis|physicians?|health ?care|behavioral health|emergency department|catheterization)\b/i;
+const routineNotice =
+	/\b(?:dumpsters?|solid[- ]waste|liquor|alcohol(?:ic beverages?)?|noise permits?|sign permits?)\b/i;
+const stageClaim: Record<
+	Exclude<RadarStage, "rumored" | "withdrawn">,
+	string
+> = {
+	announced: "The project has been announced.",
+	pre_application: "The project is in early review.",
+	filed: "An application has been filed.",
+	hearing_scheduled: "A hearing has been scheduled.",
+	approved: "The project has been approved.",
+	permitted: "A permit has been issued.",
+	under_construction: "The project is under construction.",
+	land_sold: "The property has been sold.",
+};
+
+function radarPublicPage(value: string, externalId: string) {
+	const url = URL.parse(value);
+	const tenant = url?.hostname.match(/^([\w-]+)\.api\.civicclerk\.com$/)?.[1];
+	if (!tenant) return value;
+	const event = /^(\d+):\d+(?:#|$)/.exec(externalId)?.[1];
+	return event
+		? `https://${tenant}.portal.civicclerk.com/event/${event}/overview`
+		: undefined;
+}
+
 async function readRadarEvidence(
 	db: Transaction<DB>,
 	owner: string,
 	week: string,
 ): Promise<Evidence[]> {
 	const { rows } = await sql<
-		Omit<Evidence, "audience"> & { confidence: string; stage: string }
+		Pick<Evidence, "key" | "title" | "url"> & {
+			external_id: string;
+			stage: keyof typeof stageClaim;
+		}
 	>`
-		select key, title, claim, url, confidence, stage from (
+		select key, title, url, stage, external_id from (
 			select distinct on (i.story_key) i.story_key as key, i.title,
-				coalesce(nullif(btrim(i.summary), ''), i.title) as claim, i.source_url as url, i.confidence, i.stage, i.relevance, i.updated_at
+				i.source_url as url, i.stage, i.external_id, i.relevance, i.updated_at
 			from territory_radar_item i
 			left join territory_radar_partner_state s on s.item_id = i.id and s.user_id = ${owner}::uuid
 			where s.state is distinct from 'dismissed'
+				and i.category = 'medical' and i.confidence = 'official'
+				and i.stage <> 'rumored' and ${radarEvidence}
 				and i.detected_at <= least(now(), (${week}::date + 7)::timestamp at time zone 'America/Chicago')
 				and i.detected_at > least(now(), (${week}::date + 7)::timestamp at time zone 'America/Chicago') - interval '14 days'
 			order by i.story_key, i.updated_at desc, i.relevance desc, i.id
@@ -156,11 +188,21 @@ async function readRadarEvidence(
 		order by relevance desc, updated_at desc, key
 		limit 200
 	`.execute(db);
-	return rows.flatMap(({ confidence, stage, ...evidence }) =>
-		confidence === "official" && canDraftFromRadar(confidence, stage)
-			? [{ ...evidence, audience: "development" }]
-			: [],
-	);
+	return rows.flatMap(({ key, title, url, stage, external_id }) => {
+		if (!medicalUse.test(title) || routineNotice.test(title)) return [];
+		const page = radarPublicPage(url, external_id);
+		return page
+			? [
+					{
+						key,
+						title,
+						claim: stageClaim[stage],
+						url: page,
+						audience: "development",
+					},
+				]
+			: [];
+	});
 }
 
 async function readPlanContext(
@@ -291,16 +333,17 @@ function makeDraft(
 	const angle = lead.title;
 	const claim = lead.claim;
 	const sources = evidence.map(({ title, url }) => ({ title, url }));
-	const next = offer ?? {
-		label: "Read the source",
-		copy: `Read the source at ${lead.url}.`,
-	};
+	const next = offer ?? { label: "", copy: "" };
 	const speaker = voice === "Company" ? "We" : "I";
-	const body = {
-		post: `${angle}\n\n${claim}\n\n${next.copy}`,
-		speaking_outreach: `Would your audience be interested in a short session on this question?\n\n${angle}\n\n${speaker} can walk through the public evidence and how owners can apply it. ${claim}\n\n${next.copy}`,
-		reader_brief: `${angle}\n\nWhat the source says\n${claim}\n\n${next.copy}`,
-	}[format];
+	const paragraphs =
+		format === "speaking_outreach"
+			? [
+					"Would your audience be interested in a short session on this question?",
+					angle,
+					`${speaker} can walk through the public evidence and how owners can apply it. ${claim}`,
+				]
+			: [angle, claim];
+	const body = [...paragraphs, next.copy].filter(Boolean).join("\n\n");
 	return {
 		audience: choice.label,
 		angle,
@@ -353,7 +396,7 @@ export async function readWeeklyContentPlan(
 			makeDraft(
 				audience,
 				lead,
-				evidence,
+				audience === "development" ? [lead] : evidence,
 				voice,
 				offer && { label: offer.label, copy: offer.ask },
 				account,

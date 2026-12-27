@@ -36,7 +36,7 @@ const marketingPlan = z.object({
 const formatNames = {
   post: "Social post",
   speaking_outreach: "Speaking outreach",
-  reader_brief: "Brief for opted-in readers",
+  reader_brief: "Email newsletter",
 };
 
 const alreadyQueued = "This draft is already queued.";
@@ -82,12 +82,12 @@ function PlanDraft({ draft, week, save, onQueued }: PlanProps & { draft: Marketi
       </p>
       <h4>{draft.angle}</h4>
       <p style={{ whiteSpace: "pre-line" }}>{draft.body}</p>
-      <p>Offer · {draft.offer.label}</p>
+      {draft.offer.label && draft.offer.label !== "Read the source" && <p>Offer · {draft.offer.label}</p>}
       <ul aria-label="Sources">
-        {draft.sources.map(({ title, url }) => (
+        {draft.sources.map(({ title, url }, index) => (
           <li key={url}>
             <a href={url} target="_blank" rel="noreferrer">
-              {title}
+              {format === "reader_brief" && index === 0 ? "Read more" : title}
             </a>
           </li>
         ))}
@@ -176,7 +176,6 @@ function DraftPlan({ week, save, onQueued }: PlanProps) {
           {read.plan.drafts.map((draft) => (
             <PlanDraft key={draft.audience} draft={draft} week={read.plan.week_start} save={save} onQueued={onQueued} />
           ))}
-          {read.plan.deferred_client_stories > 0 && <p>{read.plan.deferred_client_stories} client stories deferred.</p>}
         </>
       )}
     </>

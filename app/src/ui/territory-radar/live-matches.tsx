@@ -1,5 +1,5 @@
 import { RADAR_STAGE_LABELS, type RadarLiveMatches } from "../../../../shared/territory-radar-wire.ts";
-import { leadProfileHref } from "../lead-management/client.ts";
+import { leadProfileHref, verticalLabels } from "../lead-management/client.ts";
 import { formatCentralDate, safeSourceUrl } from "./model.ts";
 
 const kindLabels = { space_need: "Space need", renewal: "Client renewal", lead: "Lead" };
@@ -12,6 +12,7 @@ const segments: Record<string, string> = {
   relocating: "Relocating",
   transition: "Transition",
 };
+const practiceLabels = new Map(Object.entries({ ...verticalLabels, behavioral: "Behavioral health" }));
 
 export function LiveMatches({ matches }: { matches: RadarLiveMatches }) {
   return (
@@ -28,12 +29,13 @@ export function LiveMatches({ matches }: { matches: RadarLiveMatches }) {
             >
               {name}
             </a>
-            <p>{constraints.map(({ text }) => text).join(" · ")}</p>
             <p>
-              {next_move === "visit"
-                ? "Visit the site to check access and progress."
-                : "Research the reported plans, use and delivery date."}
+              {constraints
+                .filter(({ kind }) => kind !== "stage")
+                .map(({ kind, text }) => (kind === "use" ? (practiceLabels.get(text) ?? text) : text))
+                .join(" · ")}
             </p>
+            {next_move === "visit" && <p>Visit the site to check access and progress.</p>}
           </li>
         ))}
       </ul>
@@ -73,7 +75,7 @@ export function LiveMatches({ matches }: { matches: RadarLiveMatches }) {
                   RADAR_STAGE_LABELS[source.stage],
                   source.area,
                   source.delivery && `Reported delivery ${source.delivery}`,
-                  source.use && `Reported use ${source.use}`,
+                  source.use && (practiceLabels.get(source.use) ?? source.use),
                 ]
                   .filter(Boolean)
                   .join(" · ")}

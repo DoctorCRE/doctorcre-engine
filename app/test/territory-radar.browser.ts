@@ -157,7 +157,7 @@ test("Radar matches fit the feed and reading pane in Chromium", async (t) => {
         await expect(region.getByText(/5,000 sf/)).toBeVisible();
         await expect(region.getByText(/Published Dec 4, 2026/)).toBeVisible();
         await expect(region.getByText(/Detected Dec 5, 2026/)).toBeVisible();
-        await expect(region.getByText(/Research the reported plans/)).toBeVisible();
+        await expect(region.getByText(/Research the reported plans/)).toHaveCount(0);
         await expect(region.getByText(/Visit the site/)).toBeVisible();
         assert.equal(await region.locator("[style]").count(), 0);
         assert.equal(await region.evaluate((node) => node.scrollWidth <= node.clientWidth), true);
@@ -268,7 +268,7 @@ test("the Weekly Edition reads as an unclipped newspaper in Chromium, light and 
       assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme);
       const masthead = page.locator(".radar-masthead h2");
       await expect(masthead).toHaveText("Week of Dec 14");
-      await expect(page.locator(".radar-freshness-pill")).toContainText("2/4 sources healthy · 1 failed · 1 not run");
+      await expect(page.locator(".radar-freshness-pill")).toHaveText("2 sources missed this week");
       const unclipped = () =>
         masthead.evaluate((heading) => {
           const box = heading.getBoundingClientRect();
@@ -333,7 +333,7 @@ test("the Weekly Edition reads as an unclipped newspaper in Chromium, light and 
       assert.deepEqual(await lead.locator(".radar-story-actions").getByRole("button").allTextContents(), [
         "Read source & matches",
       ]);
-      await expect(page.locator(".radar-dispatch summary")).toHaveText("1 signal in this dispatch");
+      await expect(page.locator(".radar-dispatch summary")).toHaveText("Sources");
       await expect(page.locator(".radar-dispatch .radar-story-source")).toBeHidden();
       await lead.getByRole("button", { name: "Read source & matches" }).click();
       const pane = page.locator(width < 1024 ? ".radar-sheet" : ".radar-pane");
@@ -590,7 +590,7 @@ test("a brief sharing lead citations keeps its own citations, restores focus on 
   await expect(briefButton).toBeFocused();
 });
 
-test("the closed freshness pill shows unrun counts without clipping across narrow desktop, phone, and wide desktop", async (t) => {
+test("the closed freshness pill shows missed sources without clipping across narrow desktop, phone, and wide desktop", async (t) => {
   const crowdedFeed: RadarFeed = {
     ...feed,
     sources: { enabled: 61, ok_last_run: 49, failed_last_run: 10, last_run_finished_at: "2026-12-06T18:00:00Z" },
@@ -643,25 +643,15 @@ test("the closed freshness pill shows unrun counts without clipping across narro
       }
       const pill = page.locator(".radar-freshness-pill");
       await expect(pill).toHaveAttribute("aria-expanded", "false");
-      await expect(pill).toContainText("49/61 sources healthy · 10 failed · 2 not run");
+      await expect(pill).toHaveText("12 sources missed this week");
       const geometry = await pill.evaluate((button) => {
         const container = button.closest(".radar-freshness");
         const topbar = button.closest("#appTopbar");
         const pillRect = button.getBoundingClientRect();
         const textNode = [...button.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent);
-        const text = textNode?.textContent ?? "";
-        const unrunIndex = text.indexOf("2 not run");
         const fullRange = document.createRange();
-        const unrunRange = document.createRange();
-        if (textNode) {
-          fullRange.selectNodeContents(textNode);
-          if (unrunIndex >= 0) {
-            unrunRange.setStart(textNode, unrunIndex);
-            unrunRange.setEnd(textNode, unrunIndex + "2 not run".length);
-          }
-        }
+        if (textNode) fullRange.selectNodeContents(textNode);
         const fullRect = fullRange.getBoundingClientRect();
-        const unrunRect = unrunRange.getBoundingClientRect();
         const lineCount = fullRange.getClientRects().length;
         const containerRect = container?.getBoundingClientRect();
         const topbarRect = topbar?.getBoundingClientRect();
@@ -687,12 +677,6 @@ test("the closed freshness pill shows unrun counts without clipping across narro
             fullRect.right <= pillRect.right + 0.5 &&
             fullRect.top >= pillRect.top - 0.5 &&
             fullRect.bottom <= pillRect.bottom + 0.5,
-          unrunVisibleInsidePill:
-            unrunRect.width > 0 &&
-            unrunRect.left >= pillRect.left - 0.5 &&
-            unrunRect.right <= pillRect.right + 0.5 &&
-            unrunRect.top >= pillRect.top - 0.5 &&
-            unrunRect.bottom <= pillRect.bottom + 0.5,
           insideContainer: Boolean(
             containerRect && pillRect.left >= containerRect.left - 0.5 && pillRect.right <= containerRect.right + 0.5,
           ),
@@ -711,7 +695,6 @@ test("the closed freshness pill shows unrun counts without clipping across narro
           pillOverflowY: false,
           containerOverflowX: false,
           fullTextInsidePill: true,
-          unrunVisibleInsidePill: true,
           insideContainer: true,
           insideTopbar: true,
           insideViewport: true,
@@ -779,8 +762,8 @@ test("the open freshness popover lists sources without coverage on screen and cl
       await pill.click();
       const note = page.locator("#radar-freshness-note");
       await expect(note.getByRole("listitem")).toHaveText([
-        "Example County Agendas (Example County): the site timed out; last good read Nov 29, 2026",
-        "Sample City Permits (Sample City): not run in the last harvest; no good read yet",
+        "Example County Agendas: last read Nov 29",
+        "Sample City Permits: no successful read yet",
       ]);
       const box = await note.boundingBox();
       assert.ok(box && box.x >= 0 && box.x + box.width <= width + 0.5, `the popover stays on screen at ${width}px`);
