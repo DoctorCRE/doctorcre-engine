@@ -47,11 +47,11 @@ export function phaseLabel(value: string): string {
 
 export const ACTOR_LABEL: Readonly<Record<string, string>> = { joe: "Joe", dell: "Dell" };
 
-// Jobs are said plainly so nobody takes the assistant's or the copy's writing for a partner's own.
+// Jobs are said plainly so nobody takes Doc's writing for a partner's own; old_system omits the migration label.
 const KNOWN_AUTHOR: Readonly<Record<string, string>> = {
   ...ACTOR_LABEL,
-  agent: "Written by the assistant",
-  old_system: "Imported from prior records",
+  agent: "Written by Doc",
+  old_system: "",
   mail_capture: "Mail filing",
 };
 

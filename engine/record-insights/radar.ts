@@ -21,6 +21,7 @@ import {
 	type MatchSignal,
 	projectLiveMatchDetails,
 } from "../territory-radar/matches.ts";
+import { hasDevelopmentEvidence } from "../territory-radar/noise.ts";
 
 type LocalContextInsight = Extract<RecordInsight, { kind: "local_context" }>;
 
@@ -88,7 +89,7 @@ export function radarEventDate(
 }
 
 const CATEGORY_USES: Record<RadarCategory, string> = {
-	medical: "medical use",
+	medical: "medical",
 	mixed_use: "mixed use",
 	restaurant: "restaurant use",
 	retail: "retail use",
@@ -100,8 +101,9 @@ const CATEGORY_USES: Record<RadarCategory, string> = {
 	land_sale: "compatible use",
 	other: "compatible use",
 };
+const medicalProjectUse =
+	/\b(?:medical|clinics?|hospitals?|health ?care|outpatient|surgery|dental|dentistry|dialysis|urgent care)\b/i;
 
-/** Category and stage stay separate labels because a digest can take each from a different headline. */
 export function localContextInsight(
 	{ signal, source, placeKind, timing }: LiveMatchSignalDetail,
 	asOf: string,
@@ -115,24 +117,37 @@ export function localContextInsight(
 	if (!sourceUrl || !dated || !isSafeSourceLabel(sourceLabel)) return null;
 
 	const title = cleanRadarLine(signal.title);
-	const scope = placeKind === "market" ? "Market" : "Corridor";
+	const scope = placeKind === "market" ? "Same market" : "Same area";
+	const category = RADAR_CATEGORY_LABELS[signal.category];
+	const stage = RADAR_STAGE_LABELS[source.stage].toLowerCase();
+	// Only tie the stage to a medical project when the headline itself describes one.
+	const namedProject =
+		signal.category === "medical" &&
+		medicalProjectUse.test(title) &&
+		hasDevelopmentEvidence({
+			title,
+			confidence: signal.confidence,
+			detected_at: signal.detected_at,
+		});
 	const use = CATEGORY_USES[signal.category];
 	const decoded = decodeRecordInsight({
 		kind: "local_context",
 		source_id: signal.id,
 		priority: recordInsightPriority.local_context,
-		headline: `Local context · ${RADAR_CATEGORY_LABELS[signal.category]} · Radar stage: ${RADAR_STAGE_LABELS[source.stage]}`,
+		headline: namedProject
+			? `Local context · Medical project nearby, ${stage}`
+			: `Local context · ${category} nearby · Reported stage: ${stage}`,
 		event_date: dated.eventDate,
 		date_basis: dated.dateBasis,
-		link_reason: timing
-			? `${scope}, ${use}, and timing match`
-			: `${scope} and ${use} match`,
+		link_reason: `${scope}, ${use}${timing ? ", timing fits" : ""}`,
 		...(allowOpener
 			? { opener_prompt: recordInsightOpeners.local_context }
 			: {}),
 		evidence: {
 			radar_item_id: signal.id,
-			...(title ? { radar_item_title: title } : {}),
+			...(title && title !== signal.id && title !== sourceLabel
+				? { radar_item_title: title }
+				: {}),
 			radar_stage: source.stage,
 			source_label: sourceLabel,
 			source_url: sourceUrl,

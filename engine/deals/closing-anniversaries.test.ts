@@ -28,19 +28,22 @@ before(async () => {
 		insert into party (id, name, kind, how_found)
 			values ('${clientId}', 'Example Clinic', 'company', 'referral');
 		insert into party_role (party_id, role) values ('${clientId}', 'client');
-		insert into deal (id, name, owner_user_id)
-			select f.id, f.name, u.id from app_user u
+		insert into deal_kind values ('other', 'Other') on conflict do nothing;
+		insert into deal (id, name, kind, owner_user_id)
+			select f.id, f.name, f.kind, u.id from app_user u
 			cross join (values
-				('${marchDeal}'::uuid, 'Example March purchase'),
-				('${leapDeal}'::uuid, 'Example Leap Day lease'),
-				(gen_random_uuid(), 'Example Following day'),
-				(gen_random_uuid(), 'Example Without a client'),
-				(gen_random_uuid(), 'Example Without a date'),
-				(gen_random_uuid(), 'Example Lost deal'),
-				(gen_random_uuid(), 'Example Unknown outcome'),
-				(gen_random_uuid(), 'Example Open deal'),
-				(gen_random_uuid(), 'Example New closing')
-			) f(id, name) where u.slug = 'example-owner';
+				('${marchDeal}'::uuid, 'Example March purchase', null),
+				('${leapDeal}'::uuid, 'Example Leap Day lease', null),
+				(gen_random_uuid(), 'Example Following day', null),
+				(gen_random_uuid(), 'Example Without a client', null),
+				(gen_random_uuid(), 'Example Without a date', null),
+				(gen_random_uuid(), 'Example Lost deal', null),
+				(gen_random_uuid(), 'Example Unknown outcome', null),
+				(gen_random_uuid(), 'Example Open deal', null),
+				(gen_random_uuid(), 'Example New closing', null),
+				(gen_random_uuid(), 'Example Clinic - Refinance - Example Bank - LRF', 'other'),
+				(gen_random_uuid(), 'Example Clinic - Bank Referral Fee', 'other')
+			) f(id, name, kind) where u.slug = 'example-owner';
 		insert into deal_party (deal_id, party_id, role)
 			select id, '${clientId}', 'client' from deal where name <> 'Example Without a client';
 		-- Each excluded deal's anniversary would change one test's answer if it leaked in.
@@ -54,7 +57,9 @@ before(async () => {
 				('Example Lost deal', 'closed', 'lost', '2021-03-10'),
 				('Example Unknown outcome', 'closed', null, '2021-07-15'),
 				('Example Open deal', 'research', null, null),
-				('Example New closing', 'closed', 'won', '2025-02-28')
+				('Example New closing', 'closed', 'won', '2025-02-28'),
+				('Example Clinic - Refinance - Example Bank - LRF', 'closed', 'won', '2021-03-15'),
+				('Example Clinic - Bank Referral Fee', 'closed', 'won', '2021-04-02')
 			) f(name, phase, outcome, closed_on) using (name);
 		insert into deal_phase_change (deal_id, happened_at, phase)
 			values ('${marchDeal}', '2021-03-31T02:00:00Z', 'closed');

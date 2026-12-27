@@ -174,14 +174,23 @@ export function parseReview(result: unknown) {
 
 function Notes({ notes, data }: { notes: ReviewNote[]; data: ReviewData }) {
   return notes.length ? (
-    notes.map((note) => (
-      <div key={note.id}>
-        <p>
-          <strong>{data.authorLabel(note.by)}</strong> · {data.timeLabel(note.at)}
-        </p>
-        <p className="note-original">{note.summary}</p>
-      </div>
-    ))
+    notes.map((note) => {
+      const author = data.authorLabel(note.by);
+      return (
+        <div key={note.id}>
+          <p>
+            {author ? (
+              <>
+                <strong>{author}</strong> · {data.timeLabel(note.at)}
+              </>
+            ) : (
+              data.timeLabel(note.at)
+            )}
+          </p>
+          <p className="note-original">{note.summary}</p>
+        </div>
+      );
+    })
   ) : (
     <p>No notes yet.</p>
   );

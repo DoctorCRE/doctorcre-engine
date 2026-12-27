@@ -6,6 +6,7 @@ import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { recordInsightExamples } from "../../../shared/record-insight.ts";
+import { authorLabel } from "./js/client.ts";
 import { parseReviewFacts } from "./monday-review-facts.ts";
 
 type ReviewModule = typeof import("./monday-review.tsx");
@@ -328,4 +329,61 @@ test("S09/S10 Monday's call row keeps one Client context disclosure and leaves E
   };
   await press("Enter");
   await press(" ");
+});
+
+test("Monday review notes omit the author and separator when authorLabel is empty", async (t) => {
+  const { window } = new JSDOM("<main></main>", { url: "https://app.example.test/deals?view=review" });
+  const { document, history, location, HTMLElement, AbortController } = window;
+  document.documentElement.scrollTo = () => {};
+  const globals = { window, document, history, location, HTMLElement, AbortController, IS_REACT_ACT_ENVIRONMENT: true };
+  for (const [name, value] of Object.entries(globals)) {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { value, configurable: true });
+    t.after(() => {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    });
+  }
+  t.after(() => window.close());
+
+  const review = {
+    items: [
+      {
+        party_id: "prospect-old",
+        name: "Example Imported Prospect",
+        latest_note: { by: "old_system", at: "2026-01-02T15:00:00Z", summary: "Imported note" },
+      },
+      {
+        party_id: "prospect-joe",
+        name: "Example Partner Prospect",
+        latest_note: { by: "joe", at: "2026-01-03T15:00:00Z", summary: "Partner note" },
+      },
+    ],
+  };
+
+  await act(async () =>
+    mountMondayReview(document.body, {
+      read: async () => ({ review, canEdit: false }),
+      edits: async () => assert.fail("unexpected edit"),
+      dealNotes: async () => [],
+      phaseLabel: (s) => s,
+      dateLabel: (s) => s,
+      timeLabel: (s) => (s === "2026-01-02T15:00:00Z" ? "Jan 2" : "Jan 3"),
+      authorLabel,
+    }),
+  );
+
+  const cards = [...document.querySelectorAll(".monday-review-item")];
+  const oldCard = cards.find((card) => card.textContent?.includes("Example Imported Prospect"));
+  const joeCard = cards.find((card) => card.textContent?.includes("Example Partner Prospect"));
+  assert.ok(oldCard);
+  assert.ok(joeCard);
+  const oldNoteHeader = oldCard.querySelector(".note-original")?.previousElementSibling;
+  assert.ok(oldNoteHeader);
+  assert.equal(oldNoteHeader.querySelector("strong")?.tagName ?? null, null);
+  assert.equal(oldNoteHeader.textContent, "Jan 2");
+  const joeNoteHeader = joeCard.querySelector(".note-original")?.previousElementSibling;
+  assert.ok(joeNoteHeader);
+  assert.equal(joeNoteHeader.querySelector("strong")?.textContent, "Joe");
+  assert.equal(joeNoteHeader.textContent, "Joe · Jan 3");
 });

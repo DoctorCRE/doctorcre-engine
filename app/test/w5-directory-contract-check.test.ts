@@ -891,7 +891,7 @@ for (const dataset of ["clients", "vendors"] satisfies Dataset[]) {
     assert.equal(document.querySelector("#recordTitle [data-fixture-text]"), null);
   });
 
-  test(`${dataset}: drawer follows the internal reference visibility for this directory`, () => {
+  test(`${dataset}: drawer omits internal references from partner details`, () => {
     const { document, app, payload } = setup(dataset);
     app.view.recordId = payload.record.id;
     app.view.record = { ...app.view.record, status: "ready", payload };
@@ -905,23 +905,8 @@ for (const dataset of ["clients", "vendors"] satisfies Dataset[]) {
     const reference = [...body.querySelectorAll("details")].find((el) =>
       required(el.textContent).includes(payload.record.ref),
     );
-    if (dataset === "vendors") {
-      assert.equal(reference, undefined);
-      return;
-    }
-    assert.ok(reference, "the existing read reference remains accessible in Details");
-    assert.equal(required(reference.querySelector("summary")).textContent, "Details");
-    assert.equal(reference.open, false);
-    reference.open = true;
-    app.renderRecordPanel();
-    assert.equal(
-      required(
-        [...body.querySelectorAll("details")].find((el) => required(el.textContent).includes(payload.record.ref)),
-      ).open,
-      true,
-      "refresh preserves the disclosure state",
-    );
-    for (const details of body.querySelectorAll("details")) details.remove();
+    assert.equal(reference, undefined);
+    assert.doesNotMatch(required(body.textContent), /Internal reference/);
     assert.doesNotMatch(required(body.textContent), new RegExp(payload.record.ref));
   });
 

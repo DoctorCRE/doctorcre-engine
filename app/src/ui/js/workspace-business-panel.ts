@@ -20,7 +20,6 @@ import {
   paintRecordHead,
   paintRecordTitle,
   recordBodyHtml,
-  recordReference,
   recordSectionCards,
 } from "./workspace-business-detail.ts";
 import { directoryReloadButton } from "./workspace-business-list.ts";
@@ -523,7 +522,6 @@ export function paintRecordBody<R extends DirectoryDetailRecord>(
   dataset: DirectoryDataset,
   payload: LoaderRecordPayload<R>,
   sections: ReturnType<typeof recordSectionCards>,
-  referenceDetails: ReturnType<typeof recordReference>,
   ports: RecordPanelPorts<R>,
 ) {
   const { dom } = workspace;
@@ -535,7 +533,7 @@ export function paintRecordBody<R extends DirectoryDetailRecord>(
       ? workspace.vendorSharedNote.preserve(dom.panelBody)
       : null;
   dom.panelBody.replaceChildren(
-    recordBodyHtml(workspace, dataset, payload, sections, referenceDetails, {
+    recordBodyHtml(workspace, dataset, payload, sections, {
       partySavesOn: ports.partySavesOn,
       vendorOutreachOn: ports.vendorOutreachOn,
       readOnly: isReadOnly(ports),
@@ -611,9 +609,8 @@ export function renderRecordPanel<R extends DirectoryDetailRecord>(
     );
   }
   paintRecordTitle(workspace, payload.record, vendor, relationship);
-  const referenceDetails = recordReference(workspace, payload.record, vendor);
   const sections = recordSectionCards(workspace, dataset, payload.record, vendor);
-  if (dom.panelBody) paintRecordBody(workspace, dataset, payload, sections, referenceDetails, ports);
+  if (dom.panelBody) paintRecordBody(workspace, dataset, payload, sections, ports);
   paintPaneChrome(workspace, payload.record, chrome);
   syncSinceLastVisit(workspace, view.recordId, ports);
 }

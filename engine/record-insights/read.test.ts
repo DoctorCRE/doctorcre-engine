@@ -609,11 +609,13 @@ function dentistryContext(
 	category: RadarCategory,
 	{
 		summary = "Permitted use: Dental.",
+		title = "Example weekly development digest",
 		market = true,
 		due = false,
 		stage = "under_construction",
 	}: {
 		summary?: string;
+		title?: string;
 		market?: boolean;
 		due?: boolean;
 		stage?: RadarStage;
@@ -643,7 +645,7 @@ function dentistryContext(
 					category,
 					stage,
 					confidence: "reported",
-					title: "Example weekly development digest",
+					title,
 					summary: due ? `${summary} Delivery 2027-06-01.` : summary,
 					source_name: "Example News",
 					source_url: "https://news.example.test/digest",
@@ -663,16 +665,24 @@ function dentistryContext(
 
 test("a digest of unrelated headlines shows Radar's category and stage apart, never as one project", () => {
 	const summary = "Hospital appoints director. Footbridge under construction.";
-	const headline = "Local context · Medical · Radar stage: Under construction";
+	const headline =
+		"Local context · Medical nearby · Reported stage: under construction";
 	for (const [place, reason] of [
-		[{ market: true }, "Market and medical use match"],
-		[{ market: false }, "Corridor and medical use match"],
-		[{ market: true, due: true }, "Market, medical use, and timing match"],
+		[{ market: true }, "Same market, medical"],
+		[{ market: false }, "Same area, medical"],
+		[{ market: true, due: true }, "Same market, medical, timing fits"],
 	] as const)
 		assert.deepEqual(dentistryContext("medical", { summary, ...place }), [
 			headline,
 			reason,
 		]);
+	assert.deepEqual(
+		dentistryContext("medical", {
+			title: "Bridge under construction",
+			summary,
+		}),
+		[headline, "Same market, medical"],
+	);
 });
 
 test("local context names the story's own category and never one it lacks", () => {
@@ -685,8 +695,8 @@ test("local context names the story's own category and never one it lacks", () =
 		["other", "Other", "compatible use"],
 	] as const)
 		assert.deepEqual(dentistryContext(category), [
-			`Local context · ${label} · Radar stage: Under construction`,
-			`Market and ${use} match`,
+			`Local context · ${label} nearby · Reported stage: under construction`,
+			`Same market, ${use}`,
 		]);
 });
 

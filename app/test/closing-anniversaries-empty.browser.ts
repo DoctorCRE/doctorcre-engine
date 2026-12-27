@@ -360,7 +360,9 @@ for (const width of [320, 390, 1440])
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: server.origin });
     const care = panel.getByRole("region", { name: "Client care", exact: true });
     await care.waitFor();
-    assert.match((await care.textContent()) ?? "", /Client care\s*4 · Drafts to copy\. Nothing is sent\./);
+    const careText = (await care.textContent()) ?? "";
+    assert.match(careText, /Client care\s*4/);
+    assert.doesNotMatch(careText, /Drafts to copy|Nothing is sent/);
     const recorded = care.getByRole("article", { name: recordedName });
     assert.match(
       (await recorded.textContent()) ?? "",
@@ -381,14 +383,17 @@ for (const width of [320, 390, 1440])
     await recorded.getByText("Testimonial request", { exact: true }).click();
     await recorded.getByRole("button", { name: "Copy testimonial request" }).click();
     await recorded.getByRole("button", { name: "Copied" }).waitFor();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
     assert.equal(
-      await page.evaluate(() => navigator.clipboard.readText()),
+      copied,
       careDraft("testimonial", {
         deal_name: recordedName,
         partner: "Dell",
         anniversary_years: null,
       }),
     );
+    assert.ok(!copied.includes(recordedName), "copied draft never echoes internal deal file name");
+    assert.match(copied, /It was a pleasure helping you find your new space\./);
     for (const summary of ["Build-out punch list", "90-day check-in", "Referral request"])
       await recorded.getByText(summary, { exact: true }).click();
     await forecast.getByText("Move-in questions", { exact: true }).click();
