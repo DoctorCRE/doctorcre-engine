@@ -34,9 +34,9 @@ export function docEventDeal(event: string) {
 	end`;
 }
 
-// Mailboxes that send notices and read no reply.
+// Mailboxes that send notices and read no reply: the local parts filing treats as automated, plus our own.
 const systemSender =
-	"^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounce|notifications|salesforceadmin|invoicing)([+._-][^@]*)?@";
+	"^(no-?reply|do-?not-?reply|auto-?reply|mailer-daemon|postmaster|bounce|notifications|alerts|newsletter|bulk|quarantine|digest|salesforceadmin|invoicing)([+._-][^@]*)?@";
 
 /** Mail Doc may propose a reply to: a person outside the partnership wrote it. */
 export const replyableSender = (address: string) =>

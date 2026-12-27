@@ -1701,16 +1701,29 @@ test("manual Retry after two stale finishes claims the latest deal version", asy
 
 test("Doc proposes no reply to a partner's own email or a system sender", async (t) => {
 	const f = await fixture(t);
-	const notice = randomUUID();
 	await f.db.query(`
 		set local engine.job = 'old_system';
 		insert into party_email (party_id, address, label, is_primary) values ('${f.other}', 'sender@example.test', 'work', true);
-		insert into activity (id, kind, happened_at) values ('${notice}', 'email', now());
-		insert into email (activity_id, message_id, sender, subject, body)
-			values ('${notice}', '${notice}@example.test', 'salesforceadmin@example.test', 'Daily notice', 'Notice');
-		insert into email_mailbox (activity_id, user_id) values ('${notice}', '${f.owner}');
-		insert into activity_about (activity_id, deal_id) values ('${notice}', '${f.deal}');
 	`);
+	const received = async (sender: string) => {
+		const activity = randomUUID();
+		await f.db.query(`
+			set local engine.job = 'old_system';
+			insert into activity (id, kind, happened_at) values ('${activity}', 'email', now());
+			insert into email (activity_id, message_id, sender, subject, body)
+				values ('${activity}', '${activity}@example.test', '${sender}', 'Example', 'Please reply');
+			insert into email_mailbox (activity_id, user_id) values ('${activity}', '${f.owner}');
+			insert into activity_about (activity_id, deal_id) values ('${activity}', '${f.deal}');
+		`);
+		return activity;
+	};
+	const answerable = await received("bulkley@example.test");
+	const emails = [
+		f.mail,
+		await received("salesforceadmin@example.test"),
+		await received("auto-reply@example.test"),
+		answerable,
+	];
 	await f.queue(await f.event());
 	const { claim_id } = await f.claim();
 	const draft = { subject: "Review", body: "Draft", evidence: "Example" };
@@ -1718,16 +1731,20 @@ test("Doc proposes no reply to a partner's own email or a system sender", async 
 		outcome: "ready",
 		title: "Review",
 		why_now: "Due today",
-		drafts: [
-			{ ...draft, email_activity_id: f.mail },
-			{ ...draft, email_activity_id: notice },
-		],
+		drafts: emails.map((email_activity_id) => ({
+			...draft,
+			email_activity_id,
+		})),
 	});
 	assert.deepEqual(result.dropped, [
 		"draft[0]: invalid_result",
 		"draft[1]: invalid_result",
+		"draft[2]: invalid_result",
 	]);
-	assert.equal((await f.db.query("select from reply_draft")).rowCount, 0);
+	assert.deepEqual(
+		(await f.db.query("select email_activity_id from reply_draft")).rows,
+		[{ email_activity_id: answerable }],
+	);
 });
 
 test("outbound mail to a held contact cannot receive a pending reply", async (t) => {

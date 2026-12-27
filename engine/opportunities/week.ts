@@ -41,14 +41,31 @@ const monthYear = new Intl.DateTimeFormat("en-US", {
 	year: "numeric",
 	timeZone: "UTC",
 });
-// A season is all its source said; a dated lease narrows to its month.
-const leaseEnd = ({
+// A season is all its source said; an exact date narrows to its month.
+const windowWords = ({
 	from,
 	label,
 }: NonNullable<OpportunityPractice["timing"]["window"]>) =>
 	/^(spring|summer|fall|winter) /.test(label)
 		? label
 		: monthYear.format(new Date(from));
+
+// Timing reads a decision date like a lease date; only the statement behind the window says which it was.
+const statesDecision = ({
+	window,
+	evidence,
+}: {
+	window: OpportunityPractice["timing"]["window"];
+	evidence: TimingEvidence[];
+}) =>
+	evidence.some(
+		(item) =>
+			item.window === window &&
+			new RegExp(
+				`decision\\s+(?:is\\s+)?(?:due|on)\\s+(?:on\\s+)?${window?.from}`,
+				"i",
+			).test(item.text),
+	);
 
 type PracticeRow = Omit<
 	OpportunityPractice,
@@ -574,7 +591,7 @@ async function practices(
 			: timing.window
 				? ({
 						deliverable: "Lease timeline audit",
-						reason: `Lease may end ${leaseEnd(timing.window)}.`,
+						reason: `${statesDecision(timing) ? "Decision due" : "Lease may end"} ${windowWords(timing.window)}.`,
 					} as const)
 				: null;
 		return {

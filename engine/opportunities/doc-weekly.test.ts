@@ -81,18 +81,39 @@ test("eight eligible practices survive overlapping runs and a changed ranking wi
 	}
 });
 
-test("a street that already names its city is mailed without repeating it", async (t) => {
-	const { db, connectionString } = await opportunityDatabase(t);
-	await db.query(`
-		set engine.user_id = '${f.avery}';
-		insert into candidate (source, source_key, source_row, name, qualification, status, promoted_party_id)
-		values ('fixture', 'postal', '{"street_address":"3 Example Way, DESTIN","practice_state":"Florida","zip":"00001"}',
-			'Example office', 'Matched', 'promoted', '${f.emerald}');
-	`);
-	const list = await buildWeeklyDocList(connectionString, "avery", monday);
-	const touch = list.queued.find((item) => item.id === f.emerald);
-	assert.match(touch?.why_now ?? "", /\n3 Example Way, DESTIN, FL 00001$/);
-});
+for (const [written, unit, line] of [
+	["3 Example Way,DESTIN", "", "3 Example Way"],
+	["3 Example Way,  DESTIN", "", "3 Example Way"],
+	["3 Example Way, DESTIN", "Suite 4", "3 Example Way, Suite 4"],
+	["9 Example Way, Destin Commons", "", "9 Example Way, Destin Commons"],
+] as const)
+	test(`letters and walk-ins name the city once for ${written}`, async (t) => {
+		const { db, connectionString } = await opportunityDatabase(t);
+		const source = (street_address: string) =>
+			JSON.stringify({
+				street_address,
+				suite: unit,
+				practice_state: "Florida",
+			});
+		await db.query(`
+			set engine.user_id = '${f.avery}';
+			insert into candidate (source, source_key, source_row, name, qualification, status, promoted_party_id) values
+				('fixture', 'letter', '${source(written)}'::jsonb || '{"zip":"00001"}', 'Example office', 'Matched', 'promoted', '${f.emerald}'),
+				('fixture', 'visit', '${source(written.replace(/destin/i, (city) => (city === "DESTIN" ? "PACE" : "Pace")))}', 'Example visit', 'Matched', 'promoted', '${f.coastal}');
+		`);
+		const list = await buildWeeklyDocList(connectionString, "avery", monday);
+		const touch = (id: string) => list.queued.find((item) => item.id === id);
+		assert.equal(touch(f.emerald)?.channel, "mail");
+		assert.equal(
+			touch(f.emerald)?.why_now.split("\n")[1],
+			`${line}, Destin, FL 00001`,
+		);
+		assert.equal(touch(f.coastal)?.channel, "walk_in");
+		assert.equal(
+			touch(f.coastal)?.why_now.split("\n")[1],
+			`• ${line.replace("Destin Commons", "Pace Commons")}, Pace, FL`,
+		);
+	});
 
 test("a complete address with practice_state qualifies for mail before a walk-in", async (t) => {
 	const { db, connectionString } = await opportunityDatabase(t);

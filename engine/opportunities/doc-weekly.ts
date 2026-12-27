@@ -207,6 +207,15 @@ const compact = (text: string) =>
 const address = (text: string | null) =>
 	text && !text.includes("@") ? text : null;
 
+// Some sources store the city at the end of the street line.
+function withoutCity(street: string, city: string | null) {
+	const comma = street.lastIndexOf(",");
+	const last = street.slice(comma + 1).trim();
+	return comma >= 0 && last.toLowerCase() === city?.toLowerCase()
+		? street.slice(0, comma).trim()
+		: street;
+}
+
 function fieldNotes(
 	p: OpportunityPractice,
 	c: Contact,
@@ -281,13 +290,10 @@ function touchFor(
 				);
 	const state = c.postal_region;
 	const zip = field("zip", "postal_code");
-	// Some sources store the city at the end of the street line.
-	const cityInStreet =
-		!!p.city && !!street?.toLowerCase().endsWith(`, ${p.city.toLowerCase()}`);
 	const location = [
-		street,
+		street && withoutCity(street, p.city),
 		field("suite", "unit"),
-		cityInStreet ? null : p.city,
+		p.city,
 		[state, zip].filter(Boolean).join(" "),
 	]
 		.filter(Boolean)

@@ -79,24 +79,29 @@ test("ranks dated practice evidence before contact status and keeps nearby evide
 	});
 });
 
-test("a stated lease season is suggested as that season", async (t) => {
-	const db = await opportunityDatabase(t);
-	await db.db.query(`set engine.job = 'old_system';
-		with said as (
-			insert into activity(kind,happened_at,summary)
-			values ('meeting','2026-12-01T17:00Z','Lease ends next summer.') returning id
-		) insert into activity_about(activity_id,party_id) select id,'${f.coastal}' from said;`);
-	await nextPartnerRead(db.connectionString, "avery", async (tx) => {
-		const profile = await readOpportunityProfile(
-			tx,
-			f.avery,
-			f.coastal,
-			f.week,
-			f.at,
-		);
-		assert.equal(profile?.suggestion?.reason, "Lease may end summer 2027.");
+for (const [stated, reason] of [
+	["Lease ends next summer.", "Lease may end summer 2027."],
+	["Lease ends 2027-02-15.", "Lease may end Feb 2027."],
+	["Decision due 2027-02-15.", "Decision due Feb 2027."],
+] as const)
+	test(`"${stated}" is suggested as stated`, async (t) => {
+		const db = await opportunityDatabase(t);
+		await db.db.query(`set engine.job = 'old_system';
+			with said as (
+				insert into activity(kind,happened_at,summary)
+				values ('meeting','2026-12-01T17:00Z','${stated}') returning id
+			) insert into activity_about(activity_id,party_id) select id,'${f.coastal}' from said;`);
+		await nextPartnerRead(db.connectionString, "avery", async (tx) => {
+			const profile = await readOpportunityProfile(
+				tx,
+				f.avery,
+				f.coastal,
+				f.week,
+				f.at,
+			);
+			assert.equal(profile?.suggestion?.reason, reason);
+		});
 	});
-});
 
 test("weekly contact accepts clean primary MX checks and preserves contact restrictions", async (t) => {
 	const db = await opportunityDatabase(t);
