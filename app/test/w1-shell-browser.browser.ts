@@ -609,28 +609,22 @@ test("at 200% zoom exactly the active destination is current and the bar stays u
   assert.deepEqual(await current(), ["More"], "More is current for a destination outside the bar");
 });
 
-test("workspace pages have global controls and the old client portal bookmark fits desktop and phone", async (t) => {
+test("workspace pages have global controls on desktop and phone", async (t) => {
   const { page, errors } = await open(t, { reducedMotion: "reduce" });
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 960 });
     for (const path of Object.keys(contract.routes)) {
       await page.goto(`http://localhost${path}`);
-      if (path === "/client-portal") {
-        await page.getByRole("heading", { name: "Client websites", exact: true }).waitFor();
-        assert.equal(await page.getByRole("link", { name: "Deals", exact: true }).getAttribute("href"), "/deals");
-        assert.equal(await page.locator("#appShell, #selfAvatar, #callModeButton, #colorAssistButton").count(), 0);
-      } else {
-        await page
-          .waitForFunction(() => document.querySelector<HTMLElement>("#selfAvatarInitial")?.dataset.initial === "J")
-          .catch((error) => {
-            error.message = `${path} ${width}px identity: ${error.message}`;
-            throw error;
-          });
-        assert.equal(await page.getByLabel("Dark mode", { exact: true }).count(), 1, path);
-        assert.equal(await page.locator("#callModeButton").count(), 1, path);
-        assert.equal(await page.locator("#colorAssistButton").count(), 1, path);
-        assert.equal(await page.locator('[data-pref="density"], [data-pref="motion"]').count(), 0, path);
-      }
+      await page
+        .waitForFunction(() => document.querySelector<HTMLElement>("#selfAvatarInitial")?.dataset.initial === "J")
+        .catch((error) => {
+          error.message = `${path} ${width}px identity: ${error.message}`;
+          throw error;
+        });
+      assert.equal(await page.getByLabel("Dark mode", { exact: true }).count(), 1, path);
+      assert.equal(await page.locator("#callModeButton").count(), 1, path);
+      assert.equal(await page.locator("#colorAssistButton").count(), 1, path);
+      assert.equal(await page.locator('[data-pref="density"], [data-pref="motion"]').count(), 0, path);
       const layout = await page.evaluate(() => ({
         width: innerWidth,
         scroll: document.documentElement.scrollWidth,

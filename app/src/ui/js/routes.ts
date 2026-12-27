@@ -8,7 +8,6 @@ export const routeEntries: RouteEntry[] = [
   ["/", "workspace.html", "/"],
   ["/a/:ref", "action-link.html", "/"],
   ["/calendar", "calendar.html", "/business"],
-  ["/client-portal", "client-website-moved.html", "/business"],
   ["/clients", "business.html", "/clients"],
   ["/deals", "pipeline.html", "/deals"],
   ["/doc-chats", "conversations.html", "/conversations"],
@@ -22,7 +21,6 @@ export const routeEntries: RouteEntry[] = [
   ["/leases", "lease-anniversaries.html", "/business"],
   ["/marketing", "marketing.html", "/business"],
   ["/relationships", "relationships.html", "/business"],
-  ["/review-workflows", "review-workflows-moved.html", "/"],
   ["/search", "search.html", "/business"],
   ["/settings", "settings.html", "/notifications"],
   ["/status", "status.html", "/status"],
@@ -31,6 +29,9 @@ export const routeEntries: RouteEntry[] = [
 ];
 const redirects: Record<string, string> = {
   "/reports": "/?view=charts",
+  "/charts": "/?view=charts",
+  "/review-workflows": "/",
+  "/client-portal": "/deals",
   "/workspace": "/",
   "/pipeline": "/deals?view=board",
   "/business": "/",

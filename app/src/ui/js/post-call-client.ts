@@ -51,23 +51,15 @@ function companionFailure(cause: unknown, write: boolean, fallback: string): Err
   const status = field(cause, "status");
   const code = field(cause, "code");
   const unknown = write && (!status || (typeof status === "number" && status >= 500));
-  const message =
-    code === "read_timeout"
-      ? "Local Call Mode timed out."
-      : status
-        ? fallback
-        : "Local Call Mode could not read the companion response.";
-  const advice = unknown
-    ? " Outcome unknown. Check local state or the report before retrying."
-    : " Retry to check the local companion.";
-  return Object.assign(new Error(`${message}${advice}`), { cause, status, outcomeUnknown: unknown, code });
+  const advice = unknown ? " Outcome unknown. Check local state or the report before retrying." : "";
+  return Object.assign(new Error(fallback + advice), { cause, status, outcomeUnknown: unknown, code });
 }
 
 // One deadline includes headers and JSON, even when the transport ignores abort.
 export async function requestCompanion(
   url: string,
   init: CompanionInit = {},
-  { fetchImpl = fetch, timeoutMs = 15000, fallback = "Call Mode request failed." }: CompanionOptions = {},
+  { fetchImpl = fetch, timeoutMs = 15000, fallback = "The recorder didn't answer. Try again." }: CompanionOptions = {},
 ): Promise<Record<string, unknown>> {
   const write = init.method === "POST";
   try {

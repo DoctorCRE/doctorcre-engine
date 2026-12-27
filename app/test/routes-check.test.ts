@@ -81,6 +81,6 @@ test("Review workflows is absent from the quick switcher while its redirect rout
     switcherUtilityPages.some((item) => item.href === "/review-workflows" || item.label === "Review workflows"),
     false,
   );
-  assert.equal(routeContract.routes["/review-workflows"], "review-workflows-moved.html");
+  assert.equal(redirects["/review-workflows"], "/");
   assert.equal(sectionForRoute["/review-workflows"], "/");
 });

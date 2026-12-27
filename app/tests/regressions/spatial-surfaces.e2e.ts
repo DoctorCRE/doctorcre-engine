@@ -21,8 +21,6 @@ const pages = [
   "/search",
   "/inbox",
   "/doc-chats",
-  "/review-workflows",
-  "/client-portal",
 ];
 const key = (finding: SurfaceFinding) => `${finding.kind} ${finding.sheet} ${finding.selector} ${finding.value}`;
 

@@ -900,11 +900,11 @@ test("old client portal bookmarks move in engine mode regardless of routing KV",
     for (const method of ["GET", "HEAD"]) {
       const { send, calls } = fixture(status, { ENGINE_ROUTING: routing });
       const moved = await send("/client-portal?slug=example", { method, headers: { cookie } });
-      assert.equal(moved.status, 200);
-      assert.equal(calls.assets.at(-1), "/client-website-moved.html");
+      assert.equal(moved.status, 308);
+      assert.equal(moved.headers.get("location"), staging + "/deals");
       const linked = await send("/client-portal?deal=example", { method, headers: { cookie } });
-      assert.equal(linked.status, 302);
-      assert.equal(linked.headers.get("location"), "/deals?deal=example&tab=client-portal");
+      assert.equal(linked.status, 308);
+      assert.equal(linked.headers.get("location"), staging + "/deals?deal=example&tab=client-portal");
       assert.ok(!calls.assets.includes("/client-portal.html"));
     }
   }

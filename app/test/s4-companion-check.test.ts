@@ -112,6 +112,13 @@ if (!isPostCallReviewClientModule(postCallReviewClientModule))
   throw new Error("Missing expected exports from ../src/ui/js/post-call-review-client.ts");
 const { createPostCallClient } = postCallReviewClientModule;
 
+test("an unreadable or failed recorder response gives the same recovery advice", async () => {
+  for (const response of [new Response("invalid"), Response.json({}, { status: 503 })]) {
+    const client = createPostCallClient({ fetchImpl: async () => response });
+    await assert.rejects(client.getStatus("synthetic-session"), { message: "The recorder didn't answer. Try again." });
+  }
+});
+
 for (const phase of ["fetch", "json"])
   for (const method of postCallMethods) {
     test(`F12 ${method} bounds hung ${phase}, including transports ignoring abort`, { timeout: 1000 }, async (t) => {
@@ -127,7 +134,7 @@ for (const phase of ["fetch", "json"])
       });
       const call = client[method]("synthetic-session", "synthetic-draft", "synthetic-hash");
       t.mock.timers.tick(10);
-      await assert.rejects(call, /timed out/i);
+      await assert.rejects(call, /The recorder didn't answer\. Try again\./);
       assert.equal(required(signal).aborted, true);
     });
   }
@@ -214,7 +221,7 @@ for (const action of recorderActions)
       await pending;
       const notice = required(dom.window.document.querySelector<HTMLElement>("#callModePermission"));
       assert.equal(notice.hidden, false);
-      assert.match(required(notice.textContent), /timed out/i);
+      assert.match(required(notice.textContent), /The recorder didn't answer\. Try again\./);
       assert.equal(required(dom.window.document.querySelector<HTMLButtonElement>("#callModeStop")).disabled, false);
     } finally {
       ui.dispose();
@@ -288,7 +295,10 @@ test("F12 a timed-out report stops waiting and provides report recovery", async 
     ui.state.postCall = { ...ui.state.postCall, session: "demo-session", status: "waiting_for_transcript" };
     await ui.refreshPostCall();
     assert.equal(ui.state.postCall.status, "failed");
-    assert.match(required(required(dom.window.document.querySelector("#postCallStatus")).textContent), /timed out/i);
+    assert.match(
+      required(required(dom.window.document.querySelector("#postCallStatus")).textContent),
+      /The recorder didn't answer\. Try again\./,
+    );
     assert.ok(dom.window.document.querySelector("[data-refresh-post-call]"));
   } finally {
     ui.dispose();

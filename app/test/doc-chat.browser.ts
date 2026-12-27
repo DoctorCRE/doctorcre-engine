@@ -837,7 +837,7 @@ test("Doc accepts engine IDs without RFC version or variant bits", async (t) => 
   await expect(page.getByText(answeredTurn.answer.text)).toBeVisible();
 });
 
-test("Backup answers are marked while Mac answers and waiting questions are not", async (t) => {
+test("Single answers and waiting questions omit model credit", async (t) => {
   let source: string | null = "backup";
   const { page, origin } = await docChatFixture(t, (request) => {
     const path = new URL(request.url).pathname;
@@ -860,7 +860,8 @@ test("Backup answers are marked while Mac answers and waiting questions are not"
     return Response.json({}, { status: 404 });
   });
   await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
-  await expect(page.getByText("Answered by backup")).toBeVisible();
+  await expect(page.getByText(answeredTurn.answer.text)).toBeVisible();
+  await expect(page.getByText("Answered by backup")).toHaveCount(0);
   source = "mac";
   await page.reload();
   await expect(page.getByText(answeredTurn.answer.text)).toBeVisible();
@@ -1647,7 +1648,7 @@ test("The conversation is one column: the question boxed on the right, Doc's ans
   await expect(working).toHaveText("Doc is working · 15s");
   await expect(page.getByText("Doc couldn’t answer.")).toBeVisible();
   await expect(page.getByText("Doc answers when your Mac is on.")).toBeVisible();
-  await expect(page.getByText("Answered by backup")).toBeVisible();
+  await expect(page.getByText("Answered by backup")).toHaveCount(0);
 
   const chips = page.getByRole("list", { name: "Sources" }).getByRole("link");
   await expect(chips).toHaveText(sources.map(({ label }) => label));
@@ -2303,7 +2304,7 @@ test("A new chat asks its question right above the typing box; the box grows and
   const box = page.getByLabel("Question for Doc");
   const card = page.locator(".doc-chat__composer");
   const send = page.getByRole("button", { name: "Send", exact: true });
-  await expect(box).toHaveAttribute("placeholder", "Ask about a deal, a lead, a client or your mail");
+  await expect(box).toHaveAttribute("placeholder", "Ask Doc");
   const [hello, empty] = await Promise.all([page.getByText("What do you need?").boundingBox(), card.boundingBox()]);
   assert.ok(hello && empty, "the new chat shows its line and the typing box");
   const gap = empty.y - (hello.y + hello.height);
@@ -3136,7 +3137,7 @@ for (const [width, height, hasTouch] of [
     await expect(picker).toHaveText("Example Codex");
     await questionBox.fill(question);
     await page.getByRole("button", { name: "Send", exact: true }).click();
-    await expect(page.getByText("Answered by Codex")).toBeVisible();
+    await expect(page.getByText("Answered by Codex")).toHaveCount(0);
     await expect(page.getByRole("link", { name: source.label, exact: true })).toHaveAttribute("href", source.href);
   });
 }

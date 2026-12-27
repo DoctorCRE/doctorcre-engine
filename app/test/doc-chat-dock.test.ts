@@ -577,6 +577,7 @@ test("DocChatDock renders empty prompt only outside panel and accepts offered qu
   });
 
   assert.equal(ctx.host.querySelector(".doc-chat__empty")?.textContent, "What do you need?");
+  assert.equal(ctx.questionBox.current?.placeholder, "Ask Doc");
   const offerButton = Array.from(ctx.host.querySelectorAll("button")).find(
     (btn) => btn.textContent === "Replace draft with suggested question",
   );
@@ -590,6 +591,7 @@ test("DocChatDock renders empty prompt only outside panel and accepts offered qu
 
   await ctx.rerender({ newEmptyChat: true, panel: true });
   assert.equal(ctx.host.querySelector(".doc-chat__empty"), null);
+  assert.equal(ctx.questionBox.current?.placeholder, "Ask Doc");
 
   await ctx.rerender({ newEmptyChat: false, panel: false, launch: { send: false } });
   const launchOfferButton = Array.from(ctx.host.querySelectorAll("button")).find(

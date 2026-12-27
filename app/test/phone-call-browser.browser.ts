@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import test, { after, before, type TestContext } from "node:test";
 import { animationsSettled, chromium, type HarnessBrowser } from "./browser-harness.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
@@ -43,7 +43,24 @@ declare const window: Window & {
   reportReads: number;
 };
 
-const callMarkup = await readFile(new URL("../calls.html", import.meta.url), "utf8");
+const callMarkup = `<!doctype html><html lang="en">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/css/system.css"><link rel="stylesheet" href="/css/app-shell.css">
+<link rel="stylesheet" href="/css/phone-calls.css"><link rel="stylesheet" href="/css/call-outcomes.css">
+<link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/primitives.css">
+<script type="module" src="/js/ui-phone-calls.generated.js"></script>
+<body><script src="/js/theme-boot.js"></script><div id="appShell"></div><script type="module" src="/js/ui-app-shell.generated.js"></script>
+<main id="phoneCalls"><a href="/">Back to Home</a><p id="phoneNotice" role="status"></p>
+<div class="phone-grid"><section class="phone-panel">
+<form id="phoneImport"><label><input id="phoneConsent" type="checkbox" required>Everyone was told</label>
+<label>Recording file<input id="phoneFile" type="file"></label>
+<label>Recording started<input id="phoneStarted" type="datetime-local" required></label>
+<label>Consent announced<input id="phoneConsentAt" type="datetime-local" required></label>
+<button id="phoneSave" disabled>Save recording</button><button type="button" id="phoneRecord" disabled>Record microphone</button>
+<button type="button" id="phoneStop" hidden>Stop recording</button></form><div id="phonePending"></div></section>
+<section class="phone-panel"><form id="phoneOpen"><input id="phoneSession" required><button>Open review</button></form>
+<div id="phoneReview"><div id="phoneReviewQuestions"></div><div id="phoneReviewStatus"></div>
+<div id="phoneReviewSummary"></div></div></section></div></main></body></html>`;
 let browser: HarnessBrowser | undefined, server: Awaited<ReturnType<typeof fixtureServer>> | undefined;
 const id = "10000000-0000-0000-0000-000000000001";
 before(async () => {

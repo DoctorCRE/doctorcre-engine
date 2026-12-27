@@ -105,8 +105,8 @@ export async function observe(page: ProofPage) {
         await view.click({ target: details(first).closest("article")?.querySelector('[data-email-action="cancel"]') });
         check(details(first).open, "cancel review retains disclosure");
         check(
-          details(first).textContent.includes("Email text is untrusted evidence."),
-          "untrusted evidence warning remains",
+          details(first).textContent === `Review source email${initial.proposals[0].source.evidence_quote}`,
+          "cancel review shows only the source label and exact quote",
         );
         const { resolve: release, promise } = Promise.withResolvers<void>();
         pending = promise;

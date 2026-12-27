@@ -351,6 +351,14 @@ test("A linked waiting turn sends edits and removes the original turn", async (t
   assert.equal(button(host, "Remove").disabled, true);
 });
 
+test("only compared answers name the model", async (t) => {
+  const props = turnProps({ ...turn, answered_model: { provider: "codex", model: "sample", effort: "high" } });
+  const { host, render } = await mount(t, row(props));
+  assert.doesNotMatch(host.textContent, /Answered by/);
+  await render(row({ ...props, isCompared: true }));
+  assert.match(host.textContent, /Answered by Codex · sample/);
+});
+
 test("An answered turn labels its actions and links a second opinion to the original question", async (t) => {
   const props = turnProps(turn);
   const editFromHere = t.mock.fn((_turn: DocTurn) => {});

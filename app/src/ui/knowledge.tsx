@@ -33,7 +33,6 @@ const filterFields = {
   kind: "Kind",
   status: "Status",
   workflow_id: "Workflow",
-  source_id: "Source",
   deal_kind: "Deal kind",
   practice_type: "Practice type",
   practice_stage: "Practice stage",
@@ -71,23 +70,12 @@ const scopeFields = {
   workflow_id: "Workflow",
   todo_key: "To-do",
 };
-function filterChoices(revisions: Revision[]) {
-  return {
-    source_id: new Map(
-      revisions.flatMap((revision) =>
-        revision.sources.map((source) => [
-          source.id,
-          source.locator ||
-            `${revision.title} · ${source.document_id ? "Filed document" : source.deal_id ? "Source deal" : "Recorded activity"}`,
-        ]),
-      ),
-    ),
-    workflow_id: new Map(
-      revisions
-        .filter((revision) => revision.kind === "workflow")
-        .map((revision) => [revision.item_id, revision.title]),
-    ),
-  };
+function workflowChoices(revisions: Revision[]) {
+  return new Map(
+    revisions
+      .filter((revision) => revision.kind === "workflow")
+      .map((revision) => [revision.item_id, revision.title] as const),
+  );
 }
 
 const dated = new Set<string>(["approve", "retire"]);
@@ -413,6 +401,10 @@ function DraftEditor({
   );
 }
 
+function webSource(locator: string | null) {
+  return locator && /^https?:\/\//i.test(locator) && URL.canParse(locator) ? locator : null;
+}
+
 function RevisionView({ revision }: { revision: Revision }) {
   const facts: [string, string, string][] = [];
   const dates: [string, string, string | null | undefined][] = [
@@ -466,7 +458,11 @@ function RevisionView({ revision }: { revision: Revision }) {
           ))}
         </dl>
       )}
-      <KnowledgeSources sources={revision.sources} />
+      <KnowledgeSources
+        sources={revision.sources
+          .map((source) => ({ ...source, locator: webSource(source.locator) }))
+          .filter(({ locator, deal_id, document_id }) => locator || deal_id || document_id)}
+      />
       <WorkflowReview revision={revision} />
       {revision.scopes.length > 0 && (
         <section aria-label="Where it applies">
@@ -687,6 +683,11 @@ function AskDoc({ subject }: { subject: string | null }) {
   );
 }
 
+function townSource(locator: string) {
+  const url = webSource(locator);
+  return url ? <a href={url}>{locator}</a> : null;
+}
+
 function TownReview({ id, client, close, phone }: { id: string; client: Client; close: () => void; phone: boolean }) {
   const [review, setReview] = useState<Read<TownReviewCard>>({ state: "loading" });
   const heading = useRef<HTMLHeadingElement>(null);
@@ -722,6 +723,7 @@ function TownReview({ id, client, close, phone }: { id: string; client: Client; 
   useEffect(() => {
     if (review.state === "ready") heading.current?.focus({ preventScroll: true });
   }, [review.state]);
+  const source = review.state === "ready" && townSource(review.data.knowledge_review.source_locator);
   return (
     <ReadingPane
       phone={phone}
@@ -741,8 +743,12 @@ function TownReview({ id, client, close, phone }: { id: string; client: Client; 
               <dl className="v2-pane-facts">
                 <dt>Town</dt>
                 <dd>{review.data.knowledge_review.city}</dd>
-                <dt>Source</dt>
-                <dd>{review.data.knowledge_review.source_locator}</dd>
+                {source && (
+                  <>
+                    <dt>Source</dt>
+                    <dd>{source}</dd>
+                  </>
+                )}
                 <DateFact label="Due" date={review.data.knowledge_review.due_on} />
               </dl>
             </>
@@ -914,7 +920,7 @@ function TownConfirmationRows({ towns, today }: { towns: readonly Town[]; today:
           <span className="v2-row-title">{town.city}</span>
           <ReviewContext review={town} today={today} day={day} />
           <span className="knowledge-row-evidence">
-            <span className="knowledge-row-version">{town.source_locator}</span>
+            <span className="knowledge-row-version">{townSource(town.source_locator)}</span>
           </span>
         </li>
       ))}
@@ -1290,15 +1296,15 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
     if (section) address.searchParams.set("section", section);
     history.replaceState(history.state, "", address);
   };
-  const choices = filtering ? filterChoices(catalog) : null;
+  const workflows = filtering ? workflowChoices(catalog) : null;
   const tabSlot = document.getElementById("appTabsSlot");
   const actionSlot = document.getElementById("appActionsSlot");
   const showPane = opened && (phone || paneShown);
   const bar = (
-    <fieldset ref={views} className="knowledge-bar" aria-label="Revision views">
+    <fieldset ref={views} className="knowledge-bar" aria-label="Article views">
       <fieldset className="v2-segmented" aria-label="Scope">
         <button className="v2-segment" type="button" aria-pressed={scope === "all"} onClick={() => chooseView("all")}>
-          All revisions
+          All
         </button>
         <button className="v2-segment" type="button" aria-pressed={stale} onClick={() => chooseView("review")}>
           Needs review
@@ -1404,10 +1410,10 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
           {Object.entries(filterFields).map(([name, label]) => (
             <label key={name} htmlFor={`filter-${name}`}>
               {label}
-              {choices && (name === "workflow_id" || name === "source_id") ? (
+              {workflows && name === "workflow_id" ? (
                 <select id={`filter-${name}`} name={name} defaultValue={filters[name] ?? ""}>
                   <option value="">Any</option>
-                  {[...choices[name]].map(([key, title]) => (
+                  {[...workflows].map(([key, title]) => (
                     <option key={key} value={key}>
                       {title}
                     </option>
@@ -1436,7 +1442,7 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
           </div>
         </form>
       )}
-      <section ref={rows} className="knowledge-rows" aria-label="Revisions">
+      <section ref={rows} className="knowledge-rows" aria-label="Articles">
         {list.state === "loading" && <p role="status">Reading Knowledge…</p>}
         {list.state === "failed" && (
           <p role="status">
