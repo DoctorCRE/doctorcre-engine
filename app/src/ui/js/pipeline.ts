@@ -281,6 +281,7 @@ let dealAskLoaded = false;
 let dealPaneLoaded = false;
 let dealAskLoad: Promise<void> | null = null;
 let dealPaneLoad: Promise<void> | null = null;
+let prospectsLoad: Promise<void> | null = null;
 // The Reading pane needs only Ask Doc, so it loads Command Center alone.
 function loadDealAsk() {
   dealAskLoad ??= import("../deal-command-center.tsx").then(
@@ -813,12 +814,13 @@ const {
   mountDealSharedNote: (detail) => mountDealSharedNote(detail),
   renderPlan,
   workspaceHtml: (detail) => workspaceHtml(detail),
+  updateCommandCenter: (detail) => updateCommandCenter(detail),
   revealCurrentPhase: () => revealCurrentPhase(),
   refreshPanel,
   writeHistory: (url) => writeWorkspaceHistory({}, url),
   dealBoardCards,
   loadProspects: (ready, failed) => {
-    void import("../deal-prospects.tsx").then(({ mountProspects }) => {
+    prospectsLoad = import("../deal-prospects.tsx").then(({ mountProspects }) => {
       ready((host, count) =>
         mountProspects(host, prospectClient(requireClient()), count, authorLabel, stepOriginLabel, {
           addDeal: (client) => dealCreationDialog.openAddDeal(client),
@@ -1842,7 +1844,8 @@ async function boot() {
   if (!linkedDeal && !requestedAdd && incomingScope.has("renew"))
     void board.then(() => dealCreationDialog.reviewRenewal(incomingScope));
   if (requestedAdd && !linkedDeal)
-    void board.then(() => {
+    void board.then(async () => {
+      if (requestedAdd?.kind === "prospect") await prospectsLoad;
       if (requestedAdd && !openQuickAddForm(requestedAdd) && state.boardRead)
         showToast(quickAddDisabledReason(requestedAdd.kind) || "Could not open the form. Try again.", { error: true });
       requestedAdd = null;

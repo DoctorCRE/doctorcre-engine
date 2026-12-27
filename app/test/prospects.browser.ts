@@ -1531,3 +1531,78 @@ test("Add prospect and Add deal offer the client's likely referrer from the emai
   await createDeal();
   assert.partialDeepStrictEqual(created[1], { client_id: other.id, referred_by_party_id: lender });
 });
+
+test("Add prospect from another screen opens once the prospects code arrives after the board", async (t) => {
+  const session = { actor: { slug: "joe" }, csrf_token: "synthetic-csrf" };
+  const PARTNER_APP = { fetch: async () => Response.json(session) };
+  const server = await startWorkerFixture({ assets: await appAssetSnapshot(), env: { PARTNER_APP } });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+
+  for (const { from, width, lane } of [
+    { from: "Add lead", width: 1440, lane: "arrives" },
+    { from: "Add lead", width: 390, lane: "arrives" },
+    { from: "Quick add", width: 1440, lane: "arrives" },
+    { from: "Add lead", width: 1440, lane: "fails" },
+    { from: "Add lead", width: 1440, lane: "off" },
+  ]) {
+    await t.test(`${from} at ${width}px when the lane ${lane}`, async (t) => {
+      const { promise: boardChecked, resolve: releaseLane } = Promise.withResolvers<void>();
+      t.after(() => releaseLane());
+      const { page, close } = await browser.newRoutedPage({ viewport: { width, height: 900 } });
+      t.after(close);
+      await routeWorker(page, {
+        GIT_SHA: "0".repeat(40),
+        APP_ENV: "fixture",
+        ENGINE_ROUTING: { get: async (key: string) => (lane !== "off" || key === "deals-from-engine" ? "on" : null) },
+        PARTNER_APP: {
+          fetch: async (request: Request) => {
+            const { pathname } = new URL(request.url);
+            if (pathname === "/auth/session") return Response.json(session);
+            if (pathname === "/api/engine/prospects") return Response.json({ prospects: [], count: 0 });
+            if (pathname === "/api/engine/deals")
+              return Response.json({ schema_version: "local-deals-board.v2", actor: "joe", deals: [] });
+            return Response.json({ error: "not_found" }, { status: 404 });
+          },
+        },
+      });
+      await page.route("**/js/ui-deal-prospects.generated.js*", async (route) => {
+        await boardChecked;
+        await (lane === "fails" ? route.abort() : route.fallback());
+      });
+
+      await page.goto(`${server.origin}/leads?mode=live`);
+      // Leads' page ships this button; its script adds the plus as it wires the click.
+      await page.locator("#addLead > svg").waitFor();
+      await page.getByRole("button", { name: from, exact: true }).click();
+      if (from === "Quick add") {
+        await page
+          .getByRole("dialog", { name: "Add a record" })
+          .getByRole("button", { name: "Prospect", exact: true })
+          .click();
+      }
+      await page.waitForURL("**/deals?mode=live");
+      await page
+        .locator("#boardAsOf")
+        .filter({ hasText: /^Updated / })
+        .waitFor({ state: "attached" });
+      const refusal = page.getByText("Prospect creation is unavailable.", { exact: true });
+      const name = page.locator("#prospectsLane").getByRole("textbox", { name: "Prospect name" });
+      if (lane === "off") await refusal.waitFor();
+      else {
+        await page.locator("#prospectRecords").waitFor({ state: "attached" });
+        assert.equal(await refusal.count(), 0, "the board alone does not refuse the form");
+      }
+      releaseLane();
+      if (lane === "arrives") {
+        await name.waitFor();
+        await settles(async () => assert.equal(await name.evaluate((node) => node === document.activeElement), true));
+        assert.equal(await page.locator(".toast").count(), 0);
+      } else {
+        await refusal.waitFor();
+        assert.equal(await name.count(), 0);
+      }
+    });
+  }
+});

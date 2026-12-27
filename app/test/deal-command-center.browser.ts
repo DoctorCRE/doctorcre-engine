@@ -32,6 +32,7 @@ const ownStepDeal = id(0xd414);
 const prospectDeal = id(0xd415);
 const dateNoteDeal = id(0xd416);
 const extensionDeal = id(0xd417);
+const parkedDeal = id(0xd418);
 const prospectStep = "Review the example counter";
 const unrelatedProspectIssue = "Review the example lease was due Dec 3";
 const stepId = id(0xa400);
@@ -43,7 +44,16 @@ const partnerProposal = id(0xe513);
 
 const todo = (key: string, phase: string, label: string, state: "finished" | "current" | "expected", n: number) =>
   state === "finished"
-    ? { kind: "todo", id: key, phase, label, typical_days: 3, state, from_on: `2026-11-0${n}`, to_on: `2026-11-1${n}` }
+    ? {
+        kind: "todo",
+        id: key,
+        phase,
+        label,
+        typical_days: 3,
+        state,
+        from_on: `2026-11-0${n + 1}`,
+        to_on: `2026-11-1${n}`,
+      }
     : state === "current"
       ? {
           kind: "todo",
@@ -487,6 +497,7 @@ async function openDeal(
   dealId: string,
   { width, height, theme = "dark", touch = false }: Screen,
   overview?: { payload: () => unknown; readOnly: boolean },
+  boardRows?: (deals: unknown[]) => unknown[] | Promise<unknown[]>,
 ): Promise<Fixture> {
   const writes: [string, unknown][] = [];
   const docTurns: ReturnType<typeof docTurn>[] = [];
@@ -566,6 +577,10 @@ async function openDeal(
           },
         };
       },
+    ],
+    [
+      parkedDeal,
+      () => ({ ...detail(parkedDeal, "site_selection"), operating_state: "parked", parking_reason: "client_on_hold" }),
     ],
     [bareDeal, bare],
     [todoDeal, () => todoLed(todoDeal, false)],
@@ -986,12 +1001,16 @@ async function openDeal(
           });
         const read = reads.get(path.replace("/api/engine/deals/", ""));
         if (read) return Response.json(read());
-        if (path === "/api/engine/deals")
+        if (path === "/api/engine/markets")
+          return Response.json([{ market_id: id(0xf701), name: "Example North Bay" }]);
+        if (path === "/api/engine/deals") {
+          const deals = [...reads.values()].map((read) => read());
           return Response.json({
             schema_version: "local-deals-board.v2",
             actor: "joe",
-            deals: [...reads.values()].map((read) => read()),
+            deals: boardRows ? await boardRows(deals) : deals,
           });
+        }
         return Response.json({ error: "not_found" }, { status: 404 });
       },
     },
@@ -1059,7 +1078,7 @@ async function openDeal(
   });
   await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}`);
   await page.getByRole("region", { name: "Deal plan" }).waitFor();
-  await page.waitForLoadState("networkidle");
+  if (!boardRows) await page.waitForLoadState("networkidle");
   return { page, errors, writes };
 }
 
@@ -1905,6 +1924,105 @@ test("the Command Center's actions reach the deal's real handlers", async (t) =>
     assert.equal(writes.length, posts);
   });
   assert.deepEqual(errors, []);
+});
+
+test("Park deal and Revive appear when the board lands after the deal", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const { width, height, touch } of [
+    { width: 1440, height: 900, touch: false },
+    { width: 390, height: 844, touch: true },
+  ]) {
+    for (const { name, deal } of [
+      { name: "Park deal", deal: siteDeal },
+      { name: "Revive", deal: parkedDeal },
+    ]) {
+      await t.test(`${name} at ${width}px`, async (t) => {
+        const board = Promise.withResolvers<void>();
+        t.after(() => board.resolve());
+        const { page, errors } = await openDeal(
+          t,
+          browser,
+          deal,
+          { width, height, touch },
+          undefined,
+          async (deals) => {
+            await board.promise;
+            return deals;
+          },
+        );
+        const overview = page.getByRole("tabpanel", { name: "Overview" });
+        const park = overview.getByRole("button", { name: "Park deal", exact: true });
+        const revive = overview.getByRole("button", { name: "Revive", exact: true });
+        await expect(park).toHaveCount(0);
+        await expect(revive).toHaveCount(0);
+        board.resolve();
+        await expect(park).toBeVisible();
+        await park.click();
+        if (name === "Revive") await expect(revive).toBeFocused();
+        else {
+          await expect(revive).toHaveCount(0);
+          await expect(page.getByRole("dialog", { name }).getByLabel("Park reason")).toBeVisible();
+        }
+        assert.deepEqual(errors, []);
+      });
+    }
+  }
+});
+
+test("a deal joining the board keeps the park note a partner is writing", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  let joined = false;
+  const { page } = await openDeal(t, browser, siteDeal, { width: 1440, height: 900 }, undefined, (deals) =>
+    joined ? deals : [],
+  );
+  await page.getByRole("button", { name: "Park deal", exact: true }).click();
+  const note = page.getByRole("dialog", { name: "Park deal" }).getByRole("textbox");
+  await note.fill("Example client is traveling");
+  joined = true;
+  await page.evaluate(() => {
+    for (const value of ["hidden", "visible"]) {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }
+  });
+  await expect(page.locator("#kanban .kanban-card").first()).toBeAttached();
+  await expect(note).toBeVisible();
+  await expect(note).toHaveValue("Example client is traveling");
+});
+
+test("the client requirements Market menu shows its arrow", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const width of [1440, 820, 390]) {
+    for (const theme of ["light", "dark"] as const) {
+      await t.test(`${width}px ${theme}`, async (t) => {
+        const { page } = await openDeal(t, browser, siteDeal, { width, height: 900, theme, touch: width < 1440 });
+        await page.getByRole("tab", { name: "Plan" }).click();
+        await page.getByText("Add client requirements", { exact: true }).click();
+        const market = page.getByRole("combobox", { name: /^Market/ });
+        await expect(market).toBeEnabled();
+        const arrow = await market.evaluate((select) => {
+          const primitive = document.createElement("select");
+          primitive.className = "v2-field";
+          document.body.append(primitive);
+          const read = (node: Element) => {
+            const style = getComputedStyle(node);
+            const { backgroundImage, backgroundRepeat, backgroundPosition, backgroundSize, paddingInlineEnd } = style;
+            return { backgroundImage, backgroundRepeat, backgroundPosition, backgroundSize, paddingInlineEnd };
+          };
+          const styles = { shown: read(select), primitive: read(primitive) };
+          primitive.remove();
+          return styles;
+        });
+        assert.match(arrow.primitive.backgroundImage, /^url\("data:image\/svg/);
+        assert.deepEqual(arrow.shown, arrow.primitive);
+        await market.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: `${shots}/market-menu-${width}-${theme}.png` });
+      });
+    }
+  }
 });
 
 test("Mark done on a workflow to-do opens its card, or Plan when the workflow is not current", async (t) => {

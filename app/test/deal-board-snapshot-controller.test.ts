@@ -106,6 +106,7 @@ function fixture(t: TestContext, url = "https://fixture.test/deals", deniedStora
     mountDealSharedNote: t.mock.fn(),
     renderPlan: t.mock.fn(),
     workspaceHtml: () => "",
+    updateCommandCenter: t.mock.fn<(detail: Detail) => void>(),
     revealCurrentPhase: t.mock.fn(),
     refreshPanel: t.mock.fn<(options?: { changed?: boolean }) => void>(),
     writeHistory: (next: URL) => window.history.replaceState({}, "", next),
