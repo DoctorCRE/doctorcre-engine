@@ -346,6 +346,11 @@ const centralDate = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
   year: "numeric",
 });
+const centralShortDate = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Chicago",
+  month: "short",
+  day: "numeric",
+});
 const centralDateTime = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Chicago",
   weekday: "short",
@@ -363,9 +368,9 @@ const instant = (value: string | null): Date | null => {
 };
 
 /** A timestamp as a Central calendar date, such as "Dec 4, 2026". */
-export function formatCentralDate(value: string | null): string | null {
+export function formatCentralDate(value: string | null, style: "full" | "short" = "full"): string | null {
   const date = instant(value);
-  return date ? centralDate.format(date) : null;
+  return date ? (style === "short" ? centralShortDate : centralDate).format(date) : null;
 }
 
 /** A timestamp as a Central weekday and clock time, such as "Sun, Dec 6, 8:14 PM CST". */
@@ -374,25 +379,9 @@ export function formatCentralDateTime(value: string | null): string | null {
   return date ? centralDateTime.format(date) : null;
 }
 
-const SOURCE_ERRORS: Record<NonNullable<RadarSourceIssue["last_error_kind"]>, string> = {
-  blocked: "the site blocked the reader",
-  timeout: "the site timed out",
-  shape_changed: "the page layout changed",
-  truncated: "the page came back cut off",
-  http_error: "the site returned an error",
-};
-
-/** One source that lost coverage, such as "Example County: the site timed out; last good read Dec 20, 2026". */
 export function sourceIssueText(issue: RadarSourceIssue): string {
-  const place = issue.jurisdiction && issue.jurisdiction !== issue.name ? ` (${issue.jurisdiction})` : "";
-  const why =
-    issue.last_status === "failed"
-      ? issue.last_error_kind
-        ? SOURCE_ERRORS[issue.last_error_kind]
-        : "failed"
-      : "not run in the last harvest";
-  const lastOk = formatCentralDate(issue.last_ok_at);
-  return `${issue.name}${place}: ${why}; ${lastOk ? `last good read ${lastOk}` : "no good read yet"}`;
+  const lastOk = formatCentralDate(issue.last_ok_at, "short");
+  return `${issue.name}: ${lastOk ? `last read ${lastOk}` : "no successful read yet"}`;
 }
 
 /** The prefilled Ask Doc question that names the signal so Doc's radar search finds that record. */

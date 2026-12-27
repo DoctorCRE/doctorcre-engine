@@ -290,7 +290,7 @@ test("ArcGIS cadastral sales keep the source county and parcel and omit owner da
 		params: {
 			layer_url: "https://gis.example.test/0",
 			where: "CO_NO = 13 AND DOR_UC = 10",
-			out_fields: ["OBJECTID", "CO_NO", "PARCEL_ID"],
+			out_fields: ["OBJECTID", "CO_NO", "PARCEL_ID", "PHY_ADDR1"],
 			page_size: 200,
 			cap_records: 1000,
 		},
@@ -316,9 +316,25 @@ test("ArcGIS cadastral sales keep the source county and parcel and omit owner da
 						DOR_UC: "010",
 						CO_NO: 13,
 						PARCEL_ID: " EXAMPLE-PARCEL-A ",
+						PHY_ADDR1: "123 EXAMPLE ROAD",
 						OWNER_NAME: "Example Owner",
 					},
 				},
+				{
+					attributes: {
+						OBJECTID: 1002,
+						DOR_UC: 10,
+						PHY_ADDR1: "77 8N 9W -3.7-",
+					},
+				},
+				{
+					attributes: {
+						OBJECTID: 1003,
+						DOR_UC: 10,
+						PHY_ADDR1: "OFF EXAMPLE HIGHWAY",
+					},
+				},
+				{ attributes: { OBJECTID: 1004, DOR_UC: 10, PARCEL_ID: "1234567890" } },
 			],
 		});
 	});
@@ -327,13 +343,14 @@ test("ArcGIS cadastral sales keep the source county and parcel and omit owner da
 	assert.deepEqual(outcome.signals, [
 		{
 			external_id: "1001",
-			title: "Land sale, parcel EXAMPLE-PARCEL-A",
+			title: "Land sale at 123 Example Road",
 			source_url:
-				"https://gis.example.test/0/query?f=pjson&objectIds=1001&outFields=OBJECTID%2CCO_NO%2CPARCEL_ID&returnGeometry=false",
+				"https://gis.example.test/0/query?f=pjson&objectIds=1001&outFields=OBJECTID%2CCO_NO%2CPARCEL_ID%2CPHY_ADDR1&returnGeometry=false",
 			category: "land_sale",
 			stage: "land_sold",
 			county: "12005",
 			parcel_id: "EXAMPLE-PARCEL-A",
+			location_text: "123 Example Road",
 		},
 	]);
 });
@@ -896,6 +913,7 @@ test("cadastral scans individual counties and caps matching uses across pages wi
 				attributes: {
 					OBJECTID: pages.length * 10 + index,
 					CO_NO: pages.length === 3 ? 27 : 13,
+					PHY_ADDR1: "123 EXAMPLE ROAD",
 					DOR_UC,
 				},
 			})),
@@ -968,7 +986,12 @@ function readCadastralPages(
 function cadastralPage(county: number, ...uses: number[]) {
 	return Response.json({
 		features: uses.map((DOR_UC, index) => ({
-			attributes: { OBJECTID: county * 10 + index, CO_NO: county, DOR_UC },
+			attributes: {
+				OBJECTID: county * 10 + index,
+				CO_NO: county,
+				DOR_UC,
+				PHY_ADDR1: "123 EXAMPLE ROAD",
+			},
 		})),
 	});
 }
@@ -1211,5 +1234,79 @@ Project Description: Relocate a Mobile County office.`,
 	assert.deepEqual(
 		result.map((s) => [s.external_id, s.county]),
 		[["cases#AL2027-103", "Houston"]],
+	);
+});
+
+test("SHPDA cases separate the hospital headline from the project description and cut at a word boundary", () => {
+	const parent: RadarSignal = {
+		external_id: "example-packet",
+		source_url: "https://records.example.test/notice.pdf",
+		title: "Example CON packet",
+		category: "medical",
+	};
+	const long = "Example facilities for outpatient care ".repeat(6).trim();
+	const [project, fallback] = agendaSignals({
+		parent,
+		text: `AL2099-101 County: Mobile, Example Care d/b/a Example Hospital, AL: Proposes to add an outpatient clinic.
+AL2099-102 County: Mobile, ${long}`,
+	});
+	assert.equal(
+		project?.title,
+		"Example Hospital asks to add an outpatient clinic (AL2099-101)",
+	);
+	assert.equal(project?.summary, "Proposes to add an outpatient clinic.");
+	assert.ok(project);
+	assert.ok(
+		classifySignal({
+			source: {
+				adapter: "shpda-http",
+				default_confidence: "official",
+				signal_tier: 2,
+			},
+			title: project.title,
+			summary: project.summary ?? "",
+		}).relevance > 0,
+	);
+	assert.ok(fallback);
+	const prefix = "Certificate of Need application AL2099-102: ";
+	assert.ok(fallback.title.startsWith(prefix));
+	assert.ok(fallback.title.length <= 200);
+	assert.ok(fallback.title.endsWith("…"));
+	assert.ok(long.startsWith(`${fallback.title.slice(prefix.length, -1)} `));
+	assert.equal(fallback.summary, long);
+});
+
+test("municipal licenses and routine permits cannot supply a medical classification", () => {
+	const source = {
+		adapter: "civicclerk",
+		default_confidence: "official",
+		signal_tier: 1,
+	} as const;
+	for (const title of [
+		"Application for a Certificate of Need for Dumpster Service",
+		"Renewal of solid waste franchise",
+		"Lounge liquor license at Example Hospital Café",
+		"Alcohol permit for the Example Clinic fundraiser",
+		"Noise permit for Example Medical Center",
+		"Sign permit for Example Dental Office",
+	]) {
+		assert.notEqual(
+			classifySignal({
+				source,
+				title,
+				summary: "Certificate of need",
+				category: "medical",
+			}).category,
+			"medical",
+			title,
+		);
+	}
+	assert.equal(
+		classifySignal({
+			source,
+			title: "Site plan for Example Dental Office",
+			summary: "The plan includes a dumpster enclosure and signs.",
+		}).category,
+		"medical",
 	);
 });

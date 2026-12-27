@@ -41,6 +41,13 @@ const DANGLING_END =
 export function radarHeadline(title: string) {
 	const base = title
 		.replace(/^\s*(?:\d+(?:\.\d+)+|\d+[.)]|[A-Za-z][.)])\s+/, "")
+		.replace(/^ERP\b[^:]*:\s*/i, "")
+		.replace(/^FPID\s+No\.?\s+[\d-]+[,:]?\s+/i, "")
+		.replace(/^SR\s+\d+\s*\(([^)]+)\)\s+3R\s+(from\s+.+)$/i, "$1 road work, $2")
+		.replace(
+			/^(Certificate of Need application AL\d{4}-\d+:)\s*[,;:–—-]+\s*/i,
+			"$1 ",
+		)
 		.replace(/\s*:\s*$/, "")
 		.trim();
 	if (!base) return title;
@@ -78,18 +85,31 @@ function lede(text: string, sentences: number, max = 320) {
 function reportedStage(card: RadarCard) {
 	const previous =
 		card.previous_stage && card.previous_stage !== card.stage
-			? `, previously ${RADAR_STAGE_LABELS[card.previous_stage]}`
+			? ` (previously ${RADAR_STAGE_LABELS[card.previous_stage].toLowerCase()})`
 			: "";
-	return `Reported stage: ${RADAR_STAGE_LABELS[card.stage]}${previous}, per ${card.source_name}.`;
+	const stage = RADAR_STAGE_LABELS[card.stage];
+	const alabama = /^Alabama SHPDA\b/i.test(card.source_name);
+	const source = alabama
+		? "the Alabama health planning agency"
+		: card.source_name;
+	const attribution = alabama && card.stage === "filed" ? " with " : ", per ";
+	return `${stage}${attribution}${source}${previous}.`;
 }
 
 function story(card: RadarCard, sentences: number) {
+	const headline = radarHeadline(card.title);
+	const proposal = /^Certificate of Need application AL\d{4}-\d+:/i.test(
+		card.title,
+	)
+		? card.summary.search(/\bproposes to\b/i)
+		: -1;
+	const summary = lede(card.summary.slice(Math.max(0, proposal)), sentences);
 	return {
-		headline: radarHeadline(card.title),
+		headline,
 		kicker: `${corridorLabel(card.corridor)} · ${RADAR_CATEGORY_LABELS[card.category]}`,
 		corridor: card.corridor,
 		category: card.category,
-		writeup: [lede(card.summary, sentences), reportedStage(card)]
+		writeup: [summary !== headline && summary, reportedStage(card)]
 			.filter(Boolean)
 			.join(" "),
 		why_it_matters: NEXT_TO_WATCH[card.stage],
@@ -103,49 +123,35 @@ const count = (n: number, one: string, many: string) =>
 /** A plain newspaper laid out from the week's ranked signals, for any week without an editorial edition. */
 export function fallbackEdition(snapshot: RadarSnapshot): RadarEdition {
 	const [lead, ...briefs] = snapshot.top;
-	const corridors = snapshot.corridors.filter(({ items }) => items.length);
-	const places = new Set(
-		[...snapshot.top, ...corridors.flatMap(({ items }) => items)].map(
-			({ corridor }) => corridor,
-		),
-	).size;
-	const rumors = snapshot.rumor_watch.length;
-	const editors_note = [
-		lead
-			? `Radar tracked ${count(snapshot.counts.stories, "story", "stories")} across ${count(places, "corridor", "corridors")} this week, led by ${radarHeadline(lead.title)} in ${corridorLabel(lead.corridor)}.`
-			: "A quiet week on the public record. Every source is still watched, and All Signals holds the full archive.",
-		rumors
-			? `${count(rumors, "unconfirmed whisper rounds", "unconfirmed whispers round")} out the Rumor Mill.`
-			: "",
-	]
-		.filter(Boolean)
-		.join(" ");
 	return {
 		masthead: RADAR_EDITION_MASTHEAD,
-		editors_note,
+		editors_note: `${count(snapshot.counts.stories, "story", "stories")} this week.`,
 		lead_story: lead ? story(lead, 3) : null,
 		briefs: briefs
 			.slice(0, RADAR_EDITION_FRONT_BRIEFS)
 			.map((card) => story(card, 1)),
-		corridor_dispatches: corridors.map(({ corridor, label, items, more }) => ({
-			corridor,
-			headline: `Around ${label}`,
-			writeup: [
-				`On the record this week: ${items
-					.slice(0, 3)
-					.map(
-						(card) =>
-							`${radarHeadline(card.title)} (${RADAR_STAGE_LABELS[card.stage].toLowerCase()})`,
+		corridor_dispatches: snapshot.corridors.flatMap(
+			({ corridor, label, items }) => {
+				const headlines = items
+					.map(({ title }) => radarHeadline(title))
+					.filter(
+						(title) =>
+							!DANGLING_END.test(title.replace(/[.!?]$/, "")) &&
+							!/(?:…|\.\.\.)$/.test(title),
 					)
-					.join("; ")}.`,
-				items.length + more > 3
-					? `${count(items.length + more - 3, "more signal waits", "more signals wait")} in All Signals.`
-					: "",
-			]
-				.filter(Boolean)
-				.join(" "),
-			item_ids: items.map(({ item_id }) => item_id),
-		})),
+					.slice(0, 3);
+				return headlines.length
+					? [
+							{
+								corridor,
+								headline: `Around ${label}`,
+								writeup: headlines.join("\n"),
+								item_ids: items.map(({ item_id }) => item_id),
+							},
+						]
+					: [];
+			},
+		),
 		rumor_mill: snapshot.rumor_watch.map((card) => ({
 			headline: radarHeadline(card.title),
 			corridor: card.corridor,

@@ -14,6 +14,24 @@ const numbered = /^\s*(\d+(?:\.\d+)*)(?:[.)]\s+|\s{2,})(\S.*)/;
 const location =
 	/\b\d{1,6}\s+(?:[\p{L}\d.'’-]+\s+){1,8}?(?:road|rd|street|st|avenue|ave|boulevard|blvd|drive|dr|highway|hwy|lane|ln|parkway|pkwy|court|ct|way|circle|cir|place|pl|terrace|ter|trail|trl)\b|\bparcel(?:\s+(?:id|number|no\.?))?\s*[:#]?\s*(\d[\d.-]*\d)\b/iu;
 
+const cleanAgendaLine = (text: string) =>
+	text
+		.replace(/\s+/g, " ")
+		.replace(/^[\s,;:–—-]+/, "")
+		.trimEnd();
+
+function conTitle(id: string, applicant: string, summary: string) {
+	const action = /^proposes to (.+?)(?:[.!?](?:\s|$)|$)/i.exec(summary)?.[1];
+	const facility = applicant.match(/\bd\/?b\/?a\s+([^,:]+)/i)?.[1]?.trim();
+	const title =
+		facility && action
+			? `${facility} asks to ${action.trim()} (${id})`
+			: `Certificate of Need application ${id}: ${summary}`;
+	return title.length <= 200
+		? title
+		: `${title.slice(0, 200).replace(/\s+\S*$/, "")}…`;
+}
+
 function conCases(parent: RadarSignal, text: string): RadarSignal[] {
 	const cases = text.split(/(?=\bAL\d{4}-\d+\b)/i);
 	return cases.flatMap((block) => {
@@ -28,19 +46,17 @@ function conCases(parent: RadarSignal, text: string): RadarSignal[] {
 		const name = county?.[1];
 		if (!county || !name || !/^(Baldwin|Mobile|Houston)$/i.test(name))
 			return [];
-		const summary = (description ?? header.replace(county[0], ""))
-			.replace(/\s+/g, " ")
-			.trim();
-		if (!/[a-z]/i.test(summary)) return [];
-		const title = `Certificate of Need application ${id}: ${summary}`.slice(
-			0,
-			200,
+		const applicant = cleanAgendaLine(header.replace(county[0], ""));
+		const proposal = applicant.search(/\bproposes to\b/i);
+		const summary = cleanAgendaLine(
+			description ?? applicant.slice(Math.max(0, proposal)),
 		);
+		if (!/[a-z]/i.test(summary)) return [];
 		return [
 			{
 				external_id: `${parent.external_id}#${id}`,
 				source_url: parent.source_url,
-				title,
+				title: conTitle(id, applicant, summary),
 				summary,
 				county: name,
 				jurisdiction: `${name} County`,
