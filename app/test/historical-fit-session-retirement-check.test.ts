@@ -219,7 +219,7 @@ for (const scenario of ["empty", "overflow", "invalid-date", "duplicate-evidence
           ? /Narrow.*filters/
           : /Historical client fit unavailable/,
     );
-    assert.match(required(p.host.textContent), /Historical fit, not a prediction or qualification rule/);
+    assert.doesNotMatch(required(p.host.textContent), /Historical fit, not a prediction or qualification rule/);
   });
 }
 

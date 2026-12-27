@@ -74,7 +74,7 @@ export async function labelAssertions(page: Page, moduleURL: string) {
   assert.ok(evidence);
   assert.deepEqual(
     await region.getByRole("link").allTextContents(),
-    evidence.map((e) => `${e.deal_name.trim() || "Won deal"} · ${e.closed_on}`),
+    evidence.map((e) => `${e.deal_name.trim() || "Won deal"} · Feb 2020`),
     "recorded names and dates",
   );
   assert.deepEqual(
@@ -83,8 +83,8 @@ export async function labelAssertions(page: Page, moduleURL: string) {
     "source order and UUID navigation",
   );
   assert.equal(await region.locator("img,script").count(), 0, "hostile names render as text");
-  assert.match(await region[renderedText](), /Unrecorded/);
-  assert.match(await region[renderedText](), /Historical fit, not a prediction or qualification rule/);
+  assert.equal(await region.locator('td[data-label="Transaction city / State"]').textContent(), "TX");
+  assert.doesNotMatch(await region[renderedText](), /Historical fit, not a prediction or qualification rule/);
   const refresh = async (payload: Recordings[keyof Recordings]) => {
     await page.evaluate((payload) => {
       window.labelsProof.payload = payload;
@@ -96,7 +96,7 @@ export async function labelAssertions(page: Page, moduleURL: string) {
   await region.getByText("Wins (4)", { exact: true }).click();
   assert.deepEqual(
     await region.getByRole("link").allTextContents(),
-    evidence.map((e) => `Won deal · ${e.closed_on}`),
+    evidence.map(() => "Won deal · Feb 2020"),
     "old producer fallback",
   );
   const nullable = structuredClone(data.named);
@@ -104,7 +104,7 @@ export async function labelAssertions(page: Page, moduleURL: string) {
   await refresh(nullable);
   await region.getByRole("table").waitFor();
   await region.getByText("Wins (4)", { exact: true }).click();
-  assert.equal(await region.getByRole("link").first().textContent(), `Won deal · ${firstWin(data.named).closed_on}`);
+  assert.equal(await region.getByRole("link").first().textContent(), "Won deal · Feb 2020");
   for (const patch of [{ closed_on: "2026-02-31" }, { deal_name: 12 }]) {
     const invalid = structuredClone(data.named);
     Object.assign(firstWin(invalid), patch);

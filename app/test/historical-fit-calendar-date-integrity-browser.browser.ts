@@ -236,7 +236,7 @@ for (const action of ["clear", "dispose"] as const)
         await region.locator("summary").first().click();
         await region.getByRole("table").waitFor();
         await region.getByText("Wins (1)", { exact: true }).click();
-        assert.equal(await renderedText(region.locator("time")), "2024-02-29");
+        assert.equal(await renderedText(region.locator("time")), "Feb 2024");
         await page.evaluate(() =>
           ((value) => {
             if (value === null || value === undefined) throw new Error("Expected a value in the test fixture");

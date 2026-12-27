@@ -1,5 +1,8 @@
 import { flushSync } from "react-dom";
 import { createBoundedRoot } from "./error-boundary.tsx";
+import { reportDealType } from "./js/charts-model.ts";
+
+const closingMonth = new Intl.DateTimeFormat("en-US", { month: "short", timeZone: "UTC" });
 
 type Filters = { vertical?: string; city?: string; state?: string };
 type Client = { getIdealClientProfile(filters: Filters): Promise<unknown> };
@@ -10,7 +13,6 @@ type Profile = {
   state: string | null;
   won_deals: number;
   clients: number;
-  hypothesis: string;
   evidence: { deal_id: string; closed_on: string; deal_name: string | null }[];
 };
 type CloseWindow = { from: string; through: string };
@@ -76,7 +78,6 @@ function parse(value: unknown): Profile[] {
       won_deals,
       clients,
       evidence,
-      hypothesis: text(row.hypothesis),
     };
   });
 }
@@ -172,11 +173,6 @@ export function mountIdealClientProfile(host: HTMLElement, client: Client) {
               }}
             >
               <summary>Historical client fit</summary>
-              <p>
-                Loaded recorded completed wins only, grouped by vertical, deal type, transaction city and state. Missing
-                dimensions are unrecorded.
-              </p>
-              <p>Historical fit, not a prediction or qualification rule.</p>
               <form
                 onSubmit={(event) => {
                   event.preventDefault();
@@ -226,7 +222,7 @@ export function mountIdealClientProfile(host: HTMLElement, client: Client) {
                       <option value="">All deal types</option>
                       {types.map((type) => (
                         <option key={JSON.stringify(type)} value={JSON.stringify(type)}>
-                          {type ?? "Unrecorded"}
+                          {type ? reportDealType(type) : "Unrecorded"}
                         </option>
                       ))}
                     </select>
@@ -285,14 +281,9 @@ export function mountIdealClientProfile(host: HTMLElement, client: Client) {
                     </button>
                   </form>
                   {windowError && <p role="alert">{windowError}</p>}
-                  <p>
-                    Closing date window applies to loaded recorded wins only. Full-history counts are unchanged. Per-win
-                    client identities are unavailable.
-                  </p>
-                  <p role="status">
-                    {matching.length} of {profiles.length} loaded historical groups match.{" "}
-                    {selectionReset && "The selected deal type is no longer available. Showing All deal types."}
-                  </p>
+                  {selectionReset && (
+                    <p role="status">The selected deal type is no longer available. Showing All deal types.</p>
+                  )}
                 </>
               )}
               {view.kind === "ready" &&
@@ -315,9 +306,11 @@ export function mountIdealClientProfile(host: HTMLElement, client: Client) {
                         {matching.map((row) => (
                           <tr key={JSON.stringify([row.vertical, row.deal_type, row.city, row.state])}>
                             <td data-label="Vertical">{row.vertical || "Unrecorded"}</td>
-                            <td data-label="Deal type">{row.deal_type || "Unrecorded"}</td>
+                            <td data-label="Deal type">
+                              {row.deal_type ? reportDealType(row.deal_type) : "Unrecorded"}
+                            </td>
                             <td data-label="Transaction city / State">
-                              {row.city || "Unrecorded"} / {row.state || "Unrecorded"}
+                              {[row.city, row.state].filter(Boolean).join(" / ") || "—"}
                             </td>
                             <td data-label="Full-history wins">
                               {row.won_deals} {row.won_deals === 1 ? "deal" : "deals"}
@@ -332,17 +325,16 @@ export function mountIdealClientProfile(host: HTMLElement, client: Client) {
                                 <ul>
                                   {row.evidence.map((entry) => (
                                     <li key={entry.deal_id}>
-                                      <a
-                                        href={`/deals?deal=${encodeURIComponent(entry.deal_id)}`}
-                                        title={`Deal ${entry.deal_id}`}
-                                      >
+                                      <a href={`/deals?deal=${encodeURIComponent(entry.deal_id)}`}>
                                         {entry.deal_name || "Won deal"} ·{" "}
-                                        <time dateTime={entry.closed_on}>{entry.closed_on}</time>
+                                        <time dateTime={entry.closed_on}>
+                                          {closingMonth.format(Date.parse(entry.closed_on))}{" "}
+                                          {entry.closed_on.slice(0, 4)}
+                                        </time>
                                       </a>
                                     </li>
                                   ))}
                                 </ul>
-                                <p>{row.hypothesis}</p>
                               </details>
                             </td>
                           </tr>

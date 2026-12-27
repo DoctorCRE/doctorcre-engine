@@ -23,7 +23,6 @@ import {
   type ChartBoardPayload,
   type ChartDealRow,
   type ChartsState,
-  type ChartsViewStorage,
   chartsAddress,
   chartsPhase,
   classifyBoardFailure,
@@ -31,7 +30,6 @@ import {
   dimensionById,
   filterDeals,
   marketAttentionMatrix,
-  NEVER_REVIEWED,
   NO_FORECAST_SENTENCE,
   NO_VALUE_KEY,
   nextDateCoverage,
@@ -39,14 +37,12 @@ import {
   ownerRows,
   parseChartsAddress,
   phaseRows,
-  readChartsView,
   rowTotal,
   SNAPSHOT_SENTENCE,
   selectionLabel,
   touchCoverage,
   validBoardPayload,
   waitingSummary,
-  writeChartsView,
 } from "./charts-model.ts";
 import { createCurrentRead } from "./current-read.ts";
 import { domChildren as childNodes, type DomChild, domElements } from "./navigation.ts";
@@ -59,10 +55,6 @@ const htmlElement = (node: Element | null | undefined) => {
   const win = node?.ownerDocument.defaultView;
   return win && node instanceof win.HTMLElement ? node : null;
 };
-const openDetails = (node: Element | null) => {
-  const win = node?.ownerDocument.defaultView;
-  return Boolean(win && node instanceof win.HTMLDetailsElement && node.open);
-};
 
 export type ChartsClient = { getBoard(args: { workspace: "all"; signal: AbortSignal }): Promise<unknown> };
 type ChartsView = {
@@ -71,8 +63,6 @@ type ChartsView = {
   readAt: string | null;
   group: string | null;
   pick: string | null;
-  ownerOpen: boolean;
-  openAccounts: Set<string>;
 };
 
 /** One place holds what the Charts tab believes; nothing else keeps a copy. */
@@ -82,12 +72,9 @@ const view: ChartsView = {
   readAt: null,
   group: null,
   pick: null,
-  ownerOpen: false,
-  openAccounts: new Set(),
 };
 
 let client: ChartsClient | null = null;
-let storage: ChartsViewStorage | null = null;
 const boardReads = createCurrentRead();
 
 /* -------------------------------------------------------------------- painting */
@@ -105,6 +92,8 @@ type ChartCardOptions = {
   group?: string | null;
   after?: DomChild;
 };
+const dealCount = (count: number) => `${count} ${count === 1 ? "deal" : "deals"}`;
+
 function chartCard({ id, title, rows, note = "", group = null, after = "" }: ChartCardOptions) {
   const total = rowTotal(rows);
   const body = rows.map((row) => {
@@ -144,13 +133,13 @@ function chartCard({ id, title, rows, note = "", group = null, after = "" }: Cha
     "section",
     { class: "chart-card", id: id ?? "", "aria-labelledby": `${id ?? ""}Title` },
     "\n    ",
-    tileHead(id, title, `${total} records`),
+    tileHead(id, title, dealCount(total)),
     "\n    ",
     el(
       "table",
       { class: "chart-table" },
       "\n      ",
-      el("caption", { class: "sr-only" }, String(title ?? ""), " — ", String(total), " records"),
+      el("caption", { class: "sr-only" }, String(title ?? ""), " — ", dealCount(total)),
       "\n      ",
       el(
         "thead",
@@ -159,7 +148,7 @@ function chartCard({ id, title, rows, note = "", group = null, after = "" }: Cha
           "tr",
           null,
           el("th", { scope: "col" }, String((dimensionById(group)?.label || "Row") ?? "")),
-          el("th", { scope: "col" }, "Records"),
+          el("th", { scope: "col" }, "Deals"),
           el("th", { scope: "col", class: "chart-bar-head" }, el("span", { class: "sr-only" }, "Share")),
         ),
       ),
@@ -180,7 +169,11 @@ function marketAttentionCard(deals: readonly Record<string, unknown>[]) {
     "section",
     { class: "chart-card", id: "chartMarket", "aria-labelledby": "chartMarketTitle" },
     "\n    ",
-    tileHead("chartMarket", "Market × Attention", `${rows.length} markets`),
+    tileHead(
+      "chartMarket",
+      "Markets that need attention",
+      `${rows.length} ${rows.length === 1 ? "market" : "markets"}`,
+    ),
     "\n    ",
     el(
       "div",
@@ -190,7 +183,7 @@ function marketAttentionCard(deals: readonly Record<string, unknown>[]) {
         "div",
         { class: "market-attention-legend" },
         "\n        ",
-        el("span", { class: "market-attention-y" }, "↑ Attention"),
+        el("span", { class: "market-attention-y" }, "Attention"),
         "\n        ",
         el(
           "ul",
@@ -212,7 +205,7 @@ function marketAttentionCard(deals: readonly Record<string, unknown>[]) {
           "\n        ",
         ),
         "\n        ",
-        el("span", { class: "market-attention-x" }, "More deals →"),
+        el("span", { class: "market-attention-x" }, "More deals"),
         "\n      ",
       ),
       "\n      ",
@@ -238,7 +231,11 @@ function marketAttentionCard(deals: readonly Record<string, unknown>[]) {
             el("span", null, String(label ?? "")),
             "\n          ",
             el("strong", { "aria-hidden": "true" }, count),
-            el("span", { class: "sr-only" }, count, " deals, ", attentionCount, " need attention"),
+            el(
+              "span",
+              { class: "sr-only" },
+              `${dealCount(count)}, ${attentionCount} ${attentionCount === 1 ? "needs" : "need"} attention`,
+            ),
             "\n        ",
           ),
         ),
@@ -275,27 +272,6 @@ function accountsCard(accounts: ReturnType<typeof accountRows>) {
       "\n    ",
       el("td", null, String((formatDueStamp(account.review, formatClock(account.review)) || account.review) ?? "")),
       "\n    ",
-      el(
-        "td",
-        null,
-        account.ref
-          ? el(
-              "details",
-              {
-                class: "chart-details",
-                "data-account": account.ref ?? "",
-                open: view.openAccounts.has(account.ref) ? "" : null,
-              },
-              el(
-                "summary",
-                { "data-focus-key": `account:${account.ref}` },
-                "Details",
-                el("span", { class: "sr-only" }, " for ", String(account.name ?? "")),
-              ),
-              el("dl", null, el("dt", null, "Account reference"), el("dd", null, String(account.ref ?? ""))),
-            )
-          : "—",
-      ),
       "\n  ",
     ),
   );
@@ -325,7 +301,6 @@ function accountsCard(accounts: ReturnType<typeof accountRows>) {
             el("th", { scope: "col" }, "Stale"),
             el("th", { scope: "col" }, "Parked"),
             el("th", { scope: "col" }, "Last review"),
-            el("th", { scope: "col" }, "Details"),
           ),
         ),
         "\n      ",
@@ -346,47 +321,39 @@ function ownerCard(deals: readonly Record<string, unknown>[]) {
     tileHead("chartOwners", "Owner split"),
     "\n    ",
     el(
-      "details",
-      { id: "ownerDisclosure", open: view.ownerOpen ? "" : null },
-      "\n      ",
-      el("summary", { "data-focus-key": "owner-disclosure" }, "Show the owner split"),
-      "\n      ",
+      "table",
+      { class: "chart-table" },
+      "\n        ",
+      el("thead", null, el("tr", null, el("th", { scope: "col" }, "Owner"), el("th", { scope: "col" }, "Deals"))),
+      "\n        ",
       el(
-        "table",
-        { class: "chart-table" },
-        "\n        ",
-        el("thead", null, el("tr", null, el("th", { scope: "col" }, "Owner"), el("th", { scope: "col" }, "Records"))),
-        "\n        ",
-        el(
-          "tbody",
-          null,
-          rows.map((row) =>
+        "tbody",
+        null,
+        rows.map((row) =>
+          el(
+            "tr",
+            { "data-missing": row.missing ? "true" : null },
             el(
-              "tr",
-              { "data-missing": row.missing ? "true" : null },
+              "th",
+              { scope: "row" },
               el(
-                "th",
-                { scope: "row" },
-                el(
-                  "button",
-                  {
-                    class: "chart-pick",
-                    type: "button",
-                    "data-group": "owner",
-                    "data-pick": row.key ?? "",
-                    "data-focus-key": pickFocusKey("owner", row.key),
-                    "aria-pressed": view.group === "owner" && view.pick === row.key,
-                  },
-                  String(row.label ?? ""),
-                ),
+                "button",
+                {
+                  class: "chart-pick",
+                  type: "button",
+                  "data-group": "owner",
+                  "data-pick": row.key ?? "",
+                  "data-focus-key": pickFocusKey("owner", row.key),
+                  "aria-pressed": view.group === "owner" && view.pick === row.key,
+                },
+                String(row.label ?? ""),
               ),
-              el("td", { class: "chart-count" }, String(row.count)),
             ),
+            el("td", { class: "chart-count" }, String(row.count)),
           ),
         ),
-        "\n      ",
       ),
-      "\n    ",
+      "\n      ",
     ),
     "\n  ",
   );
@@ -411,7 +378,7 @@ function parkedRows(parked: ReturnType<typeof waitingSummary>["parked"]) {
           "li",
           null,
           el("span", null, String(row.name ?? "")),
-          el("span", { class: "caption" }, String(row.reason ?? "")),
+          row.reason ? el("span", { class: "caption" }, row.reason) : "",
         ),
       ),
     ),
@@ -420,15 +387,7 @@ function parkedRows(parked: ReturnType<typeof waitingSummary>["parked"]) {
 
 function selectionCard(deals: readonly unknown[], all: readonly unknown[]) {
   const label = selectionLabel(view.group, view.pick);
-  if (!label) {
-    return el(
-      "p",
-      { class: "caption", id: "chartsSelection" },
-      "No slice chosen. All ",
-      String(all.length),
-      " records on the board are counted below.",
-    );
-  }
+  if (!label) return "";
   const destination = dealsDestination(view.group, view.pick);
   return el(
     "div",
@@ -439,7 +398,7 @@ function selectionCard(deals: readonly unknown[], all: readonly unknown[]) {
     el(
       "span",
       { class: "chip-list" },
-      el("span", { class: "chip" }, String(deals.length), " of ", String(all.length), " records"),
+      el("span", { class: "chip" }, String(deals.length), " of ", dealCount(all.length)),
       "\n    ",
       el("button", { class: "chip", type: "button", id: "chartsClear", "data-focus-key": "clear" }, "Clear this slice"),
       "\n    ",
@@ -498,20 +457,7 @@ const tileHead = (id: string, title: string, total = "") =>
     total ? el("span", { class: "chart-total" }, String(total ?? "")) : "",
   );
 
-/**
- * Every paint replaces the canvas, so what a person was doing in it is carried
- * across: the account Details they opened and the control that held focus. A
- * control that is gone (the cleared slice's chip) hands focus to `fallback`.
- */
 function canvasMemory(canvas: HTMLElement | null): string | null {
-  const accounts = [...(canvas?.querySelectorAll("details[data-account]") ?? [])];
-  if (accounts.length)
-    view.openAccounts = new Set(
-      accounts.flatMap((node) => {
-        const ref = openDetails(node) ? node.getAttribute("data-account") : null;
-        return ref === null ? [] : [ref];
-      }),
-    );
   const active = document.activeElement;
   return canvas?.contains(active)
     ? (active?.closest("[data-focus-key]")?.getAttribute("data-focus-key") ?? null)
@@ -568,11 +514,6 @@ function render({ focusFallback = null }: { focusFallback?: string | null } = {}
   renderState(phase);
   $("chartsRetry")?.addEventListener("click", () => read({ push: false }));
   $("chartsClear")?.addEventListener("click", () => choose(null, null));
-  const disclosure = $("ownerDisclosure");
-  disclosure?.addEventListener("toggle", () => {
-    view.ownerOpen = openDetails(disclosure);
-    writeChartsView(storage, { ownerOpen: view.ownerOpen });
-  });
 }
 
 function coverageCard(deals: readonly ChartDealRow[]) {
@@ -586,14 +527,7 @@ function coverageCard(deals: readonly ChartDealRow[]) {
     "\n          ",
     el("p", { class: "count-line" }, String(coverage.sentence ?? "")),
     "\n          ",
-    el(
-      "p",
-      { class: "caption" },
-      String(touch.sentence ?? ""),
-      '. A record with no last review recorded is "',
-      String(NEVER_REVIEWED ?? ""),
-      '"; this board carried no review time on any record, so no review clock is drawn.',
-    ),
+    el("p", { class: "caption" }, touch.sentence),
     "\n        ",
   );
 }
@@ -610,17 +544,10 @@ function paintCharts(
       selectionCard(deals, all),
       chartCard({ id: "chartPhase", title: "By phase", rows: phaseRows(deals), group: "phase" }),
       chartCard({ id: "chartType", title: "By deal type", rows: bucketRows(deals, "type"), group: "type" }),
-      chartCard({
-        id: "chartSegment",
-        title: "By segment",
-        rows: bucketRows(deals, "segment"),
-        group: "segment",
-        note: "A record with no segment is counted in its own row, never dropped.",
-      }),
       marketAttentionCard(deals),
       chartCard({
         id: "chartWaiting",
-        title: "By operating state",
+        title: "Active and parked",
         rows: waiting.states,
         group: "operating_state",
         note: `${waiting.attentionLine}.`,
@@ -643,9 +570,6 @@ function paintCharts(
 // The poller's reads and a person's Retry share one lifetime: only the
 // current answer paints.
 export async function read({ push = false, signal }: { push?: boolean; signal?: AbortSignal | undefined } = {}) {
-  // A refresh with a board in hand keeps that board, its time and any open
-  // Details on screen until the answer arrives; only a page with nothing to
-  // show waits on the skeleton.
   if (view.status === "ready") $("chartsCanvas")?.setAttribute("aria-busy", "true");
   else {
     view.status = "loading";
@@ -732,21 +656,8 @@ function wire() {
   globalThis.addEventListener?.("popstate", () => restoreFromAddress());
 }
 
-/**
- * Mount the Charts tab. `storageImpl` is injectable so a test can watch every
- * key this surface writes and assert that neither the workspace preference key
- * nor the saved-views key is ever one of them.
- */
-export function mountCharts({
-  client: boardClient,
-  storage: storageImpl,
-}: {
-  client?: ChartsClient | undefined;
-  storage?: ChartsViewStorage | null | undefined;
-} = {}) {
+export function mountCharts({ client: boardClient }: { client?: ChartsClient } = {}) {
   client = boardClient ?? null;
-  storage = storageImpl === undefined ? globalThis.localStorage || null : storageImpl;
-  view.ownerOpen = readChartsView(storage).ownerOpen;
   const sentences: readonly (readonly [string, string])[] = [
     ["chartsOneRead", ONE_READ_SENTENCE],
     ["chartsSnapshot", SNAPSHOT_SENTENCE],

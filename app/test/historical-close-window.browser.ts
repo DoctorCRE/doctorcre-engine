@@ -76,7 +76,7 @@ for (const width of [390, 1280])
       await through.fill("2020-02-29");
       await through.press("Enter");
       assert.equal(await rows.count(), 2);
-      assert.deepEqual(await host.locator("tbody time").allTextContents(), ["2020-02-29", "2020-02-29"]);
+      assert.deepEqual(await host.locator("tbody time").allTextContents(), ["Feb 2020", "Feb 2020"]);
       assert.deepEqual(
         await rows
           .first()
@@ -107,10 +107,10 @@ for (const width of [390, 1280])
       await apply();
       assert.match(await host.getByRole("alert")[renderedText](), /on or before/);
       assert.equal(await rows.count(), 1);
-      assert.equal(await host.locator("tbody time").first().textContent(), "2020-02-29");
+      assert.equal(await host.locator("tbody time").first().getAttribute("datetime"), "2020-02-29");
       await refresh();
       await host.getByRole("table").waitFor();
-      assert.equal(await host.locator("tbody time").first().textContent(), "2020-02-29");
+      assert.equal(await host.locator("tbody time").first().getAttribute("datetime"), "2020-02-29");
       await from.fill("10000-02-29");
       await apply();
       assert.match(await host.getByRole("alert")[renderedText](), /real calendar dates/);
@@ -141,7 +141,7 @@ for (const width of [390, 1280])
       await from.fill("2020-03-01");
       await apply();
       assert.equal(await rows.count(), 3);
-      assert.deepEqual(await host.locator("tbody time").allTextContents(), ["2020-03-01", "2021-05-01", "2022-06-01"]);
+      assert.deepEqual(await host.locator("tbody time").allTextContents(), ["Mar 2020", "May 2021", "Jun 2022"]);
       await from.fill("");
       await through.fill("2020-02-28");
       await apply();

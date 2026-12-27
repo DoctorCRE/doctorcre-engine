@@ -79,7 +79,7 @@ for (const [state, board] of boards)
       if (state !== "loading") {
         await browser.locator("#chartType [data-pick]").first().click();
         await expect(browser.locator("#chartsClear")).toBeVisible();
-        await browser.locator("#chartOwners summary").click();
+        await expect(browser.locator("#chartOwners button").first()).toBeVisible();
         await browser.locator(".charts-fit summary").first().click();
         await expect(browser.locator(".charts-fit table")).toBeVisible();
         await settled(browser);
@@ -186,7 +186,7 @@ test("Charts Accounts fits with 20px to spare at 1024px", {
   for (const fit of fits) expect(fit.available - fit.required, JSON.stringify(fit)).toBeGreaterThanOrEqual(20);
 });
 
-test("Charts keeps every market reachable when the Market × Attention legend wraps", {
+test("Charts keeps every market reachable when the market legend wraps", {
   tags: ["regression", "spatial"],
   requires: ["browser"],
   retries: 0,
@@ -369,7 +369,7 @@ test("Charts reads top to bottom on a phone and a small touch screen", {
     await app.open(chartsPath);
     await expect(browser.locator("#chartPhase tbody tr").first()).toBeVisible();
     await browser.locator("#chartMarket [data-pick]").first().click();
-    await browser.locator("#chartOwners summary").click();
+    await expect(browser.locator("#chartOwners button").first()).toBeVisible();
     await browser.locator(".charts-fit summary").first().click();
     await expect(browser.locator(".charts-fit table")).toBeVisible();
     await browser.locator(".charts-fit td details summary").first().click();

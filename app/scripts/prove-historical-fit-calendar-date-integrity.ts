@@ -114,14 +114,20 @@ export async function calendarAssertions(page: Page, moduleURL: string) {
     await refresh();
     await unavailable();
   }
-  for (const date of ["2024-02-29", "2000-02-29", "0000-01-01", "0099-12-31", "9999-12-31"]) {
+  for (const [date, label] of [
+    ["2024-02-29", "Feb 2024"],
+    ["2000-02-29", "Feb 2000"],
+    ["0000-01-01", "Jan 0000"],
+    ["0099-12-31", "Dec 0099"],
+    ["9999-12-31", "Dec 9999"],
+  ] as const) {
     await page.evaluate((date) => {
       window.calendarProof.date = date;
     }, date);
     await refresh();
     await region.getByRole("table").waitFor();
     await region.getByText("Wins (1)", { exact: true }).click();
-    assert.equal(await region.locator("time")[renderedText](), date);
+    assert.equal(await region.locator("time")[renderedText](), label);
     assert.equal(await region.locator("time").getAttribute("datetime"), date);
     assert.equal(
       await region.getByRole("link").getAttribute("href"),

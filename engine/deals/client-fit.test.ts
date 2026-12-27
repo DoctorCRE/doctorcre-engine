@@ -154,7 +154,7 @@ const profile = (
 	won_deals: 1,
 	clients: 1,
 	evidence: [{ deal_id, closed_on, deal_name }],
-	hypothesis: "Historical fit, not a prediction or qualification rule.",
+	hypothesis: "Completed wins",
 });
 
 const clientFitAnswer = (profiles: ReturnType<typeof profile>[]) => ({

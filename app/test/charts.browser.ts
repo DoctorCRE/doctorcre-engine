@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import type { TestContext } from "node:test";
 // Charts in a real browser: what jsdom cannot judge — the phone layout, the
-// Details disclosure's motion and keyboard focus across a repaint.
+// keyboard focus across a repaint.
 import test from "node:test";
 import type { Locator, Page } from "playwright";
 import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.ts";
@@ -23,17 +23,15 @@ async function open(
   t: TestContext,
   {
     width = 1280,
-    motion = "no-preference",
     onBoardRead = () => {},
   }: {
     width?: number;
-    motion?: "no-preference" | "reduce";
     onBoardRead?: () => void;
   } = {},
 ) {
   const browser = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: motion });
+  const page = await browser.newPage({ viewport: { width, height: 900 } });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   // Reports lives at /, where a first visit opens the walkthrough; these tests read the page after it.
@@ -89,6 +87,16 @@ const shownColumns = (page: Page, table: string) =>
     };
   });
 
+test("Reports gives a refresh instruction if the page cannot start", async (t) => {
+  const page = await open(t);
+  await page.route("**/ui-fixture-client.generated.js", (route) => route.abort());
+  await page.goto("http://localhost/?view=charts");
+  assert.equal(
+    await renderedText(page.locator("#chartsState:visible")),
+    "Reports couldn't load. Refresh to try again.",
+  );
+});
+
 test("Reports keeps account name words together on a narrow desktop", async (t) => {
   const page = await open(t, { width: 1024 });
   const account = page.locator("#chartAccounts tbody th").first();
@@ -107,7 +115,7 @@ test("Reports keeps account name words together on a narrow desktop", async (t) 
 });
 
 for (const width of [390, 1440])
-  test(`Market × Attention keeps every deal and drills into the missing market at ${width}px`, async (t) => {
+  test(`The market grid keeps every deal and drills into the missing market at ${width}px`, async (t) => {
     let reads = 0;
     const page = await open(t, {
       width,
@@ -115,10 +123,10 @@ for (const width of [390, 1440])
         reads++;
       },
     });
-    const card = page.getByRole("region", { name: "Market × Attention" });
+    const card = page.getByRole("region", { name: "Markets that need attention" });
     const swatches = card.locator(".market-attention-grid [data-biv]");
-    const missing = card.getByRole("button", { name: /No market on file/ });
-    assert.match(await renderedText(card), /↑ Attention[\s\S]*More deals →/);
+    const missing = card.getByRole("button", { name: /No market/ });
+    assert.doesNotMatch(await renderedText(card), /↑|→/);
     assert.deepEqual(
       await swatches.evaluateAll((nodes) =>
         nodes.map((node) => (node instanceof HTMLElement ? node.dataset.biv : undefined)),
@@ -162,7 +170,7 @@ for (const width of [390, 1440])
     assert.equal(url.searchParams.get("pick"), "__none__");
     assert.equal(await missing.getAttribute("aria-pressed"), "true");
     assert.equal(await missing.evaluate((node) => node === document.activeElement), true);
-    assert.match(await renderedText(page.locator("#chartsSelection")), /34 of 74 records/);
+    assert.match(await renderedText(page.locator("#chartsSelection")), /34 of 74 deals/);
     await page.getByRole("button", { name: "Clear this slice" }).click();
     assert.equal(await missing.getAttribute("aria-pressed"), "false");
     assert.equal(reads, 1);
@@ -170,23 +178,14 @@ for (const width of [390, 1440])
 
 test("Charts on a phone keep every accounts and owner column under its own header", async (t) => {
   const page = await open(t, { width: 360 });
-  assert.match(await page.locator("#chartAccounts").ariaSnapshot(), /Details for Example Network 1/);
-  assert.match(await page.locator("#chartPhase").ariaSnapshot(), /caption:.*records/);
+  assert.doesNotMatch(await page.locator("#chartAccounts").ariaSnapshot(), /Details|Account reference/);
+  assert.match(await page.locator("#chartPhase").ariaSnapshot(), /caption:.*deals/);
   const accounts = await shownColumns(page, "#chartAccounts table");
-  assert.deepEqual(accounts.head, [
-    "Account",
-    "Open",
-    "Flagged",
-    "Overdue",
-    "Stale",
-    "Parked",
-    "Last review",
-    "Details",
-  ]);
+  assert.deepEqual(accounts.head, ["Account", "Open", "Flagged", "Overdue", "Stale", "Parked", "Last review"]);
   assert.equal(accounts.row, accounts.head.length);
-  await page.locator("#ownerDisclosure summary").click();
+  assert.equal(await page.locator("#chartOwners button").first().isVisible(), true);
   const owners = await shownColumns(page, "#chartOwners table");
-  assert.deepEqual(owners.head, ["Owner", "Records"]);
+  assert.deepEqual(owners.head, ["Owner", "Deals"]);
   assert.equal(owners.row, 2);
   const phase = await shownColumns(page, "#chartPhase table");
   assert.equal(phase.head.length, 2);
@@ -204,29 +203,6 @@ test("Charts on a phone keep every accounts and owner column under its own heade
     true,
   );
 });
-
-for (const motion of ["no-preference", "reduce"] satisfies ("no-preference" | "reduce")[])
-  test(`Charts account Details open on the shared motion (${motion})`, async (t) => {
-    const page = await open(t, { motion });
-    const details = page.locator("#chartAccounts details").first();
-    assert.equal(await details.evaluate((node) => (node instanceof HTMLDetailsElement ? node.open : undefined)), false);
-    await details.locator("summary").focus();
-    await page.keyboard.press("Enter");
-    assert.equal(await details.evaluate((node) => (node instanceof HTMLDetailsElement ? node.open : undefined)), true);
-    const style = await details.evaluate((node) => {
-      const content = node.querySelector("dl");
-      const summary = node.querySelector("summary");
-      if (!content || !summary) throw Error("Missing chart details content or summary");
-      return {
-        enter: getComputedStyle(content).animationName,
-        chevron: getComputedStyle(summary, "::after").transitionDuration,
-      };
-    });
-    // V2: the opened content just appears; only the chevron turns, and not under reduced motion.
-    assert.equal(style.enter, "none");
-    if (motion === "reduce") assert.equal(style.chevron, "0s");
-    else assert.notEqual(style.chevron, "0s");
-  });
 
 test("Charts keep keyboard focus on the slice control across its repaint", async (t) => {
   const page = await open(t);

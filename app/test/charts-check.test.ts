@@ -17,16 +17,6 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { JSDOM } from "jsdom";
 
-type ShellModule = { PREFERENCES_KEY: string };
-const shellModule: unknown = await import(import.meta.resolve("../src/ui/js/shell.ts"));
-// The legacy shell.js module has no types for these exports.
-const { PREFERENCES_KEY } = shellModule as ShellModule;
-
-type SearchModelModule = { SAVED_VIEWS_KEY: string };
-const searchModelModule: unknown = await import(import.meta.resolve("../src/ui/js/search-model.ts"));
-// The check types only the exports it exercises.
-const { SAVED_VIEWS_KEY } = searchModelModule as SearchModelModule;
-
 type LiveClientModule = {
   createLiveClient: (options: { fetchImpl: (path: string, init: { body: string }) => Promise<Response> }) => {
     getBoard: (options?: { workspace: string }) => Promise<Board>;
@@ -42,7 +32,6 @@ type ChartsModelModule = {
   bucketRows: (deals: Deal[], field: string) => ChartRow[];
   CHARTS_STATE_COPY: Record<string, { title: string; retry: boolean } | undefined>;
   CHARTS_STATES: readonly string[];
-  CHARTS_VIEW_KEY: string;
   chartsAddress: (address: Address) => string;
   chartsPhase: (input: Address & { status: string; payload: unknown }) => string;
   classifyBoardFailure: (error: unknown) => string;
@@ -64,13 +53,11 @@ type ChartsModelModule = {
   ownerRows: (deals: Deal[]) => ChartRow[];
   parseChartsAddress: (search: string | undefined) => Address & { present: boolean };
   phaseRows: (deals: Deal[]) => ChartRow[];
-  readChartsView: (storage: Pick<Storage, "getItem"> | null) => { ownerOpen: boolean };
   rowTotal: (rows: ChartRow[]) => number;
   selectionLabel: (group: string | null, pick: string | null) => string;
   touchCoverage: (deals: Deal[]) => { unknown: number; sentence: string };
   validBoardPayload: (payload: unknown) => boolean;
   waitingSummary: (deals: Deal[]) => { attentionLine: string; waitingLine: string };
-  writeChartsView: (storage: Pick<Storage, "setItem">, view: { ownerOpen: boolean }) => void;
 };
 const chartsModelModule: unknown = await import(import.meta.resolve("../src/ui/js/charts-model.ts"));
 // The legacy charts-model.js module has no types for these exports.
@@ -81,7 +68,6 @@ const {
   bucketRows,
   CHARTS_STATE_COPY,
   CHARTS_STATES,
-  CHARTS_VIEW_KEY,
   chartsAddress,
   chartsPhase,
   classifyBoardFailure,
@@ -95,13 +81,11 @@ const {
   ownerRows,
   parseChartsAddress,
   phaseRows,
-  readChartsView,
   rowTotal,
   selectionLabel,
   touchCoverage,
   validBoardPayload,
   waitingSummary,
-  writeChartsView,
 } = chartsModelExports;
 
 type Deal = { id?: string; [key: string]: unknown };
@@ -112,7 +96,7 @@ type Count = { id: string; value: number | null; text: string; known: boolean };
 type Address = { group?: string | null | undefined; pick?: string | null | undefined };
 type ChartClient = { getBoard: (options: { signal: AbortSignal }) => Promise<Board> };
 type ChartPage = {
-  mountCharts: (options: { client: ChartClient; storage: Storage | null }) => void;
+  mountCharts: (options: { client: ChartClient }) => void;
   read: (options?: { push?: boolean }) => Promise<void>;
   view: { status: string; payload: Board | null };
 };
@@ -156,7 +140,7 @@ test("market attention groups the same board, keeps the missing market, and tota
       ["Example Harbor", 6, 0, 0, "a3", false],
       ["Example Bay", 4, 1, 0.25, "b2", false],
       ["Example Hill", 1, 1, 1, "c1", false],
-      ["No market on file", 2, 1, 0.5, "c1", true],
+      ["No market", 2, 1, 0.5, "c1", true],
     ],
   );
   assert.equal(Object.keys(cells).length, 9);
@@ -417,7 +401,8 @@ test("B06-5 a missing date is counted as missing and never rendered as a zero or
   // went quiet, it said it does not know when it was last touched.
   const touch = touchCoverage(board.deals);
   assert.equal(touch.unknown, 60);
-  assert.match(touch.sentence, /unknown rather than stale/);
+  assert.equal(touch.sentence, "60 of 74 have no contact logged");
+  assert.equal(touchCoverage([{}]).sentence, "1 of 1 has no contact logged");
   assert.doesNotMatch(touch.sentence, /1970/);
 
   // Nothing in the slice ever falls a date back to zero or to now.
@@ -437,7 +422,7 @@ test("B06-5 a missing date is counted as missing and never rendered as a zero or
     ...deal,
     attention: i === 0 ? { reason: "A next step is late.", since: "2026-01-02" } : true,
   }));
-  assert.equal(waitingSummary(flaggedOnly).attentionLine, "1 of 74 need attention", "a stored flag is not attention");
+  assert.equal(waitingSummary(flaggedOnly).attentionLine, "1 of 74 needs attention", "a stored flag is not attention");
 });
 
 /* ------------------------------------------------------------------------ B06-6 */
@@ -488,7 +473,8 @@ test("B06-7 empty, no-match, refused and unavailable are four renderings, and on
   assert.equal(classifyBoardFailure(down), "unavailable");
   assert.equal(classifyBoardFailure(new Error("network")), "unavailable");
   assert.equal(required(CHARTS_STATE_COPY.unavailable).retry, true);
-  assert.equal(required(CHARTS_STATE_COPY.unavailable).title, "Charts temporarily unavailable");
+  for (const state of ["unavailable", "unreadable"])
+    assert.equal(required(CHARTS_STATE_COPY[state]).title, "Reports couldn't load. Refresh to try again.");
 
   // A payload whose shape this page cannot read paints nothing from it, and it
   // is never parked on a loading that cannot end (advisory A3).
@@ -596,30 +582,13 @@ test("B06-10 one read per paint: getBoard once, and no other verb at all", async
   for (const source of [pageJs, modelJs])
     assert.ok(!/idempotency_key|\bwrite\(/.test(source), "the Charts tab sends no write");
 
-  // The one device fact is its own key, and it is neither of the other two.
-  const written: [string, string][] = [];
-  const storage = { getItem: () => null, setItem: (key: string, value: string) => written.push([key, value]) };
-  writeChartsView(storage, { ownerOpen: true });
-  assert.deepEqual(written, [[CHARTS_VIEW_KEY, '{"ownerOpen":true}']]);
-  assert.equal(CHARTS_VIEW_KEY, "doctorcre.charts-view.v1");
-  assert.notEqual(CHARTS_VIEW_KEY, PREFERENCES_KEY);
-  assert.notEqual(CHARTS_VIEW_KEY, SAVED_VIEWS_KEY);
-  assert.equal(readChartsView(null).ownerOpen, false);
-  assert.equal(
-    readChartsView({
-      getItem: () => {
-        throw new Error("blocked");
-      },
-    }).ownerOpen,
-    false,
-  );
   // Owners are listed by name with the unassigned bucket last, never ranked.
   assert.deepEqual(
     ownerRows(board.deals).map((row) => [row.label, row.count]),
     [
-      ["dell", 35],
-      ["joe", 7],
-      ["unassigned", 32],
+      ["Dell", 35],
+      ["Joe", 7],
+      ["Unassigned", 32],
     ],
   );
 });
@@ -686,7 +655,7 @@ test("B06-12 Charts is a tab on the existing Home route", () => {
   const b06Css = css.slice(css.indexOf("/* V5-UX-B06 Charts tab"));
   assert.doesNotMatch(b06Css, /#[0-9a-fA-F]{3,8}\b|rgba?\(/, "the Charts block defines no colour of its own");
 
-  // Every dimension the address can name is one this page actually charts.
+  // Older segment links still restore their slice.
   assert.deepEqual([...DIMENSION_IDS], ["phase", "type", "segment", "market", "operating_state", "owner"]);
 });
 
@@ -755,6 +724,18 @@ test("B06-14 the Charts page paints from its one board read on mount, and Retry 
   assert.equal(reads(), 2);
 });
 
+test("Reports names the open deals without a default slice or segment chart", async (t) => {
+  const { document } = await chartDom(t);
+  assert.equal(document.title, "Reports · DoctorCRE");
+  assert.equal(document.querySelector("h1")?.textContent, "Reports");
+  assert.equal(document.querySelector(".skip")?.textContent, "Skip to reports");
+  assert.equal(document.querySelector("#chartsTitle")?.textContent, "Open deals");
+  const canvas = required(document.getElementById("chartsCanvas"));
+  assert.doesNotMatch(canvas.textContent, /No slice chosen|records|segment/i);
+  assert.equal(canvas.querySelector("#chartPhase .chart-total")?.textContent, "74 deals");
+  assert.equal(canvas.querySelector("#chartPhase thead th:nth-child(2)")?.textContent, "Deals");
+});
+
 test("a missing slice paints only its selection and clear control", async (t) => {
   const { document } = await chartDom(t, board, { search: "?charts=1&group=segment&pick=NoSuchSegment" });
   assert.equal(document.querySelector("#chartsCanvas .chart-card"), null);
@@ -795,7 +776,7 @@ async function chartDom(
       return typeof payload === "function" ? payload(reads) : payload;
     },
   };
-  charts.mountCharts({ client, storage: null });
+  charts.mountCharts({ client });
   await new Promise((resolve) => setImmediate(resolve));
   if (ready) assert.equal(charts.view.status, "ready");
   return { dom, document: dom.window.document, charts, client, reads: () => reads };
@@ -823,17 +804,65 @@ test("Deal type labels are readable and keep their filter keys", async (t) => {
   );
   required(picks[0]).click();
   assert.equal(new URL(dom.window.location.href).searchParams.get("pick"), "lease");
-  assert.match(document.getElementById("chartsSelection")?.textContent ?? "", /Deal type: Lease.*1 of 4 records/s);
+  assert.match(document.getElementById("chartsSelection")?.textContent ?? "", /Deal type: Lease.*1 of 4 deals/s);
 });
 
-test("Owner split opens to show the owners without internal jargon", async (t) => {
+test("Reports shows owner names directly and keeps the owner filter", async (t) => {
   const { document } = await chartDom(t, capture);
-  const disclosure = required(document.querySelector<HTMLDetailsElement>("#ownerDisclosure"));
-  assert.equal(disclosure.open, false);
-  required(disclosure.querySelector("summary")).click();
-  assert.equal(disclosure.open, true);
-  assert.ok(disclosure.querySelector("tbody tr"));
-  assert.doesNotMatch(document.getElementById("chartOwners")?.textContent ?? "", /there is no verb/i);
+  const owners = required(document.getElementById("chartOwners"));
+  assert.equal(owners.querySelector("details"), null);
+  const first = required(owners.querySelector("button"));
+  assert.equal(first.textContent, "Dell");
+  first.click();
+  assert.match(required(document.getElementById("chartsSelection")).textContent, /Owner: Dell/);
+});
+
+test("Reports shows readable states, parked reasons and contact coverage", async (t) => {
+  const { document } = await chartDom(t, {
+    deals: [
+      { id: "one", operating_state: "active" },
+      ...["client_paused", "other", "prospect_never_active", "waiting_for_reply"].map((parking_reason) => ({
+        id: parking_reason,
+        operating_state: "parked",
+        parking_reason,
+        name: "Example",
+      })),
+    ],
+    accounts: [],
+  });
+  assert.equal(document.querySelector("#chartWaitingTitle")?.textContent, "Active and parked");
+  const states = [...document.querySelectorAll("#chartWaiting button")];
+  assert.deepEqual(
+    states.map((button) => button.textContent),
+    ["Active", "Parked"],
+  );
+  assert.deepEqual(
+    [...document.querySelectorAll(".chart-parked li")].map((row) => row.querySelector(".caption")?.textContent),
+    ["Client paused", undefined, "Prospect never active", "Waiting for reply"],
+  );
+  assert.equal(document.querySelector("#chartCoverage .caption")?.textContent, "5 of 5 have no contact logged");
+});
+
+test("Markets combine missing values with the old placeholder and read counts aloud", async (t) => {
+  const { document } = await chartDom(t, {
+    deals: [
+      { id: "one", market: "Example Hill", attention: { reason: "Review due" } },
+      { id: "two", market: "Market unspecified in source" },
+      { id: "three", market: null },
+    ],
+    accounts: [],
+  });
+  assert.equal(parseChartsAddress("?group=market&pick=Market+unspecified+in+source").pick, NO_VALUE_KEY);
+  const market = required(document.getElementById("chartMarket"));
+  assert.equal(market.querySelector("h2")?.textContent, "Markets that need attention");
+  assert.doesNotMatch(market.textContent, /↑|→|Market unspecified/);
+  const picks = [...market.querySelectorAll("button")];
+  assert.deepEqual(
+    picks.map((pick) => pick.querySelector(".sr-only")?.textContent),
+    ["1 deal, 1 needs attention", "2 deals, 0 need attention"],
+  );
+  required(picks[1]).click();
+  assert.match(required(document.getElementById("chartsSelection")).textContent, /Market: No market.*2 of 3 deals/s);
 });
 
 for (const national of [false, true])
@@ -855,7 +884,7 @@ for (const national of [false, true])
       accounts: [],
     };
     const s = await chartDom(t, payload);
-    for (const group of DIMENSION_IDS) {
+    for (const group of DIMENSION_IDS.filter((id) => id !== "segment")) {
       required(s.document.querySelector<HTMLElement>(`[data-group="${group}"]`)).click();
       const link = s.document.querySelector("#chartsSelection a");
       // Deals can hold an owner filter and nothing else; every other slice says
@@ -906,22 +935,15 @@ test("audit 14 chart update time uses AM/PM", async (t) => {
   );
 });
 
-test("audit 14 account references are available only inside collapsed Details", async (t) => {
+test("Reports omits account references and their disclosure", async (t) => {
   const s = await chartDom(t);
   for (const account of capture.accounts) {
     const row = [...s.document.querySelectorAll("#chartAccounts tbody tr")].find(
       (row) => required(row.querySelector("th")).textContent === account.account_name,
     );
     assert.ok(row, "the account heading contains only its name");
-    const details = row.querySelector<HTMLDetailsElement>("details");
-    assert.equal(details?.open, false);
-    // Each row's summary is named for its account, not eight bare "Details".
-    assert.equal(required(details?.querySelector("summary")).textContent, `Details for ${account.account_name}`);
-    assert.equal(required(details.querySelector("summary .sr-only")).textContent, ` for ${account.account_name}`);
-    assert.ok(details.textContent.includes(account.account_client_ref));
-    assert.ok(!required(row.querySelector("th")).textContent.includes(account.account_client_ref));
-    details.open = true;
-    assert.equal(details.open, true, "Details is a functioning native disclosure");
+    assert.equal(row.querySelector("details"), null);
+    assert.ok(!row.textContent.includes(account.account_client_ref));
   }
 });
 
@@ -950,10 +972,9 @@ test("Charts failed reads replace the update time with Unavailable and Retry can
   assert.match(required(required(s.document.getElementById("chartsReadAt")).textContent), / (AM|PM)$/);
 });
 
-test("Charts background refresh keeps the board, its time and open Details on screen", async (t) => {
+test("Reports keeps the board, its time and the owner split during refresh", async (t) => {
   const s = await chartDom(t);
-  const details = () => s.document.querySelector<HTMLDetailsElement>("#chartAccounts details");
-  required(details()).open = true;
+  const owner = () => s.document.querySelector("#chartOwners button");
   const before = required(s.document.getElementById("chartsReadAt")).textContent;
   const { promise, resolve: answer } = Promise.withResolvers<Board>();
   s.client.getBoard = () => promise;
@@ -969,13 +990,13 @@ test("Charts background refresh keeps the board, its time and open Details on sc
     before,
     "the time still names the board on screen",
   );
-  assert.equal(required(details()).open, true);
+  assert.ok(owner());
   answer(board);
   await refresh;
   assert.equal(required(s.document.getElementById("chartsCanvas")).getAttribute("aria-busy"), "false");
-  assert.equal(required(details()).open, true, "an opened account stays open across the repaint");
+  assert.ok(owner());
   required(s.document.querySelector<HTMLElement>('[data-group="phase"]')).click();
-  assert.equal(required(details()).open, true, "and across a slice");
+  assert.ok(owner());
 });
 
 test("Charts back off a failed read before recovering automatically", async (t) => {

@@ -126,7 +126,6 @@
   #chartsSelection { grid-area: sel; }
   #chartPhase { grid-area: ph; }
   #chartType { grid-area: ty; }
-  #chartSegment { grid-area: se; }
   #chartMarket { grid-area: mk; }
   #chartWaiting { grid-area: wt; }
   #chartCoverage { grid-area: cv; }
@@ -134,7 +133,6 @@
   #chartAccounts .chart-scroll > table { width: calc(100% - var(--space-5)); min-width: 0; font-size: var(--font-size-small); }
   #chartAccounts .chart-table :is(th, td) { padding-inline-end: 2px; }
   #chartAccounts .chart-table thead th { font-weight: var(--font-weight-medium); }
-  #chartAccounts .chart-details summary { gap: var(--space-1); padding-inline-end: 0; }
   #chartOwners { grid-area: ow; }
   .charts-fit { grid-area: fit; }
   /* With no charts to draw, the state takes the charts' rows and Historical client fit keeps its own across the width. */
@@ -144,7 +142,7 @@
   .charts-surface:has(> #chartsState:not([hidden], [data-state="partial"])) > .charts-fit { grid-column: 1 / -1; }
   .charts-surface:has(> #chartsState:not([hidden], [data-state="partial"])) .chart-card[data-skeleton] { display: none; }
   /*
-   * A full-width surface: the snapshot bar beside the slice strip; the counts by phase, type and segment; the market
+   * A full-width surface: the snapshot bar beside the slice strip; the counts by phase and type; the market
    * grid with operating state and coverage; then accounts, the owner split and Historical client fit.
    */
   @container charts (min-width: 880px) {
@@ -153,13 +151,13 @@
       grid-template-rows: auto minmax(0, 7fr) minmax(0, 6fr) minmax(0, 4fr);
       grid-template-areas:
         "bar bar bar bar sel sel sel sel sel sel sel sel"
-        "ph ph ph ph ty ty ty ty se se se se"
+        "ph ph ph ph ph ph ty ty ty ty ty ty"
         "mk mk mk mk mk mk wt wt wt cv cv cv"
         "ac ac ac ac ac ow ow ow fit fit fit fit";
     }
     #chartsSelection { justify-content: flex-end; }
   }
-  /* Accounts needs a sixth track on the narrower 12-column surface to show Last review and Details. */
+  /* Accounts needs a sixth track on the narrower 12-column surface to show Last review. */
   @container charts (880px <= width < 1100px) {
     #chartAccounts { grid-column-end: 7; }
     #chartOwners { grid-column: 7 / 10; }
@@ -170,7 +168,7 @@
     .charts-surface {
       grid-template-columns: repeat(2, minmax(0, 1fr));
       grid-template-rows: auto auto repeat(4, minmax(0, 1fr)) minmax(0, 0.75fr);
-      grid-template-areas: "bar bar" "sel sel" "ph ty" "se mk" "wt cv" "ac ow" "fit fit";
+      grid-template-areas: "bar bar" "sel sel" "ph ty" "mk wt" "mk cv" "ac ow" "fit fit";
     }
   }
 
@@ -235,5 +233,4 @@
   .charts-surface { --charts-control: max(44px, var(--touch)); }
   .charts-surface :is(button, a, summary, input, select, [role="button"]) { min-height: var(--charts-control); }
   .charts-surface :is(a, summary):not(.chip) { display: inline-flex; align-items: center; }
-  .charts-surface .chart-details summary { display: flex; }
 }
