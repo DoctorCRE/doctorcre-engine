@@ -147,11 +147,6 @@ a.tab[aria-current="page"] { border-color: var(--hairline-strong); background: v
 .chart-card details summary { min-height: var(--touch); display: flex; align-items: center; gap: var(--space-2); cursor: pointer; }
 .chart-card details summary::after { content: ""; width: 6px; height: 6px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: translateY(-2px) rotate(45deg); transition: transform var(--duration-hover) var(--ease-out); }
 .chart-card details[open] > summary::after { transform: translateY(1px) rotate(225deg); }
-.chart-details summary { color: var(--fg-muted); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); }
-.chart-details[open] > summary { color: var(--fg); }
-.chart-details dl { margin: 0 0 var(--space-2); }
-.chart-details dt { color: var(--fg-muted); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); line-height: 1.4; }
-.chart-details dd { margin: 2px 0 0; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--font-size-small); }
 @media (prefers-reduced-motion: reduce) { .chart-card details summary::after { transition: none; } }
 :root[data-motion="reduced"] .chart-card details summary::after { transition: none; }
 

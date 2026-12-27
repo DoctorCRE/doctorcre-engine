@@ -33,7 +33,8 @@ export async function readClientFit(
 		coverage: "recorded_closed_won_only",
 		profiles: profiles.map((profile) => ({
 			...profile,
-			hypothesis: "Historical fit, not a prediction or qualification rule.",
+			// The preceding App requires a nonempty hypothesis during rollout.
+			hypothesis: "Completed wins",
 		})),
 	};
 }

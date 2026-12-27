@@ -14,7 +14,7 @@ type Profile = {
   won_deals: number;
   clients: number;
   evidence: { deal_id: string; closed_on: string }[];
-  hypothesis: string;
+  hypothesis?: string;
 };
 
 const board: { deals: Record<string, unknown>[] } = JSON.parse(
@@ -43,13 +43,12 @@ const snapshot = (): { schema_version: string; coverage: string; profiles: Profi
     },
     {
       vertical: null,
-      deal_type: "purchase",
+      deal_type: "additional_office",
       city: null,
       state: null,
       won_deals: 1,
       clients: 1,
       evidence: [{ deal_id: "00000000-0000-4000-8000-000000000003", closed_on: "2025-04-01" }],
-      hypothesis: "Historical fit, not a prediction or qualification rule.",
     },
   ],
 });
@@ -137,7 +136,20 @@ for (const width of [1280, 390])
         await dental.getByText("Demo City / TX", { exact: true }).getAttribute("data-label"),
         "Transaction city / State",
       );
-      assert.match(await region[renderedText](), /grouped by vertical, deal type, transaction city and state\./);
+      assert.doesNotMatch(
+        (await region.textContent()) ?? "",
+        /Loaded recorded|grouped by vertical|Closing date window applies|loaded historical groups match|Unrecorded \/ Unrecorded|additional_office/,
+      );
+      assert.equal(
+        await region.getByRole("option", { name: "Additional office" }).getAttribute("value"),
+        JSON.stringify("additional_office"),
+      );
+      assert.deepEqual((await region.locator("tbody tr").last().locator("td").allTextContents()).slice(0, 4), [
+        "Unrecorded",
+        "Additional office",
+        "—",
+        "1 deal",
+      ]);
       assert.match(await dental[renderedText](), /2 deals/);
       assert.match(await dental[renderedText](), /1 client/);
       assert.match(await region[renderedText](), /Unrecorded/);
@@ -147,12 +159,14 @@ for (const width of [1280, 390])
         3,
         "only the two server profile groups, regardless of open or lost board records",
       );
-      assert.match(await region[renderedText](), /Historical fit, not a prediction or qualification rule/);
+      assert.doesNotMatch((await region.textContent()) ?? "", /Historical fit, not a prediction or qualification rule/);
       await dental.locator("summary").click();
       assert.equal(await dental.getByRole("link").count(), 2);
       const evidence = dental.getByRole("link").first();
       assert.equal(await evidence.getAttribute("href"), "/deals?deal=00000000-0000-4000-8000-000000000001");
-      assert.match(await evidence[renderedText](), /2025-02-01/);
+      assert.match(await evidence[renderedText](), /Feb 2025/);
+      assert.equal(await evidence.locator("time").getAttribute("datetime"), "2025-02-01");
+      assert.equal(await evidence.getAttribute("title"), null);
       await evidence.click();
       assert.equal(new URL(page.url()).searchParams.get("deal"), "00000000-0000-4000-8000-000000000001");
       await page.goBack();

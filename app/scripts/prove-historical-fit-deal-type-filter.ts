@@ -90,7 +90,7 @@ export async function filterAssertions(page: Page, moduleURL: string) {
     .evaluateAll((options: HTMLOptionElement[]) => options.map((o) => ({ label: o.textContent, value: o.value })));
   assert.deepEqual(
     options.map((o) => o.label),
-    ["All deal types", ...recorded.full.profiles.map((r) => r.deal_type ?? "Unrecorded")],
+    ["All deal types", "Lease", "Unrecorded", "Unrecorded", "All", "Unfamiliar producer type"],
   );
   const [allOption, first, second] = options;
   assert.ok(allOption && first && second);
@@ -106,11 +106,11 @@ export async function filterAssertions(page: Page, moduleURL: string) {
     assert.ok(option);
     await selector.selectOption(option.value);
     assert.equal(await rows.count(), 1);
-    assert.match(await host.getByRole("status")[renderedText](), /1 of 5/);
+    assert.doesNotMatch(await host[renderedText](), /1 of 5/);
     assert.equal(await rows.locator("td").nth(0)[renderedText](), profile.vertical ?? "Unrecorded");
     await rows.locator("summary").click();
     assert.equal(await rows.locator("a").getAttribute("href"), expectedLinks[i]);
-    assert.match(await rows[renderedText](), /Historical fit, not a prediction or qualification rule/);
+    assert.doesNotMatch(await rows[renderedText](), /Historical fit, not a prediction or qualification rule/);
     assert.equal(await rows.locator("td").nth(3)[renderedText](), "1 deal");
     assert.equal(await rows.locator("td").nth(4)[renderedText](), "1 client");
   }
@@ -139,7 +139,7 @@ export async function filterAssertions(page: Page, moduleURL: string) {
   });
   await refresh();
   await host.getByText(/No completed wins match/).waitFor();
-  assert.match(await host.getByRole("status")[renderedText](), /0 of 0/);
+  assert.match(await host[renderedText](), /No completed wins match/);
   assert.equal(await rows.count(), 0);
   await page.evaluate(() => {
     const p = window.filterProof;

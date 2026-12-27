@@ -107,7 +107,7 @@ async function detail(deal: string) {
 	return body as Record<string, unknown>;
 }
 
-test("signed-in deal detail clears only the exact copied market placeholder and honors a later market edit", async () => {
+test("signed-in deal detail labels only the exact copied market placeholder and honors a later market edit", async () => {
 	const placeholder = await detail(placeholderDeal);
 	const unreviewed = await detail(unreviewedMarketDeal);
 	const edited = await detail(editedMarketDeal);
@@ -119,7 +119,7 @@ test("signed-in deal detail clears only the exact copied market placeholder and 
 			edited: edited.market,
 		},
 		{
-			placeholder: null,
+			placeholder: "No market",
 			unreviewed: "Market unspecified until reviewed",
 			edited: "Example East",
 		},

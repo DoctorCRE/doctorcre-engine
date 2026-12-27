@@ -130,4 +130,4 @@ Partner Cover exposes authorized shared responsibilities with their sources. Pri
 
 ## Reports
 
-Reports opens the charts formerly reached from Home. Existing `/?view=charts` links still work. The counts cover the open board by phase, deal type, segment, market, attention, operating state, coverage, accounts, and owner, plus historical client fit. Slice controls filter the data already loaded. On a phone, chart sections stack in reading order.
+Reports opens the charts formerly reached from Home. Existing `/?view=charts` links still work. The counts cover the open board by phase, deal type, market, attention, operating state, coverage, accounts, and owner, plus historical client fit. Slice controls filter the data already loaded. On a phone, chart sections stack in reading order.

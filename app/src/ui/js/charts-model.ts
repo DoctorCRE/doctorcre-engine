@@ -111,17 +111,13 @@ export type Dimension = Readonly<{
   noValue: string;
 }>;
 
-/**
- * The dimensions a row can be grouped and drilled by. `owner` is here because
- * the disclosure needs it; it is NOT one of the charts painted on load.
- */
 const DIMENSIONS: readonly Dimension[] = Object.freeze([
   Object.freeze({ id: "phase", label: "Phase", noValue: "Not placed on this board" }),
   Object.freeze({ id: "type", label: "Deal type", noValue: "No type on file" }),
   Object.freeze({ id: "segment", label: "Segment", noValue: "Not segmented" }),
-  Object.freeze({ id: "market", label: "Market", noValue: "No market on file" }),
-  Object.freeze({ id: "operating_state", label: "Waiting", noValue: "No operating state on file" }),
-  Object.freeze({ id: "owner", label: "Owner", noValue: "unassigned" }),
+  Object.freeze({ id: "market", label: "Market", noValue: "No market" }),
+  Object.freeze({ id: "operating_state", label: "Status", noValue: "No operating state on file" }),
+  Object.freeze({ id: "owner", label: "Owner", noValue: "Unassigned" }),
 ]);
 
 export const DIMENSION_IDS: readonly DimensionId[] = Object.freeze(DIMENSIONS.map((dimension) => dimension.id));
@@ -133,9 +129,23 @@ export function dimensionById(id: unknown): Dimension | null {
   return DIMENSIONS.find((dimension) => dimension.id === id) ?? null;
 }
 
+function words(key: string): string {
+  return key.charAt(0).toUpperCase() + key.slice(1).replaceAll("_", " ");
+}
+
+export function reportDealType(key: string): string {
+  return dealTypeLabel(key) ?? words(key);
+}
+
 function dimensionValueLabel(field: string, key: string): string {
-  if (field !== "type") return key;
-  return dealTypeLabel(key) ?? `${key.charAt(0).toUpperCase()}${key.slice(1).replaceAll("_", " ")}`;
+  if (field === "type") return reportDealType(key);
+  if (field === "owner" && Object.hasOwn(ACTOR_LABEL, key)) return ACTOR_LABEL[key] ?? key;
+  if (field === "operating_state") return words(key);
+  return key;
+}
+
+function dimensionValue(field: string, value: unknown) {
+  return field === "market" && value === "Market unspecified in source" ? null : value;
 }
 
 export type BucketRow = Readonly<{
@@ -161,7 +171,7 @@ export function bucketRows(deals: unknown, field: string): readonly BucketRow[] 
   let missing = 0;
   for (const deal of rows) {
     if (!isObject(deal)) continue;
-    const raw = deal[field];
+    const raw = dimensionValue(field, deal[field]);
     if (raw === null || raw === undefined || raw === "") {
       missing += 1;
       continue;
@@ -285,13 +295,14 @@ export function waitingSummary(deals: unknown) {
     states: bucketRows(rows, "operating_state"),
     attention,
     total: rows.length,
-    attentionLine: `${attention} of ${rows.length} need attention`,
+    attentionLine: `${attention} of ${rows.length} ${attention === 1 ? "needs" : "need"} attention`,
     parked: Object.freeze(
       parked.map((deal) =>
         Object.freeze({
           id: deal.id,
-          name: nonEmptyString(deal.name) ? deal.name : "unnamed record",
-          reason: nonEmptyString(deal.parking_reason) ? deal.parking_reason : "no reason on file",
+          name: nonEmptyString(deal.name) ? deal.name : "Unnamed deal",
+          reason:
+            nonEmptyString(deal.parking_reason) && deal.parking_reason !== "other" ? words(deal.parking_reason) : null,
         }),
       ),
     ),
@@ -322,11 +333,12 @@ export function nextDateCoverage(deals: unknown) {
 export function touchCoverage(deals: unknown) {
   const rows = Array.isArray(deals) ? deals : [];
   const known = rows.filter((deal) => isObject(deal) && nonEmptyString(deal.last_touch)).length;
+  const unknown = rows.length - known;
   return Object.freeze({
     known,
-    unknown: rows.length - known,
+    unknown,
     total: rows.length,
-    sentence: `${rows.length - known} of ${rows.length} have no last-touch time on file, which is unknown rather than stale`,
+    sentence: `${unknown} of ${rows.length} ${unknown === 1 ? "has" : "have"} no contact logged`,
   });
 }
 
@@ -343,7 +355,6 @@ export function accountRows(accounts: unknown) {
     rows.filter(isObject).map((account) =>
       Object.freeze({
         id: nonEmptyString(account.account_client_id) ? account.account_client_id : null,
-        ref: nonEmptyString(account.account_client_ref) ? account.account_client_ref : "",
         name: nonEmptyString(account.account_name) ? account.account_name : "unnamed account",
         owner: nonEmptyString(account.account_owner) ? account.account_owner : "unassigned",
         counts: Object.freeze([
@@ -359,15 +370,6 @@ export function accountRows(accounts: unknown) {
   );
 }
 
-/**
- * The owner split, behind the collapsed disclosure.
- *
- * Ordered BY NAME and never by count — a list ordered by count is a ranking,
- * and this slice's record says workload comparison is absent by default. The
- * unassigned bucket is last because it is the null bucket, not because it is
- * smallest. This is the one ordering decision in this module, and it is made
- * on the name.
- */
 function hasToSorted<T>(
   items: readonly T[],
 ): items is readonly T[] & { toSorted(compare: (a: T, b: T) => number): T[] } {
@@ -394,7 +396,7 @@ export function filterDeals<TDeal>(deals: readonly TDeal[] | unknown, group: unk
   return Object.freeze(
     rows.filter((deal) => {
       if (!isObject(deal)) return false;
-      const raw = group === "phase" ? (columnByValue(deal.phase)?.slug ?? null) : deal[group];
+      const raw = group === "phase" ? (columnByValue(deal.phase)?.slug ?? null) : dimensionValue(group, deal[group]);
       if (pick === NO_VALUE_KEY) return raw === null || raw === undefined || raw === "";
       return raw !== null && raw !== undefined && String(raw) === String(pick);
     }),
@@ -443,7 +445,8 @@ export function parseChartsAddress(search: unknown): Readonly<{
 }> {
   const parameters = new URLSearchParams(String(search || "").replace(/^\?/, ""));
   const group = parameters.get("group");
-  const pick = parameters.get("pick");
+  const value = parameters.get("pick");
+  const pick = group && value && dimensionValue(group, value) === null ? NO_VALUE_KEY : value;
   const known = isDimensionId(group);
   return Object.freeze({
     present: parameters.get("charts") === "1",
@@ -472,6 +475,8 @@ export function chartsAddress({
 
 /* ------------------------------------------------------------------ the states */
 
+const LOAD_ERROR = "Reports couldn't load. Refresh to try again.";
+
 export const CHARTS_STATE_COPY = Object.freeze({
   // eslint-disable-next-line no-restricted-syntax -- Chart state copy for loading only; 0 automatic attempts, and any retry requires a fresh user action.
   loading: Object.freeze({ title: "Loading…", copy: "", retry: false }),
@@ -484,11 +489,11 @@ export const CHARTS_STATE_COPY = Object.freeze({
   // eslint-disable-next-line no-restricted-syntax -- Chart state copy for no_match only; 0 automatic attempts, and any retry requires a fresh user action.
   no_match: Object.freeze({ title: "No matches", copy: "", retry: false }),
   // eslint-disable-next-line no-restricted-syntax -- Chart state copy for unreadable only; 0 automatic attempts, and any retry requires a fresh user action.
-  unreadable: Object.freeze({ title: "Charts temporarily unavailable", copy: "", retry: false }),
+  unreadable: Object.freeze({ title: LOAD_ERROR, copy: "", retry: false }),
   // eslint-disable-next-line no-restricted-syntax -- Chart state copy for refused only; 0 automatic attempts, and any retry requires a fresh user action.
   refused: Object.freeze({ title: "Sign-in required", copy: "", retry: false }),
   // eslint-disable-next-line no-restricted-syntax -- Chart state copy for unavailable only; 0 automatic attempts, and any retry requires a fresh user action.
-  unavailable: Object.freeze({ title: "Charts temporarily unavailable", copy: "", retry: true }),
+  unavailable: Object.freeze({ title: LOAD_ERROR, copy: "", retry: true }),
   // eslint-disable-next-line no-restricted-syntax -- Chart state copy for stale only; 0 automatic attempts, and any retry requires a fresh user action.
   stale: Object.freeze({ title: "Updating…", copy: "", retry: false }),
 });
@@ -549,49 +554,4 @@ export function chartsPhase({
   if (selectionLabel(group, pick) && filterDeals(payload.deals, group, pick).length === 0) return "no_match";
   if (payload.accounts.length === 0) return "partial";
   return "ready";
-}
-
-/* ------------------------------------------------------------ the device fact */
-
-/**
- * A DIFFERENT key from the workspace preferences and from the saved views: the
- * only thing stored is whether the owner disclosure was left open, and no verb
- * is sent because none exists that would store a partner preference.
- */
-export const CHARTS_VIEW_KEY = "doctorcre.charts-view.v1";
-
-export type ChartsViewStorage = Pick<Storage, "getItem" | "setItem">;
-
-export function readChartsView(storage: ChartsViewStorage | null | undefined): Readonly<{ ownerOpen: boolean }> {
-  if (!storage) return Object.freeze({ ownerOpen: false });
-  let raw: string | null = null;
-  try {
-    raw = storage.getItem(CHARTS_VIEW_KEY);
-  } catch {
-    return Object.freeze({ ownerOpen: false });
-  }
-  let parsed: unknown = null;
-  try {
-    parsed = JSON.parse(raw || "{}");
-  } catch {
-    return Object.freeze({ ownerOpen: false });
-  }
-  return Object.freeze({ ownerOpen: isObject(parsed) && parsed.ownerOpen === true });
-}
-
-export function writeChartsView(
-  storage: ChartsViewStorage | null | undefined,
-  view: { ownerOpen?: unknown } | null | undefined,
-): Readonly<{ ownerOpen: boolean }> {
-  const next = Object.freeze({ ownerOpen: view?.ownerOpen === true });
-  if (!storage) return next;
-  try {
-    storage.setItem(CHARTS_VIEW_KEY, JSON.stringify(next));
-  } catch (error) {
-    const name = isObject(error) && typeof error.name === "string" ? error.name : undefined;
-    if (name !== "SecurityError" && name !== "QuotaExceededError") {
-      console.warn("Could not save the Charts view", { name });
-    }
-  }
-  return next;
 }

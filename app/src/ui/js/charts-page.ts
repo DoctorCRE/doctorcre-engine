@@ -1,6 +1,7 @@
 import { mountIdealClientProfile } from "../ideal-client-profile.tsx";
 import { resolveDealroomBoot } from "./boot-mode.ts";
 import { mountCharts } from "./charts.ts";
+import { CHARTS_STATE_COPY } from "./charts-model.ts";
 import { createLeadBoardClient } from "./leads-client.ts";
 import { createLiveClient } from "./live-client.ts";
 
@@ -28,10 +29,9 @@ async function boot(): Promise<void> {
   }
 }
 
-boot().catch((error: unknown) => {
+boot().catch(() => {
   const state = document.getElementById("chartsState");
   if (!state) return;
   state.hidden = false;
-  const message = error instanceof Error ? error.message : String(error);
-  state.textContent = `Charts could not open: ${message}`;
+  state.textContent = CHARTS_STATE_COPY.unavailable.title;
 });
