@@ -150,7 +150,7 @@
 .cal-day[aria-selected="true"] .cal-day-num:not([data-today="true"]) { justify-items: center; box-shadow: inset 0 0 0 1.5px var(--fg-2); }
 .cal-day-num[data-today="true"] { background-color: var(--accent-mark); color: var(--on-accent); font-weight: var(--font-weight-strong); }
 .cal-day[aria-selected="true"] .cal-day-num[data-today="true"] { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent-mark) 35%, var(--cal-chosen)); }
-.cal-day[data-out-month="true"] .cal-day-num { color: var(--cal-out-month-ink); font-weight: var(--font-weight-regular); }
+.cal-day[data-out-month="true"] .cal-day-num:not([data-today="true"]) { color: var(--cal-out-month-ink); font-weight: var(--font-weight-regular); }
 .cal-chips { display: flex; flex-direction: column; gap: calc(var(--space-1) / 2); min-inline-size: 0; }
 
 /* A chip spends its width on the title: a tight mark, a short time and almost no inset. */
@@ -436,7 +436,7 @@
     #calViewSwitch .v2-segment { padding-inline: var(--space-1); }
   }
   .calendar-page #appToolsSlot .cal-stepper { gap: 0; }
-  .cal-state { position: static; padding: var(--space-4); }
+  .cal-board:not(:has(> :is(#calGrid, #calAgenda):not([hidden]))) > .cal-state { position: static; padding: var(--space-4); }
   .cal-layout { display: block; }
   .cal-layout:has(.cal-grid[data-view="week"]:not([hidden])) { display: grid; }
   .cal-grid { display: block; padding: 0 var(--space-2); }
@@ -458,8 +458,9 @@
   .cal-grid[data-view="month"] .cal-chips { flex-direction: row; justify-content: center; gap: 3px; min-block-size: 6px; }
   .cal-grid[data-view="month"] .cal-chip { display: inline-flex; align-items: center; justify-content: center; inline-size: 6px; block-size: 6px; min-block-size: 0; padding: 0; background-color: transparent; box-shadow: none; outline: none; }
   .cal-grid[data-view="month"] .cal-chip:nth-child(n+4) { display: none; }
-  .cal-grid[data-view="month"] .cal-day-num { justify-items: center; min-inline-size: 24px; block-size: 24px; font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
-  .cal-grid[data-view="month"] .cal-day[data-out-month="true"] .cal-day-num { color: var(--fg-3); font-weight: var(--font-weight-regular); }
+  .cal-grid[data-view="month"] .cal-day-num { justify-items: center; min-inline-size: 24px; block-size: 24px; font-size: var(--font-size-small); }
+  .cal-grid[data-view="month"] .cal-day-num:not([data-today="true"]) { font-weight: var(--font-weight-medium); }
+  .cal-grid[data-view="month"] .cal-day[data-out-month="true"] .cal-day-num:not([data-today="true"]) { color: var(--fg-3); font-weight: var(--font-weight-regular); }
   .cal-week-schedule { min-inline-size: min-content; grid-template-columns: 56px repeat(7, minmax(224px, 1fr)); }
   .cal-week-time { min-block-size: calc(var(--week-hours) * 4 * var(--line-height-small)); }
   .cal-week-event .cal-chip-label { white-space: normal; overflow-wrap: anywhere; }
@@ -468,6 +469,24 @@
   .cal-entry-for a { display: inline-flex; align-items: center; min-block-size: 44px; }
   .cal-strip { padding-inline: var(--space-2); }
   .cal-agenda { overflow: visible; padding-inline: 0; }
+  .cal-board:has(> .cal-strip:not([hidden]) ~ .cal-agenda:not([hidden])) {
+    --cal-agenda-heading-height: calc(var(--space-3) + var(--line-height-small) + var(--space-1));
+    display: grid;
+    grid-template: "notices" "strip" "agenda" / minmax(0, 1fr);
+    > .cal-notices { grid-area: notices; }
+    > .cal-strip { grid-area: strip; }
+    > .cal-agenda { grid-area: agenda; }
+    > .cal-state {
+      grid-area: agenda;
+      inset: calc(var(--cal-agenda-heading-height) + var(--space-1)) 0 auto;
+      z-index: 2;
+    }
+    /* The chosen day can be empty during the read, leaving two headings back to back. */
+    &:has(> .cal-agenda > .cal-agenda-group:first-child > .cal-agenda-day:only-child):has(> .cal-agenda > .cal-agenda-group + .cal-agenda-group) > .cal-state {
+      inset-block-start: calc(2 * var(--cal-agenda-heading-height) + var(--space-2));
+    }
+    > .cal-state p { display: inline-block; margin: 0; padding-inline: var(--space-1); background-color: var(--bg-sheet); }
+  }
   .cal-agenda-row.v2-row { grid-template-columns: 72px minmax(0, 1fr); align-items: baseline; column-gap: var(--space-2); padding-inline: var(--space-4); }
   .cal-agenda-main .v2-row-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: break-word; text-wrap: balance; }
   .cal-agenda-time { font-size: var(--font-size-small); line-height: inherit; font-variant-numeric: tabular-nums; }
