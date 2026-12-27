@@ -469,6 +469,24 @@
   .cal-entry-for a { display: inline-flex; align-items: center; min-block-size: 44px; }
   .cal-strip { padding-inline: var(--space-2); }
   .cal-agenda { overflow: visible; padding-inline: 0; }
+  .cal-board:has(> .cal-strip:not([hidden]) ~ .cal-agenda:not([hidden])) {
+    --cal-agenda-heading-height: calc(var(--space-3) + var(--line-height-small) + var(--space-1));
+    display: grid;
+    grid-template: "notices" "strip" "agenda" / minmax(0, 1fr);
+    > .cal-notices { grid-area: notices; }
+    > .cal-strip { grid-area: strip; }
+    > .cal-agenda { grid-area: agenda; }
+    > .cal-state {
+      grid-area: agenda;
+      inset: calc(var(--cal-agenda-heading-height) + var(--space-1)) 0 auto;
+      z-index: 2;
+    }
+    /* The chosen day can be empty during the read, leaving two headings back to back. */
+    &:has(> .cal-agenda > .cal-agenda-group:first-child > .cal-agenda-day:only-child):has(> .cal-agenda > .cal-agenda-group + .cal-agenda-group) > .cal-state {
+      inset-block-start: calc(2 * var(--cal-agenda-heading-height) + var(--space-2));
+    }
+    > .cal-state p { display: inline-block; margin: 0; padding-inline: var(--space-1); background-color: var(--bg-sheet); }
+  }
   .cal-agenda-row.v2-row { grid-template-columns: 72px minmax(0, 1fr); align-items: baseline; column-gap: var(--space-2); padding-inline: var(--space-4); }
   .cal-agenda-main .v2-row-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: break-word; text-wrap: balance; }
   .cal-agenda-time { font-size: var(--font-size-small); line-height: inherit; font-variant-numeric: tabular-nums; }

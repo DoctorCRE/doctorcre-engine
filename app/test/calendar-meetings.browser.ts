@@ -694,20 +694,75 @@ test("Calendar keeps adjacent today legible and touch views steady", async (t) =
     await t.test(`pending meetings at ${viewport.width}px`, async (t) => {
       const page = await browser.newPage({ viewport, hasTouch: true, reducedMotion: "reduce" });
       t.after(() => page.close());
-      let pending: Promise<void> | undefined;
-      await routeApp(page, server.origin, [], async () => {
-        await pending;
-        return meetings;
-      });
+      await page.clock.setFixedTime(new Date("2026-12-27T15:00:00Z"));
+      const initialRead = Promise.withResolvers<void>();
+      let pending = initialRead.promise;
+      await routeApp(
+        page,
+        server.origin,
+        [],
+        async () => {
+          await pending;
+          return meetings;
+        },
+        () => ({
+          ...dates,
+          critical_dates: dates.critical_dates.slice(0, 1).map((date) => ({
+            ...date,
+            due_on: "2027-01-13",
+          })),
+        }),
+      );
       await seed(page);
-      await page.goto(`${app}/calendar?view=list&d=2026-12-27`);
       const state = page.locator("#calState");
-      await expect(page.locator("#calAgenda .cal-agenda-day").first()).toBeVisible();
+      const headings = page.locator("#calAgenda .cal-agenda-day");
+      const checkListMessage = async () => {
+        await expect(headings.first()).toBeVisible();
+        await expect(page.locator(".app-phone-navigation")).toBeVisible();
+        await expect(state).toBeVisible();
+        await expect(state).toHaveText("Reading Calendar…");
+        return state.locator("p").evaluate((message) => {
+          const text = document.createRange();
+          text.selectNodeContents(message);
+          const box = text.getBoundingClientRect();
+          const navigation = document.querySelector(".app-phone-navigation")?.getBoundingClientRect();
+          const clearOfHeadings = Array.from(document.querySelectorAll("#calAgenda .cal-agenda-day")).every(
+            (heading) => {
+              const bounds = heading.getBoundingClientRect();
+              return box.bottom <= bounds.top || box.top >= bounds.bottom;
+            },
+          );
+          // Probe painting without making the status intercept touches in the app.
+          message.style.pointerEvents = "auto";
+          try {
+            const y = box.top + box.height / 2;
+            return {
+              hits: [box.left + 1, box.left + box.width / 2, box.right - 1].filter(
+                (x) => document.elementFromPoint(x, y) === message,
+              ).length,
+              clearOfHeadings,
+              aboveBottomBar: box.bottom <= (navigation?.top ?? innerHeight),
+            };
+          } finally {
+            message.style.pointerEvents = "";
+          }
+        });
+      };
+      let firstOpen: Awaited<ReturnType<typeof checkListMessage>>;
+      try {
+        await page.goto(`${app}/calendar?view=list&d=2026-12-27`);
+        await expect(headings.first()).toContainText("Today");
+        firstOpen = await checkListMessage();
+      } finally {
+        initialRead.resolve();
+      }
       await expect(state).toBeHidden();
       const top = async (selector: string) =>
         page.locator(selector).evaluate((node) => node.getBoundingClientRect().top + scrollY);
       const jumps: { action: string; surface: string; pixels: number }[] = [];
+      const weekSteps: Awaited<ReturnType<typeof checkListMessage>>[] = [];
       for (const [action, surfaces] of [
+        ["Next week", ["#calStrip", "#calAgenda"]],
         ["Next week", ["#calStrip", "#calAgenda"]],
         ["Month", ["#calGrid", "#calAgenda"]],
         ["Next month", ["#calGrid", "#calAgenda"]],
@@ -721,6 +776,7 @@ test("Calendar keeps adjacent today legible and touch views steady", async (t) =
           await page.getByRole("button", { name: action, exact: true }).click();
           await expect(state).toBeVisible();
           await expect(state).toHaveText("Reading Calendar…");
+          if (surfaces[0] === "#calStrip") weekSteps.push(await checkListMessage());
           loadingTop = await Promise.all(surfaces.map(async (surface) => ({ surface, y: await top(surface) })));
         } finally {
           read.resolve();
@@ -732,6 +788,8 @@ test("Calendar keeps adjacent today legible and touch views steady", async (t) =
         }
       }
       assert.deepEqual(jumps, [], "No Calendar surface moves while loading");
+      const visible = { hits: 3, clearOfHeadings: true, aboveBottomBar: true };
+      assert.deepEqual({ firstOpen, weekSteps }, { firstOpen: visible, weekSteps: [visible, visible] });
     });
 
     await t.test(`full-board messages at ${viewport.width}px`, async (t) => {
