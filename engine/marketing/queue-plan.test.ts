@@ -4,8 +4,9 @@ import { after, before, test } from "node:test";
 import { marketingPlan } from "../../shared/marketing-plan.ts";
 import { intake } from "../post-intake.ts";
 import { doorTest } from "../test-door.ts";
+import { countDriverCalls } from "../test-driver-calls.ts";
 
-const { db, setup, cleanup, request, save, writerUrl } = doorTest();
+const { db, setup, cleanup, request, save, readerUrl, writerUrl } = doorTest();
 const id = (n: number) =>
 	`31980000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 let week: string;
@@ -14,6 +15,7 @@ const renewal = "Which dates matter in a lease renewal?";
 const purchase = "What belongs in an own-versus-lease comparison?";
 const siting = "How can a practice track a permit filing?";
 const expired = "Expired asking rent";
+const expiring = "Year-end example leasing terms";
 const privateDeal = "Private deal concessions";
 const story = "A real client's move";
 const radar = "Public site plan filed for an example clinic";
@@ -132,6 +134,7 @@ before(async () => {
 			pending: true,
 		});
 		await addEvidence(27, resting, "lease_terms");
+		await addEvidence(19, expiring, "lease_terms", { expiry: 7 });
 		await db.query(`
 		insert into idea (id, angle, hook, pillar, is_exploration)
 		values ('${id(30)}', 'A prior framing for the same evidence', 'Example old hook', 'Lease terms', true);
@@ -161,8 +164,8 @@ const read = (user = "joe", voice?: string, requestedWeek = week) =>
 		{ method: "GET" },
 	);
 
-async function plan(user?: string) {
-	const response = await read(user);
+async function plan(user?: string, requestedWeek?: string) {
+	const response = await read(user, undefined, requestedWeek);
 	assert.equal(response.status, 200);
 	return marketingPlan.parse(await response.json());
 }
@@ -173,6 +176,11 @@ test("weekly planning withholds rumors, expired pricing and private deal details
 	for (const title of [rumor, expired, privateDeal])
 		assert.ok(!output.includes(title), title);
 	assert.ok(output.includes(radar));
+});
+
+test("weekly planning withholds evidence that expires before the week ends", async () => {
+	assert.ok(JSON.stringify(await plan()).includes(expiring));
+	assert.ok(!JSON.stringify(await plan("joe", planWeek(7))).includes(expiring));
 });
 
 test("an unapproved company voice cannot draft a weekly plan", async () => {
@@ -222,6 +230,38 @@ test("the week has review drafts by audience with claims, offers and source evid
 	assert.equal(drafts[2]?.offer.label, "Read the source");
 	const after = await db.query("select count(*)::int as posts from post");
 	assert.deepEqual(after.rows, before.rows);
+});
+
+test("weekly drafts share one identifier scan as the stored names grow", async (t) => {
+	const baseline = await countDriverCalls(t, readerUrl, () => plan());
+	assert.deepEqual(
+		baseline.result.drafts.map(({ format }) => format),
+		["post", "speaking_outreach", "reader_brief"],
+	);
+	await db.query("select set_config('engine.user_id', $1, false)", [id(1)]);
+	const { rows: added } = await db.query<{ id: string }>(`
+		insert into party (kind, name)
+		select 'company', 'Example identifier ' || n from generate_series(1, 128) n
+		union all select 'company', 'Example Clinic'
+		returning id
+	`);
+	try {
+		const scaled = await countDriverCalls(t, readerUrl, () => plan());
+		assert.deepEqual(scaled.result, {
+			...baseline.result,
+			drafts: baseline.result.drafts.slice(0, 2),
+		});
+		assert.equal(scaled.calls, baseline.calls);
+		assert.ok(
+			scaled.calls <= 10,
+			`Expected at most 10 driver calls, got ${scaled.calls}`,
+		);
+	} finally {
+		await db.query("delete from party where id = any($1::uuid[])", [
+			added.map(({ id }) => id),
+		]);
+		await db.query("reset engine.user_id");
+	}
 });
 
 const planPath = "marketing/queue/plan";
