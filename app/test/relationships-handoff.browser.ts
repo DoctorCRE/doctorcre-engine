@@ -789,6 +789,7 @@ for (const width of [1440, 728, 390])
     test(`a lead shows its best way in at ${width}px in ${theme}`, async (t) => {
       const page = await browserPage(t, { width, theme });
       let route: LeadRouteSummary | null = throughAvery;
+      let reason = "Review the next follow-up.";
       await page.route("**/api/engine/**", (r) => {
         const { pathname } = new URL(r.request().url());
         if (pathname.endsWith(`/lead-management/profile/${lead.id}`)) return r.fulfill({ json: lead });
@@ -796,7 +797,7 @@ for (const width of [1440, 728, 390])
           view: "intro",
           subject: { kind: "party", id: lead.id, context: "lead" },
           headline: "Joe holds this lead",
-          reason: "Review the next follow-up.",
+          reason,
           limit: null,
           facts: [],
           actions: [],
@@ -827,8 +828,14 @@ for (const width of [1440, 728, 390])
       await page.reload();
       await expect(panel.getByText("Joe already talks with them · 1 way in", { exact: true })).toBeVisible();
       route = null;
+      reason = "Call the office about the renewal.";
       await page.reload();
-      await expect(prompt).toBeVisible();
+      await expect(panel.getByText(reason, { exact: true })).toBeVisible();
+      await expect(prompt).toHaveCount(1);
+      reason = "Who advises this practice?";
+      await page.reload();
+      await expect(panel.getByRole("heading", { name: "Relationships" })).toBeVisible();
+      await expect(prompt).toHaveCount(1);
       await expect(panel.getByText("Joe holds the relationship", { exact: true })).toBeVisible();
       assert.equal(await narrow(), true);
     });

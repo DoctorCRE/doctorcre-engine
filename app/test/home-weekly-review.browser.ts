@@ -892,6 +892,44 @@ describe("test/home-weekly-review.browser.ts", () => {
     });
   }
 
+  test("Weekly opportunities stacks its replies on a phone", async (t) => {
+    const { page, open, state } = await dashboard(t, 390, "light", "America/Chicago");
+    await page.setViewportSize({ width: 390, height: 844 });
+    state.items = [];
+    const names = ["Harbor Light", "Bayou Eye", "Example Center for Pediatric and Adolescent Dentistry"];
+    await page.route("**/api/engine/opportunities/week*", (route) =>
+      route.fulfill({
+        json: {
+          contract: "opportunity-week.v1",
+          week_of: week,
+          practices: [],
+          check_ins: [],
+          follow_ups: [],
+          prepared: [],
+          replies: names.map((name, n) => ({ id: id(161 + n), name, href: `/leads/${id(161 + n)}`, on: "2026-12-14" })),
+          unavailable: [],
+        } satisfies OpportunityWeek,
+      }),
+    );
+    await open("/?mode=live");
+    await page.locator(".home-move-row").filter({ hasText: "Weekly opportunities" }).click();
+    const weekly = page.getByRole("dialog", { name: "Weekly opportunities", exact: true });
+    const replies = weekly.getByRole("link", { name: / · 2026-12-14$/ });
+    await expect(replies).toHaveCount(names.length);
+    await animationsSettled(page);
+    const boxes = await replies.evaluateAll((links) =>
+      links.map((link) => {
+        const { top, bottom, left, right } = link.getBoundingClientRect();
+        return { top, bottom, left, right };
+      }),
+    );
+    for (const [n, box] of boxes.entries()) {
+      assert.ok(box.left >= 0 && box.right <= 390, `reply ${n + 1} stays on the screen`);
+      const above = boxes[n - 1];
+      if (above) assert.ok(box.top - above.bottom >= 8, `replies ${n} and ${n + 1} are ${box.top - above.bottom}px apart`);
+    }
+  });
+
   test("Weekly opportunities Follow up opens a non-primary group member on desktop and phone", async (t) => {
     for (const width of [1440, 390] as const) {
       const phone = width < 760;

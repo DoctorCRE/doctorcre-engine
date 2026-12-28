@@ -63,8 +63,10 @@ function SeatLinks({ subject, seats }: { subject: Subject; seats: SeatRow[] }) {
   );
 }
 
-function LeadRoute({ route }: { route: LeadRouteSummary | null }) {
-  if (!route) return <p className="relationships-record-route">Who advises this practice?</p>;
+const adviserPrompt = "Who advises this practice?";
+
+function LeadRoute({ route, reason }: { route: LeadRouteSummary | null; reason: string }) {
+  if (!route) return reason === adviserPrompt ? null : <p className="relationships-record-route">{adviserPrompt}</p>;
   const { sentence, limit, connector, partner, routes } = route;
   return (
     <div className="relationships-record-route">
@@ -183,7 +185,7 @@ function RecordDetails({
       {answer.reason && <p>{answer.reason}</p>}
       {answer.limit && <p>{answer.limit}</p>}
       {body.context === "lead" && <p>{body.holder ? `${partners[body.holder]} holds the relationship` : "No owner"}</p>}
-      {body.context === "lead" && <LeadRoute route={body.route} />}
+      {body.context === "lead" && <LeadRoute route={body.route} reason={answer.reason} />}
       {body.context !== "deal" && <ContactLine contact={body.contact} fact={contactFact?.text} />}
       {facts.length > 0 && (
         <ul className="relationships-record-facts">
