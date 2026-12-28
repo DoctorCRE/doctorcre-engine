@@ -178,7 +178,7 @@ for (const [contact, prose, name] of [
 ] as const)
 	test(`a report contact printed as ${contact} is saved as ${name}`, async () => {
 		const [status, { party_id }] = await take(
-			await storeReport(contact, `${name} ORDER LLC`.toUpperCase(), prose),
+			await storeReport(contact, "NAMED LLC", prose),
 		);
 		assert.equal(status, 201);
 		assert.deepEqual(
@@ -215,6 +215,12 @@ test("a report waits when an unreviewed prospect has the same name, then links t
 			{ party_id, activity_id, created_lead: false },
 		]);
 	assert.deepEqual(await candidateState(candidate), linked);
+
+	const elsewhere = await storeReport("SAMPLE QUINN R · —", "OTHER LLC");
+	const [taken, { candidates }] = await take(elsewhere, {
+		candidate_id: candidate,
+	});
+	assert.deepEqual([taken, candidates], [409, []]);
 	assert.equal((await leadsNamed("Quinn R. Sample")).length, 1);
 });
 
