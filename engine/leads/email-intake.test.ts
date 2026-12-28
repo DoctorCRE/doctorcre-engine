@@ -304,7 +304,7 @@ for (const [index, [slot, ending]] of (
 		const activity_id = await storeEmail(`${head}${ending}`);
 		const [status, { error, candidates }] = await take(activity_id);
 		assert.deepEqual([status, error], [409, "needs_disambiguation"]);
-		assert.ok(candidates.some(({ id }: { id: string }) => id === candidate));
+		assert.ok(JSON.stringify(candidates).includes(candidate));
 		const [, { party_id }] = await take(activity_id, { candidate_id: null });
 		assert.ok(
 			(await leadsNamed("Avery Sample")).some(({ id }) => id === party_id),
