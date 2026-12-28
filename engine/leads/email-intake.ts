@@ -935,7 +935,7 @@ async function settleCandidate(
 		select id, name, city, state from candidate
 		where ${withoutInitials(sql.ref("name"))} = ${withoutInitials(sql`${name}::text`)}
 			and (status = 'unreviewed' or promoted_party_id = ${party_id})
-		order by id for update
+		order by id limit 20 for update
 	`.execute(tx);
 	const chosen = candidates.find(
 		({ id }) => id === candidate_id?.toLowerCase(),
