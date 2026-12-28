@@ -153,7 +153,7 @@ export function WeeklyReview({
           )}
         </section>
         {(unavailable.includes("prepared") || prepared.length > 0) && (
-          <section>
+          <section className="home-weekly-offers">
             <h3>Offers ready</h3>
             {unavailable.includes("prepared") ? (
               <p role="alert">Prepared work is unavailable.</p>

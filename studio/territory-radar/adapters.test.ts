@@ -647,6 +647,42 @@ test("Agenda hygiene drops code clauses and empty headings and keeps venues and 
 	);
 });
 
+test("a resolution heading yields the full request without the next resolution", () => {
+	const lines = agendaSignals({
+		parent: {
+			external_id: "council",
+			title: "Example council agenda",
+			source_url: "https://records.example.test/council.pdf",
+		},
+		text: `8. CONSENT RESOLUTIONS BEING INTRODUCED
+
+    12-345 Recommend approval for a Lounge Retail
+    Liquor - Class II (package) License to Example Market,
+    123 Example Road (sponsored by the mayor).
+
+    12-346 Approve a grant.
+9. RESOLUTIONS BEING INTRODUCED
+
+    20-993 Authorize lease agreement with Example
+    Medical Supply for a copier.
+10. Adjournment`,
+	});
+	assert.deepEqual(
+		lines.map(({ external_id, title, summary }) => [
+			external_id,
+			title,
+			summary,
+		]),
+		[
+			[
+				"council#8",
+				"Recommend approval for a Lounge Retail Liquor - Class II (package) License to Example Market, 123 Example Road",
+				"12-345 Recommend approval for a Lounge Retail Liquor - Class II (package) License to Example Market, 123 Example Road (sponsored by the mayor).",
+			],
+		],
+	);
+});
+
 test("Agenda packets emit numbered development lines and stop at both run PDF limits", async () => {
 	const parent: RadarSignal = {
 		external_id: "1001:52",
@@ -1209,6 +1245,37 @@ test("SHPDA follows application indexes without queuing rules or administrative 
 	assert.deepEqual(
 		result.signals.map((s) => new URL(s.source_url).pathname.split("/").at(-1)),
 		["emergency.pdf", "application.pdf"],
+	);
+});
+
+test("SHPDA keeps each filing's own actions up to the next agenda heading", () => {
+	const cases = agendaSignals({
+		parent: {
+			external_id: "board",
+			title: "Example board",
+			category: "medical",
+			source_url: "http://example.test/board.pdf",
+		},
+		text: `A. AL2099-401 County: Mobile, Example Care: Proposes to add two beds.
+   The applicant withdrew its contested case.
+B. AL2099-402 County: Houston, Example Health: Proposes to relocate.
+   Project modification request filed yesterday.
+C. Project Modification:
+   AL2099-403 County: Baldwin
+   Project Description: Build an imaging center. Opposition: None
+   For Informational Purposes Only:
+   The next project was approved. No exceptions were filed.
+   Contested Case:
+   AL2099-404 County: Houston, Example Clinic: Proposes to renovate Building A.`,
+	});
+	assert.deepEqual(
+		cases.map((item) => item.summary),
+		[
+			"Proposes to add two beds. The applicant withdrew its contested case.",
+			"Proposes to relocate. Project modification request filed yesterday.",
+			"Build an imaging center. Opposition: None",
+			"Proposes to renovate Building A.",
+		],
 	);
 });
 

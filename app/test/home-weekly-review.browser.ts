@@ -357,7 +357,13 @@ describe("test/home-weekly-review.browser.ts", () => {
                     ],
               check_ins: empty ? [] : checkIns,
               follow_ups: empty ? [] : follow,
-              prepared: empty ? [] : [{ id: id(153), name: coastal.name, href: coastal.href }],
+              prepared: empty
+                ? []
+                : [
+                    { id: id(153), name: coastal.name, href: coastal.href },
+                    { id: id(154), name: "Oak Bay", href: `/leads/${id(154)}` },
+                    { id: id(155), name: "(via referral)", href: `/leads/${id(155)}` },
+                  ],
               replies: [],
               unavailable: practicesUnavailable ? ["practices"] : [],
             };
@@ -514,6 +520,20 @@ describe("test/home-weekly-review.browser.ts", () => {
         if (phone) {
           await animationsSettled(page);
           for (const control of await weekly.locator("a, button").all()) await boxAtLeast(control, 44);
+          const offers = weekly.getByRole("link", { name: /Review draft$/ });
+          await expect(offers).toHaveCount(3);
+          const boxes = await offers.evaluateAll((links) =>
+            links.map((link) => {
+              const { left, right, top, bottom } = link.getBoundingClientRect();
+              return { left, right, top, bottom };
+            }),
+          );
+          for (const [index, box] of boxes.entries()) {
+            assert.ok(box.left >= 0 && box.right <= width);
+            const previous = boxes[index - 1];
+            if (previous)
+              assert.ok(box.top > previous.bottom || box.left > previous.right, "Offer links must have a gap");
+          }
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
           await close(weekly);
           await expect(weeklyRow).toBeFocused();

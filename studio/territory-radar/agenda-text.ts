@@ -39,12 +39,16 @@ function conTitle(id: string, applicant: string, summary: string) {
 		: suffix.trimStart();
 }
 
+const conBoundary =
+	/^\s*(?:[A-Z]\.\s*$|(?:[A-Z]\.\s*)?(?:For Informational Purposes Only|Contested Case|Project Modification|Emergency Request):)/im;
+
 function conCases(parent: RadarSignal, text: string): RadarSignal[] {
 	const cases = text.split(/(?=\bAL\d{4}-\d+\b)/i);
 	return cases.flatMap((block) => {
 		const [id] = block.match(/^AL\d{4}-\d+/i) ?? [];
 		if (!id) return [];
-		const [header = "", description] = block
+		const [filing = ""] = block.split(conBoundary, 1);
+		const [header = "", description] = filing
 			.slice(id.length)
 			.split(/project\s+description\s*:/i, 2);
 		const county =
@@ -81,6 +85,19 @@ type AgendaReference = Partial<
 	Pick<RadarIngestItem, "confidence" | "detected_at">
 >;
 
+const docket = /^\d+-\d+\s+/;
+
+function agendaRequest(lines: string[], index: number, end: number) {
+	const details: string[] = [];
+	for (let i = index + 1; i < end; i++) {
+		const line = lines[i]?.trim() ?? "";
+		if (numbered.test(line) || (details.length && (!line || docket.test(line))))
+			break;
+		if (line && !codeClause.test(line)) details.push(line);
+	}
+	return details.join(" ");
+}
+
 export function agendaSignals({
 	parent,
 	text,
@@ -95,24 +112,25 @@ export function agendaSignals({
 		const entry = numbered.exec(line);
 		const headline = entry?.[2];
 		if (!entry || !headline) return [];
-		const details = lines.slice(index + 1, index + 3);
-		const next = details.findIndex((detail) => numbered.test(detail));
-		const summary = details
-			.slice(0, next === -1 ? details.length : next)
-			.map((detail) => detail.trim())
-			.filter((detail) => detail && !codeClause.test(detail))
-			.join(" ");
-		const title = line.trim();
+		const lead = agendaRequest(lines, index, index + 3);
 		if (
 			!hasDevelopmentEvidence({
-				title,
-				summary,
+				title: line.trim(),
+				summary: lead,
 				published_at: parent.published_at,
 				...reference,
 			}) ||
 			codeClause.test(headline)
 		)
 			return [];
+		const resolution =
+			docket.test(lead) && /\b(?:resolutions|ordinances)\b/i.test(headline);
+		const summary = resolution
+			? agendaRequest(lines, index, lines.length)
+			: lead;
+		const title = resolution
+			? summary.replace(docket, "").replace(/\s+\(sponsored by\b.*/i, "")
+			: line.trim();
 		const match = location.exec(`${title} ${summary}`);
 		const locationText = match?.[1] ?? match?.[0];
 		const { pdf: _pdf, ...origin } = parent;
