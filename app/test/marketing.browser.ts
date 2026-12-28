@@ -5043,7 +5043,7 @@ for (const width of [320, 390, 1280]) {
       engine.brain.pending.push({ ...pendingRow(450, "marketing_learning", title, "proposed"), kind: "lesson", notes });
       await route.fulfill({ json: { result: "proposed" } });
     });
-    const check = button(page, "Check day-7 results");
+    const check = button(page, "Check one-week results");
     await check.click();
     const revision = page.getByRole("listitem", { name: title });
     await revision.getByText(/Try photo posts/).waitFor();

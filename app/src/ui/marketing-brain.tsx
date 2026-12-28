@@ -454,7 +454,7 @@ function BrainPanel({ brain, brief, mine, api }: { brain: MarketingBrain; brief:
             disabled={busy || editor !== null}
             onClick={() => void checkResults()}
           >
-            Check day-7 results
+            Check one-week results
           </button>
           {feedback && (
             <p className="marketing-feedback" role="status">
