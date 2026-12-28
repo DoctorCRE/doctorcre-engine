@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
-import { sql, type Transaction } from "kysely";
+import { type RawBuilder, sql, type Transaction } from "kysely";
 import {
 	lockEmail,
 	parseCapturedEmail,
@@ -15,12 +15,14 @@ import {
 	engageOutreachReply,
 	stopOutreachOnReplyOrBounce,
 } from "../lead-management/campaigns.ts";
+import { setCandidateStatus } from "../lead-management/hub.ts";
 import { nextTransaction } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { ACTING_USER, runNextSave, stampNextSave } from "../next-save.ts";
 import { lock, lockAddress } from "../parties/contact.ts";
 import {
+	clearable,
 	fit,
 	fitting,
 	isBoolean,
@@ -137,32 +139,38 @@ function reportCase(text: string) {
 		: text;
 }
 
-function reportName(raw: string, body: string) {
+const reportNameCase = (name: string) =>
+	reportCase(name).replace(/ DO$/, " Do");
+
+function reportName(raw: string, prose: string, hasPhone: boolean) {
 	if (raw !== raw.toUpperCase()) return raw;
 	const name = raw.replace(/,?\s+(?:M\.?D\.?|D\.?O\.?|O\.?D\.?)$/, "");
 	const [first, second, initial] = name.split(/\s+/);
-	if (!first || !second) return reportCase(raw).replace(/ DO$/, " Do");
-	const reverse = new RegExp(
-		`\\b${literal(second)}\\s+(?:[A-Z]\\.?\\s+)?${literal(first)}\\b`,
-		"i",
+	if (!first || !second) return reportNameCase(raw);
+	const spells = (given: string, surname: string) =>
+		new RegExp(
+			`\\b${literal(given)}\\s+(?:[A-Z]\\.?\\s+)?${literal(surname)}\\b`,
+			"i",
+		).test(prose);
+	// Contacts copied from state filings carry no phone and list the surname first.
+	const surnameFirst =
+		/^\S+\s+\S+\s+[A-Z]\.?$/.test(name) ||
+		(!initial &&
+			(spells(second, first) || (!hasPhone && !spells(first, second))));
+	return reportNameCase(
+		surnameFirst
+			? [second, initial && `${initial[0]}.`, first].filter(Boolean).join(" ")
+			: name,
 	);
-	if (/^\S+\s+\S+\s+[A-Z]\.?$/.test(name) || (!initial && reverse.test(body))) {
-		return reportCase(
-			[second, initial && `${initial[0]}.`, first].filter(Boolean).join(" "),
-		);
-	}
-	return reportCase(name);
 }
 
 function leadReport(body: string, name: string) {
 	const recent = beforeEmailHistory(body);
 	const [header, contact, another] = recent.split("Contact:");
-	if (
-		!header ||
-		another !== undefined ||
-		contact?.split(" · ", 1)[0]?.trim() !== name
-	)
-		return;
+	if (!header || !contact || another !== undefined) return;
+	const [contactLine = ""] = contact.split(/[\r\n]/, 1);
+	const [printedName = "", phoneSlot = ""] = contactLine.split(slotSeparator);
+	if (printedName.trim() !== name) return;
 	const report = header.match(
 		/Lead Report(?: · \d+ Needs Space)?\s+([^·]+) · ([\p{L} .’'-]+), [A-Z]{2}\s*$/u,
 	);
@@ -183,8 +191,12 @@ function leadReport(body: string, name: string) {
 		city: /^(?:suite|ste|unit)\b/i.test(location)
 			? undefined
 			: reportCase(location.trim()),
-		name: reportName(name, recent),
-		evidence: `${header}Contact:${contact.split(/[\r\n]/, 1)[0]}`,
+		name: reportName(
+			name,
+			header + contact.slice(printedName.length),
+			noticePhone(phoneSlot.trimStart().match(phonePrefix)?.[0]) !== undefined,
+		),
+		evidence: `${header}Contact:${contactLine}`,
 	};
 }
 
@@ -340,9 +352,15 @@ async function saveIntake(tx: Transaction<DB>, request: Intake | StoredIntake) {
 		prospect.email || prospect.phone ? null : (prospect.practice ?? null);
 	const {
 		rows: [match, another],
-	} = await sql<{ party_id: string; is_lead: boolean; is_internal: boolean }>`
+	} = await sql<{
+		party_id: string;
+		is_lead: boolean;
+		is_internal: boolean;
+		same_name: boolean;
+	}>`
 		select m.party_id, exists(select from party_role r where r.party_id = m.party_id and r.role = 'lead') as is_lead,
-			exists(select from app_user u where u.id = m.party_id) as is_internal
+			exists(select from app_user u where u.id = m.party_id) as is_internal,
+			${withoutInitials(sql.ref("p.name"))} = ${withoutInitials(sql`${prospect.name}::text`)} as same_name
 		from (select party_id from party_email where address = ${prospect.email ?? null}
 			union select party_id from party_phone where number = ${prospect.phone ?? null}
 			union select pc.person_id from party_company pc
@@ -350,6 +368,7 @@ async function saveIntake(tx: Transaction<DB>, request: Intake | StoredIntake) {
 				join party company on company.id = pc.company_id
 				where pc.ended_on is null and lower(company.name) = lower(${practice})
 				and lower(person.name) = lower(${prospect.name})) m
+			join party p on p.id = m.party_id
 		limit 2
 	`.execute(tx);
 	if (another)
@@ -359,7 +378,8 @@ async function saveIntake(tx: Transaction<DB>, request: Intake | StoredIntake) {
 	if (preview) return { party_id: match?.party_id ?? null };
 	const party_id = match?.party_id ?? (await createLead(tx, prospect));
 	const { evidence, ...facts } = prospect;
-	if (facts.email)
+	// A shared phone can reach another person's lead, which must not gain this contact's address.
+	if (facts.email && (capture || !match || match.same_name))
 		await sql`insert into party_email (party_id, address, label, is_primary)
 		values (${party_id}, ${facts.email}, 'work', ${!match}) on conflict do nothing`.execute(
 			tx,
@@ -459,8 +479,12 @@ export const leadEmailIntake = new Hono<NextSaveEnv>().post(
 		return answerNextSave(
 			c,
 			"lead-email-intake",
-			parseIntake,
-			saveIntake,
+			(body): StoredReport | Intake | Refusal =>
+				"activity_id" in body ? parseStoredReport(body) : parseIntake(body),
+			(tx, request) =>
+				"email" in request
+					? saveIntake(tx, request)
+					: takeStoredReport(tx, request),
 			(result) => (result.error ? 422 : result.created_lead ? 201 : 200),
 		);
 	},
@@ -602,6 +626,7 @@ const defaultLabels = {
 const contactText = (value: string) =>
 	value.trim().toLowerCase().replace(/\s+/g, " ");
 
+const slotSeparator = / ·(?: |$)/;
 const phonePrefix = /^\+?[(\d][\d ().-]*\d/;
 const bareEmailSlot =
 	/^\s*[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]*[a-z](?=\s|$)/i;
@@ -724,7 +749,7 @@ function noticeFacts(
 		const [line = ""] = body
 			.slice(offset, matches[i + 1]?.index)
 			.split(/[\r\n]/, 1);
-		const [value = "", extraPart] = line.split(" · ", 2);
+		const [value = "", extraPart] = line.split(slotSeparator, 2);
 		facts.set(key, value.trim());
 		end = offset + line.length;
 		if (key === "name" && extraPart !== undefined) {
@@ -792,9 +817,7 @@ const parseReconcile = (body: JsonObject) =>
 	);
 type Reconcile = Exclude<ReturnType<typeof parseReconcile>, Refusal>;
 
-async function reconcileEmail(tx: Transaction<DB>, request: Reconcile) {
-	const { activity_id, dry_run } = request;
-	const none = { eligible_emails: 0, filing_decisions: 0 };
+async function storedNotice(tx: Transaction<DB>, activity_id: string) {
 	const {
 		rows: [stored],
 	} = await sql<{
@@ -813,20 +836,43 @@ async function reconcileEmail(tx: Transaction<DB>, request: Reconcile) {
 		) source
 		where e.activity_id = ${activity_id} and u.id = ${ACTING_USER}
 	`.execute(tx);
+	return stored;
+}
+
+async function pendingFilings(
+	tx: Transaction<DB>,
+	activity_id: string,
+	lockRows: boolean,
+) {
+	const { rows } = await sql<{ id: string }>`
+		select id from proposal where activity_id = ${activity_id} and status = 'pending'
+		and kind in ('file_to_deal', 'possible_new_deal') order by id ${lockRows ? sql`for update` : sql``}
+	`.execute(tx);
+	return rows.map(({ id }) => id);
+}
+
+const supersedeFilings = (tx: Transaction<DB>, filings: string[]) =>
+	sql`update proposal set status = 'superseded'
+		where id = any(${filings}::uuid[])`.execute(tx);
+
+const priorIntake = (tx: Transaction<DB>, activity_id: string) =>
+	tx
+		.selectFrom("lead_email_source")
+		.select("party_id")
+		.where("activity_id", "=", activity_id)
+		.executeTakeFirst();
+
+async function reconcileEmail(tx: Transaction<DB>, request: Reconcile) {
+	const { activity_id, dry_run } = request;
+	const none = { eligible_emails: 0, filing_decisions: 0 };
+	const stored = await storedNotice(tx, activity_id);
 	if (!stored) return none;
 	// Before the filing rows, as every writer that settles them does.
 	if (!dry_run)
 		await lockEmail(tx, stored.message_id ?? activity_id.toLowerCase());
-	const { rows: filings } = await sql<{ id: string }>`
-		select id from proposal where activity_id = ${activity_id} and status = 'pending'
-		and kind in ('file_to_deal', 'possible_new_deal') order by id ${dry_run ? sql`` : sql`for update`}
-	`.execute(tx);
+	const filings = await pendingFilings(tx, activity_id, !dry_run);
 	if (!filings.length) {
-		const prior = await tx
-			.selectFrom("lead_email_source")
-			.select("party_id")
-			.where("activity_id", "=", activity_id)
-			.executeTakeFirst();
+		const prior = await priorIntake(tx, activity_id);
 		if (!prior || dry_run) return none;
 		return { ...none, ...prior, eligible_emails: 1 };
 	}
@@ -842,9 +888,92 @@ async function reconcileEmail(tx: Transaction<DB>, request: Reconcile) {
 	if ("error" in result) return none;
 	const counts = { eligible_emails: 1, filing_decisions: filings.length };
 	if (dry_run) return counts;
-	await sql`update proposal set status = 'superseded'
-		where id = any(${filings.map(({ id }) => id)}::uuid[])`.execute(tx);
+	await supersedeFilings(tx, filings);
 	return { ...counts, party_id: result.party_id };
+}
+
+const parseStoredReport = (body: JsonObject) =>
+	fit(
+		body,
+		{
+			idempotency_key: isUuid,
+			activity_id: isUuid,
+			// Names the prospect this contact is; null says it is none of them.
+			candidate_id: clearable(isUuid),
+		},
+		["idempotency_key", "activity_id"],
+	);
+type StoredReport = Exclude<ReturnType<typeof parseStoredReport>, Refusal>;
+
+async function takeStoredReport(
+	tx: Transaction<DB>,
+	{ activity_id, candidate_id }: StoredReport,
+) {
+	const stored = await storedNotice(tx, activity_id);
+	const facts = stored && noticeFacts(stored.body, stored.fields);
+	const report = facts && leadReport(stored.body, facts.prospect.name);
+	if (!report)
+		throw new SaveRefusal(
+			new Refusal(404, "not_found", {
+				hint: "Choose a stored lead report from this partner's mailbox.",
+			}),
+		);
+	await lockEmail(tx, stored.message_id ?? activity_id.toLowerCase());
+	const prior = await priorIntake(tx, activity_id);
+	const filings = await pendingFilings(tx, activity_id, true);
+	const result = await saveIntake(tx, {
+		activity_id,
+		message_id: stored.message_id,
+		kind: "lead_source",
+		preview: false,
+		...facts,
+	});
+	if ("error" in result) return result;
+	if (candidate_id || (candidate_id === undefined && !prior))
+		await settleCandidate(tx, report.name, result.party_id, candidate_id);
+	await supersedeFilings(tx, filings);
+	return result;
+}
+
+const withoutInitials = (name: RawBuilder<unknown>) =>
+	sql`lower(regexp_replace(${name}, '\\s+\\S\\.?(?=\\s)', '', 'g'))`;
+
+// Refusing here rolls the intake back, so an unreviewed prospect never gains a silent twin.
+// A shared phone can reach someone else's lead, so only a lead of the same name takes the prospect.
+async function settleCandidate(
+	tx: Transaction<DB>,
+	name: string,
+	party_id: string | null,
+	candidate_id: string | undefined,
+) {
+	const { rows } = await sql<{
+		id: string;
+		linked: boolean;
+		same_name: boolean;
+	}>`
+		select c.id, c.name, c.city, c.state, c.status = 'promoted' as linked,
+			${withoutInitials(sql.ref("p.name"))} = ${withoutInitials(sql.ref("c.name"))} as same_name
+		from candidate c join party p on p.id = ${party_id}
+		where ${withoutInitials(sql.ref("c.name"))} = ${withoutInitials(sql`${name}::text`)}
+			and (c.status = 'unreviewed' or c.promoted_party_id = p.id)
+		order by c.id limit 20 for update of c
+	`.execute(tx);
+	const chosen = rows.find(({ id }) => id === candidate_id?.toLowerCase());
+	if (chosen?.linked || (!candidate_id && rows.every(({ linked }) => linked)))
+		return;
+	if (!chosen?.same_name)
+		throw new SaveRefusal(
+			new Refusal(409, "needs_disambiguation", {
+				candidates: rows.map(
+					({ linked, same_name, ...candidate }) => candidate,
+				),
+			}),
+		);
+	await setCandidateStatus(tx, {
+		id: chosen.id,
+		status: "promoted",
+		promotedPartyId: party_id,
+	});
 }
 
 leadEmailIntake.post("/leads/email-reconcile", async (c) => {

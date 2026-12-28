@@ -673,7 +673,7 @@ test("a flattened lead report can identify a contact by practice without direct 
 	await copiedNotice(
 		activity,
 		"practice-source@example.test",
-		"Example Lead Report EXAMPLE HEALTH LLC Unlisted Specialty · EXAMPLE TOWN, FL Contact: AVERY SAMPLE · — No Google Listing",
+		"Example Lead Report EXAMPLE HEALTH LLC Unlisted Specialty · EXAMPLE TOWN, FL Contact: SAMPLE AVERY · — No Google Listing",
 		"Contact",
 	);
 	const { body } = await reconcile(activity);
