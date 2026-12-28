@@ -280,6 +280,7 @@ const linkedParties = async (sender: string) => {
 		},
 	);
 	assert.equal(status, 201);
+	assert.ok(Array.isArray(about));
 	return about
 		.map(({ party_id }: { party_id: string }) => party_id)
 		.filter((id: string) => id !== JOE);
