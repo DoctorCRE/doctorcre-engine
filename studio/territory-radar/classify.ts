@@ -116,13 +116,18 @@ export function classifySignal({
 	const text = `${title} ${summary}`;
 	const preferredCategory =
 		source.adapter === "shpda-http" ? "medical" : recordedCategory;
-	const [category, weight] = categories.find(
-		([name, , pattern]) =>
-			(name !== "medical" || !municipalNotice.test(title)) &&
-			(preferredCategory === undefined
-				? pattern.test(text)
-				: name === preferredCategory),
-	) ?? ["other", 0];
+	const [category, weight] = categories.find(([name, , pattern]) => {
+		if (name === "medical" && municipalNotice.test(title)) return false;
+		if (preferredCategory !== undefined) return name === preferredCategory;
+		if (name === "medical" && source.adapter === "rss" && title.includes(";"))
+			return text.split(";").some((story) => {
+				const headline = story.replace(/\bhealth ?care access\b/gi, "");
+				return (
+					pattern.test(headline) && hasDevelopmentEvidence({ title: headline })
+				);
+			});
+		return pattern.test(text);
+	}) ?? ["other", 0];
 	const confidence =
 		source.default_confidence !== "official" && rumor.test(text)
 			? "rumor"
