@@ -224,6 +224,93 @@ test("a report waits when an unreviewed prospect has the same name, then links t
 	assert.equal((await leadsNamed("Quinn R. Sample")).length, 1);
 });
 
+test("a report whose phone reaches another person's lead never settles its prospect there", async () => {
+	const phone = "202-555-0131";
+	const [, { party_id }] = await take(
+		await storeReport(`HOLLIS SAMPLE · ${phone}`, "FRONT DESK LLC"),
+	);
+	const candidate = await addCandidate("Indigo Sample");
+	const activity_id = await storeReport(
+		`INDIGO SAMPLE · ${phone}`,
+		"FRONT DESK LLC",
+	);
+	const refusedWith = async (choice: object) => {
+		const [status, { error, candidates }] = await take(activity_id, choice);
+		assert.deepEqual([status, error], [409, "needs_disambiguation"]);
+		assert.deepEqual(candidates, [
+			{ id: candidate, name: "Indigo Sample", city: "Next Town", state: "FL" },
+		]);
+		assert.deepEqual(await candidateState(candidate), {
+			status: "unreviewed",
+			promoted_party_id: null,
+		});
+	};
+	for (const choice of [{}, { candidate_id: candidate }]) {
+		await refusedWith(choice);
+		const { rows } = await db.query(
+			`select party_id from lead_email_source where activity_id = $1
+			union all select party_id from activity_about where activity_id = $1 and party_id = $2`,
+			[activity_id, party_id],
+		);
+		assert.deepEqual(rows, []);
+	}
+
+	const joined = [200, { party_id, activity_id, created_lead: false }];
+	assert.deepEqual(await take(activity_id, { candidate_id: null }), joined);
+	assert.deepEqual(await take(activity_id), joined);
+	await refusedWith({ candidate_id: candidate });
+});
+
+test("a later report about the same lead settles the prospect once", async () => {
+	const report = ["JULES SAMPLE · 202-555-0132", "RETURNING LLC"] as const;
+	const [, { party_id }] = await take(await storeReport(...report));
+	const candidate = await addCandidate("Jules P. Sample");
+	const second = await storeReport(...report);
+	assert.equal((await take(second))[0], 409);
+	const joined = (activity_id: string) => [
+		200,
+		{ party_id, activity_id, created_lead: false },
+	];
+	const chosen = { candidate_id: candidate };
+	assert.deepEqual(await take(second, chosen), joined(second));
+	const linked = { status: "promoted", promoted_party_id: party_id };
+	assert.deepEqual(await candidateState(candidate), linked);
+
+	await db.query(`begin; set local engine.job = 'old_system';
+		update party set name = 'Jules Example' where id = '${party_id}'; commit;`);
+	assert.deepEqual(await take(second, chosen), joined(second));
+	const third = await storeReport(...report);
+	assert.deepEqual(await take(third), joined(third));
+	assert.deepEqual(await candidateState(candidate), linked);
+});
+
+for (const [index, [slot, ending]] of (
+	[
+		["an em dash", " · — No Google Listing"],
+		["a hyphen", " · - No Google Listing"],
+		["a blank", " ·  No Google Listing"],
+		["a blank that ends the line", " · \nNo Google Listing"],
+		["a bare separator that ends the line", " ·\nNo Google Listing"],
+		["a date", " · 2026-11-02 No Google Listing"],
+		["nothing before the line ends", "\nNo Google Listing"],
+		["nothing before the report ends", ""],
+	] as const
+).entries())
+	test(`a report with ${slot} for a phone lists the surname first`, async () => {
+		const candidate = await addCandidate("Avery R. Sample");
+		const [head] = reportBody("SAMPLE AVERY", `PHONELESS ${index} LLC`).split(
+			" No Google Listing",
+		);
+		const activity_id = await storeEmail(`${head}${ending}`);
+		const [status, { error, candidates }] = await take(activity_id);
+		assert.deepEqual([status, error], [409, "needs_disambiguation"]);
+		assert.ok(candidates.some(({ id }: { id: string }) => id === candidate));
+		const [, { party_id }] = await take(activity_id, { candidate_id: null });
+		assert.ok(
+			(await leadsNamed("Avery Sample")).some(({ id }) => id === party_id),
+		);
+	});
+
 test("a report becomes its own lead when the caller rules the prospect out", async () => {
 	const candidate = await addCandidate("Rowan Sample");
 	const [status] = await take(

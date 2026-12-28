@@ -168,7 +168,8 @@ function leadReport(body: string, name: string) {
 	const recent = beforeEmailHistory(body);
 	const [header, contact, another] = recent.split("Contact:");
 	if (!header || !contact || another !== undefined) return;
-	const [printedName = "", ...details] = contact.split(" · ");
+	const [contactLine = ""] = contact.split(/[\r\n]/, 1);
+	const [printedName = "", phoneSlot = ""] = contactLine.split(slotSeparator);
 	if (printedName.trim() !== name) return;
 	const report = header.match(
 		/Lead Report(?: · \d+ Needs Space)?\s+([^·]+) · ([\p{L} .’'-]+), [A-Z]{2}\s*$/u,
@@ -192,10 +193,10 @@ function leadReport(body: string, name: string) {
 			: reportCase(location.trim()),
 		name: reportName(
 			name,
-			[header, ...details].join(" · "),
-			!details[0]?.trimStart().startsWith("—"),
+			header + contact.slice(printedName.length),
+			noticePhone(phoneSlot.trimStart().match(phonePrefix)?.[0]) !== undefined,
 		),
-		evidence: `${header}Contact:${contact.split(/[\r\n]/, 1)[0]}`,
+		evidence: `${header}Contact:${contactLine}`,
 	};
 }
 
@@ -617,6 +618,7 @@ const defaultLabels = {
 const contactText = (value: string) =>
 	value.trim().toLowerCase().replace(/\s+/g, " ");
 
+const slotSeparator = / ·(?: |$)/;
 const phonePrefix = /^\+?[(\d][\d ().-]*\d/;
 const bareEmailSlot =
 	/^\s*[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]*[a-z](?=\s|$)/i;
@@ -739,7 +741,7 @@ function noticeFacts(
 		const [line = ""] = body
 			.slice(offset, matches[i + 1]?.index)
 			.split(/[\r\n]/, 1);
-		const [value = "", extraPart] = line.split(" · ", 2);
+		const [value = "", extraPart] = line.split(slotSeparator, 2);
 		facts.set(key, value.trim());
 		end = offset + line.length;
 		if (key === "name" && extraPart !== undefined) {
@@ -845,6 +847,13 @@ const supersedeFilings = (tx: Transaction<DB>, filings: string[]) =>
 	sql`update proposal set status = 'superseded'
 		where id = any(${filings}::uuid[])`.execute(tx);
 
+const priorIntake = (tx: Transaction<DB>, activity_id: string) =>
+	tx
+		.selectFrom("lead_email_source")
+		.select("party_id")
+		.where("activity_id", "=", activity_id)
+		.executeTakeFirst();
+
 async function reconcileEmail(tx: Transaction<DB>, request: Reconcile) {
 	const { activity_id, dry_run } = request;
 	const none = { eligible_emails: 0, filing_decisions: 0 };
@@ -855,11 +864,7 @@ async function reconcileEmail(tx: Transaction<DB>, request: Reconcile) {
 		await lockEmail(tx, stored.message_id ?? activity_id.toLowerCase());
 	const filings = await pendingFilings(tx, activity_id, !dry_run);
 	if (!filings.length) {
-		const prior = await tx
-			.selectFrom("lead_email_source")
-			.select("party_id")
-			.where("activity_id", "=", activity_id)
-			.executeTakeFirst();
+		const prior = await priorIntake(tx, activity_id);
 		if (!prior || dry_run) return none;
 		return { ...none, ...prior, eligible_emails: 1 };
 	}
@@ -906,6 +911,7 @@ async function takeStoredReport(
 			}),
 		);
 	await lockEmail(tx, stored.message_id ?? activity_id.toLowerCase());
+	const prior = await priorIntake(tx, activity_id);
 	const filings = await pendingFilings(tx, activity_id, true);
 	const result = await saveIntake(tx, {
 		activity_id,
@@ -915,7 +921,7 @@ async function takeStoredReport(
 		...facts,
 	});
 	if ("error" in result) return result;
-	if (candidate_id || (candidate_id === undefined && result.created_lead))
+	if (candidate_id || (candidate_id === undefined && !prior))
 		await settleCandidate(tx, report.name, result.party_id, candidate_id);
 	await supersedeFilings(tx, filings);
 	return result;
@@ -924,32 +930,42 @@ async function takeStoredReport(
 const withoutInitials = (name: RawBuilder<unknown>) =>
 	sql`lower(regexp_replace(${name}, '\\s+\\S\\.?(?=\\s)', '', 'g'))`;
 
-// Refusing here rolls the new lead back, so an unreviewed prospect never gains a silent twin.
+// Refusing here rolls the intake back, so an unreviewed prospect never gains a silent twin.
+// A shared phone can reach someone else's lead, so only a lead of the same name takes the prospect.
 async function settleCandidate(
 	tx: Transaction<DB>,
 	name: string,
 	party_id: string | null,
 	candidate_id: string | undefined,
 ) {
-	const { rows: candidates } = await sql<{ id: string }>`
-		select id, name, city, state from candidate
-		where ${withoutInitials(sql.ref("name"))} = ${withoutInitials(sql`${name}::text`)}
-			and (status = 'unreviewed' or promoted_party_id = ${party_id})
-		order by id limit 20 for update
+	const { rows } = await sql<{
+		id: string;
+		linked: boolean;
+		same_name: boolean;
+	}>`
+		select c.id, c.name, c.city, c.state, c.status = 'promoted' as linked,
+			${withoutInitials(sql.ref("p.name"))} = ${withoutInitials(sql.ref("c.name"))} as same_name
+		from candidate c join party p on p.id = ${party_id}
+		where ${withoutInitials(sql.ref("c.name"))} = ${withoutInitials(sql`${name}::text`)}
+			and (c.status = 'unreviewed' or c.promoted_party_id = p.id)
+		order by c.id limit 20 for update of c
 	`.execute(tx);
-	const chosen = candidates.find(
-		({ id }) => id === candidate_id?.toLowerCase(),
-	);
-	if (chosen)
-		await setCandidateStatus(tx, {
-			id: chosen.id,
-			status: "promoted",
-			promotedPartyId: party_id,
-		});
-	else if (candidate_id || candidates.length)
+	const chosen = rows.find(({ id }) => id === candidate_id?.toLowerCase());
+	if (chosen?.linked || (!candidate_id && rows.every(({ linked }) => linked)))
+		return;
+	if (!chosen?.same_name)
 		throw new SaveRefusal(
-			new Refusal(409, "needs_disambiguation", { candidates }),
+			new Refusal(409, "needs_disambiguation", {
+				candidates: rows.map(
+					({ linked, same_name, ...candidate }) => candidate,
+				),
+			}),
 		);
+	await setCandidateStatus(tx, {
+		id: chosen.id,
+		status: "promoted",
+		promotedPartyId: party_id,
+	});
 }
 
 leadEmailIntake.post("/leads/email-reconcile", async (c) => {
