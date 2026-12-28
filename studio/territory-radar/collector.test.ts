@@ -823,6 +823,23 @@ test("schedules the weekly runtime for Sunday at 20:00 Central on the Studio", (
 	assert.match(setup, /pdftotext/);
 });
 
+test("business roundups need a medical project in the same story", async () => {
+	const { classifySignal } = await import("./classify.ts");
+	const classify = (title: string) =>
+		classifySignal({ source, title, summary: "" }).category;
+	const roundup = "Sporting goods store breaks ground; Land sold; ";
+	assert.equal(
+		classify(`${roundup}College to expand healthcare access`),
+		"retail",
+	);
+	assert.equal(classify(`${roundup}Hospital names new chair`), "retail");
+	assert.equal(classify(`${roundup}New healthcare clinic approved`), "medical");
+	assert.equal(
+		classify("Hospital expansion approved; Board names chair"),
+		"medical",
+	);
+});
+
 test("headlines need a property use and development event before tier and story bonuses", async () => {
 	const { classifySignal } = await import("./classify.ts");
 	for (const title of [
