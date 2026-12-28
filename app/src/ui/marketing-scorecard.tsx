@@ -28,10 +28,10 @@ const costPerLead = (cents: number | null, partial: boolean) =>
 const plural = (n: number, one: string, many: string) => `${count.format(n)} ${n === 1 ? one : many}`;
 const basisWords = { native: "high-intent actions per view", engagement: "engagement per view" } as const;
 
-function rankedLine(post: ChannelRanking["posts"][number]) {
+function rankedLine(post: ChannelRanking["posts"][number], ownerName: string | undefined) {
   return [
     centralDay(post.published_at),
-    post.account_handle,
+    ownerName,
     percent(post.rate),
     post.rpi_vs_median === null ? undefined : `${post.rpi_vs_median.toFixed(1)}× median`,
     `at least ${percent(post.wilson_lb_90)} (90% sure)`,
@@ -43,14 +43,14 @@ function rankedLine(post: ChannelRanking["posts"][number]) {
 function ChannelRankings({
   rankings,
   view,
-  accountIds,
+  owners,
 }: {
   rankings: ChannelRanking[];
   view: PartnerView;
-  accountIds: ReadonlySet<string>;
+  owners: ReadonlyMap<string, string>;
 }) {
   const filtered = view.kind !== "all";
-  const blocks = channelBlocks(rankings, filtered ? accountIds : null);
+  const blocks = channelBlocks(rankings, filtered ? new Set(owners.keys()) : null);
   return (
     <section className="marketing-scroll marketing-score-channels" aria-label="Channel rankings">
       <h2>Channel rankings</h2>
@@ -91,7 +91,7 @@ function ChannelRankings({
                     {block.posts.map((post) => (
                       <li key={post.post_id}>
                         <span className="marketing-row-title">{post.text_preview || "No caption"}</span>
-                        <span>{rankedLine(post)}</span>
+                        <span>{rankedLine(post, post.social_account_id && owners.get(post.social_account_id))}</span>
                       </li>
                     ))}
                   </ul>
@@ -317,11 +317,10 @@ export function Scorecard({
     );
 
   const week = brief.data;
-  const allPartners = view.kind === "all";
   const { accounts } = queue.data;
   const { ideas, templates } = brain.data.averages;
-  const accountIds = new Set(accounts.map(({ id }) => id));
-  const published = week.posts.filter((post) => post.status === "published" && accountIds.has(post.social_account_id));
+  const owners = new Map(accounts.map(({ id, owner }) => [id, owner.name]));
+  const published = week.posts.filter((post) => post.status === "published" && owners.has(post.social_account_id));
   const covered = published.filter(
     (post) => post.day_7 && Object.values(post.day_7).every((reading) => reading.value !== null),
   );
@@ -354,7 +353,7 @@ export function Scorecard({
           ))}
         </dl>
       </section>
-      <ChannelRankings rankings={brain.data.channel_rankings} view={view} accountIds={accountIds} />
+      <ChannelRankings rankings={brain.data.channel_rankings} view={view} owners={owners} />
       {paid.state === "ready" && paid.data.attribution && (
         <section className="marketing-scroll" aria-label="Results this month">
           <h2>Results this month</h2>
@@ -397,8 +396,7 @@ export function Scorecard({
               return (
                 <li key={account.id}>
                   <span className="marketing-row-title">
-                    {platformLabels[account.platform] ?? words(account.platform)} · {account.handle}
-                    {allPartners && <span className="marketing-owner">{account.owner.name}</span>}
+                    {platformLabels[account.platform] ?? words(account.platform)} · {account.owner.name}
                   </span>
                   {result ? (
                     <span>

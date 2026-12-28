@@ -144,7 +144,7 @@ function Tools({ open }: { open: (tool: "brain" | "linkedin") => void }) {
           Brain &amp; voice
         </button>
         <button className="v2-btn v2-btn--secondary" type="button" onClick={() => open("linkedin")}>
-          LinkedIn day-7 entries
+          LinkedIn numbers
         </button>
       </div>
     </section>

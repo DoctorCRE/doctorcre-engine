@@ -59,6 +59,30 @@ const tokenRgb = (page: Page, token: string) =>
 const near = (a: number[], b: number[], tolerance = 4) =>
   a.every((value, i) => Math.abs(value - Number(b[i])) <= tolerance);
 
+test("the Search placeholder fits the empty field at 390px", async (t) => {
+  const server = await fixtureServer();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
+  await page.goto(`${server.origin}/search?mode=fixture`);
+  const field = page.getByRole("searchbox", { name: "Name, email or domain" });
+  await field.waitFor();
+  const { room, textWidth } = await field.evaluate(async (node: HTMLInputElement) => {
+    await document.fonts.ready;
+    const style = getComputedStyle(node);
+    const canvas = document.createElement("canvas").getContext("2d");
+    if (!canvas) throw Error("Expected a 2D canvas");
+    canvas.font = style.font;
+    return {
+      room: node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+      textWidth: canvas.measureText(node.placeholder).width,
+    };
+  });
+  assert.ok(textWidth > 0 && textWidth <= room, `placeholder needs ${textWidth}px in a ${room}px field`);
+});
+
 test("S2 saved search stays under the keyboard while its results update", async (t) => {
   const server = await fixtureServer();
   t.after(() => server.close());

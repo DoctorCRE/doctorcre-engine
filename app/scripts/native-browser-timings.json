@@ -220,7 +220,6 @@
     "test/partner-sign-in.browser.ts": 230668,
     "test/party-editor.browser.ts": 85396,
     "test/performance-scenarios.browser.ts": 137030,
-    "test/phone-call-browser.browser.ts": 100461,
     "test/phone-screens.browser.ts": 7593,
     "test/pipeline-interruption-browser.browser.ts": 52741,
     "test/pipeline-read-continuity.browser.ts": 8717,

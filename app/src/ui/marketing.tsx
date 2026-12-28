@@ -350,7 +350,7 @@ const accountTools = ["brain", "linkedin"] as const;
 type AccountTool = (typeof accountTools)[number];
 type Tab = (typeof tabs)[number]["id"] | AccountTool;
 const isAccountTool = (tab: Tab): tab is AccountTool => tab === "brain" || tab === "linkedin";
-/** Brain & voice and LinkedIn day 7 open from Accounts, so Accounts stays the selected tab while they show. */
+/** Brain & voice and LinkedIn numbers open from Accounts, so Accounts stays the selected tab while they show. */
 const primaryTabOf = (tab: Tab) => (isAccountTool(tab) ? "accounts" : tab);
 const resolveTab = (value: string | null): Tab =>
   tabs.find((tab) => tab.id === value)?.id ?? accountTools.find((tool) => tool === value) ?? "queue";

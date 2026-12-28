@@ -2395,6 +2395,22 @@ test("On a phone the typing box stays just above the bottom menu in a long chat"
   );
   await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
   await expect(page.getByText("Example answer 8.", { exact: false })).toBeAttached();
+  const shareButton = page.getByRole("button", { name: "Share read-only copy" });
+  await expect(page.getByRole("button", { name: "Add lead jobs" })).toBeVisible();
+  assert.deepEqual(
+    await shareButton.evaluate((button) => {
+      const { left, right } = button.getBoundingClientRect();
+      const tools = button.closest("#appToolsSlot");
+      if (!tools) throw Error("Expected Share in the conversation toolbar");
+      const toolbar = tools.getBoundingClientRect();
+      return {
+        fullyVisible: left >= Math.max(0, toolbar.left) && right <= Math.min(innerWidth, toolbar.right),
+        toolbarOverflow: tools.scrollWidth - tools.clientWidth,
+        viewportOverflow: document.documentElement.scrollWidth - innerWidth,
+      };
+    }),
+    { fullyVisible: true, toolbarOverflow: 0, viewportOverflow: 0 },
+  );
   const menu = page.getByRole("navigation", { name: "Phone navigation" });
   for (const top of [0, 1e6]) {
     await page.evaluate((y) => scrollTo(0, y), top);
@@ -2422,10 +2438,7 @@ test("On a phone the typing box stays just above the bottom menu in a long chat"
   const pane = page.locator(".doc-chat__scroll");
   assert.equal(await pane.evaluate((node) => node.scrollHeight > node.clientHeight), true);
   await expect(page.locator(".doc-chat__turns > li").last().locator(".doc-chat__speaker")).toHaveText(["You", "Doc"]);
-  const [share, scroll] = await Promise.all([
-    page.getByRole("button", { name: "Share read-only copy" }).boundingBox(),
-    pane.boundingBox(),
-  ]);
+  const [share, scroll] = await Promise.all([shareButton.boundingBox(), pane.boundingBox()]);
   assert.ok(
     share && scroll && share.y + share.height <= scroll.y,
     "sharing sits in the toolbar above the conversation",
