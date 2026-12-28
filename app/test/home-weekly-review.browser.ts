@@ -926,7 +926,8 @@ describe("test/home-weekly-review.browser.ts", () => {
     for (const [n, box] of boxes.entries()) {
       assert.ok(box.left >= 0 && box.right <= 390, `reply ${n + 1} stays on the screen`);
       const above = boxes[n - 1];
-      if (above) assert.ok(box.top - above.bottom >= 8, `replies ${n} and ${n + 1} are ${box.top - above.bottom}px apart`);
+      if (above)
+        assert.ok(box.top - above.bottom >= 8, `replies ${n} and ${n + 1} are ${box.top - above.bottom}px apart`);
     }
   });
 
