@@ -61,11 +61,11 @@ export function SyncNotice({
   if (notice === "needs_sign_in") {
     message = owner
       ? `${owner.name}'s LinkedIn sync needs a sign-in on the office Mac.`
-      : "Sign in to LinkedIn in Chrome on the office Mac so your day-7 numbers keep syncing.";
+      : "Sign in to LinkedIn in Chrome on the office Mac so your LinkedIn numbers keep syncing.";
   } else if (sync?.error === "chrome_js_disabled") {
     message = owner
       ? `${owner.name}'s LinkedIn sync needs Chrome's Allow JavaScript from Apple Events setting turned on on the office Mac.`
-      : "Turn on View → Developer → Allow JavaScript from Apple Events in Chrome on the office Mac so your day-7 numbers keep syncing.";
+      : "Turn on View → Developer → Allow JavaScript from Apple Events in Chrome on the office Mac so your LinkedIn numbers keep syncing.";
   } else if (sync?.error === "chrome_unavailable" || sync?.error === "chrome_timeout") {
     message = `${owner ? `${owner.name}'s` : "Your"} LinkedIn stats pull failed on the office Mac.`;
   } else {
@@ -128,8 +128,7 @@ export function WeekSummary({
           <dd>
             {next ? (
               <button className="v2-btn v2-btn--ghost" type="button" onClick={() => onPost(next.id)}>
-                {when(next.scheduled_at)} · {platformLabels[next.platform] ?? words(next.platform)} ·{" "}
-                {next.account_handle}
+                {when(next.scheduled_at)} · {platformLabels[next.platform] ?? words(next.platform)} · {next.owner.name}
               </button>
             ) : (
               "Nothing scheduled"
@@ -180,7 +179,7 @@ export function TeamSnapshot({
     "Next auto-publish",
     "Accounts posting",
     "LinkedIn sync",
-    "Day 7",
+    "One-week numbers",
   ];
   return (
     <section className="marketing-snapshot" aria-label="Team snapshot">

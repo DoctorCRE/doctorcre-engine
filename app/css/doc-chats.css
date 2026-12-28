@@ -639,6 +639,12 @@ body:has(.doc-chat-page) #appTabsSlot:empty { display: none; }
   .doc-chat__chart svg:has(> g:nth-of-type(17)) { min-inline-size: calc(20 * 44px); }
   .doc-chat__chart svg:has(> g:nth-of-type(21)) { min-inline-size: calc(24 * 44px); }
 }
+@media (max-width: 420px) {
+  body:has(.doc-chat-page) #appLayout > #appSheet { grid-template-rows: var(--mobile-topbar-height) auto minmax(0, 1fr) 24px; }
+  #appToolsSlot:has(> #docBand) { max-block-size: none; }
+  #appToolsSlot #docBand { flex-wrap: wrap; gap: var(--space-1) calc(var(--space-1) / 2); }
+  #appToolsSlot #docBand > :is(#docWindowActions, .doc-chat__toolbar:not([data-finding])) { display: contents; }
+}
 /* A short phone keeps a strip of the conversation above open lead jobs. */
 @media ((max-width: 760px) or ((hover: none) and (pointer: coarse) and (max-width: 1023px))) and (max-height: 640px) {
   .doc-chat__context { max-block-size: 30dvh; }

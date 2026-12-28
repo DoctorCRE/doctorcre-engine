@@ -146,7 +146,7 @@ test("office visit plans use verified hours and omit contacts on hold or with us
 	);
 });
 
-test("approved weekly stops respect the partner’s MX-only setting for candidate and promoted addresses", async (t) => {
+test("approved weekly stops show Home's Field Notes and respect the partner’s MX-only setting", async (t) => {
 	const { db, connectionString } = await opportunityDatabase(t);
 	await db.query(`
 		set engine.user_id = '${f.avery}';
@@ -169,8 +169,14 @@ test("approved weekly stops respect the partner’s MX-only setting for candidat
 		"avery",
 		new Date(f.at),
 	);
+	const oneCity = "• Example New\n• 1 Example Way, Destin, FL\n• New office";
 	await db.query(
-		"update doc_work set state='ready', finished_at=now() where state='queued'",
+		`
+		update doc_work w set state='ready', finished_at=now(),
+			why_now = case when e.record_id = $1 then $2 else w.why_now end
+		from doc_event e where e.id = w.event_id and w.state='queued'
+	`,
+		[key(91), oneCity.replace("Destin, FL", "DESTIN, Destin, FL")],
 	);
 	const expected = new Map<string, string>();
 	await nextTransaction(connectionString, "save", async (tx) => {
@@ -182,9 +188,10 @@ test("approved weekly stops respect the partner’s MX-only setting for candidat
 		] as const) {
 			const touch = list.queued.find((item) => item.id === record);
 			assert.equal(touch?.channel, "walk_in", record);
-			expected.set(id, touch.why_now);
 			const work = items.find((item) => item.record_id === record);
 			assert.ok(work);
+			expected.set(id, id === key(91) ? oneCity : touch.why_now);
+			assert.equal(work.why_now, expected.get(id));
 			await approveDocWork(tx, {
 				id: work.id,
 				version: work.version,

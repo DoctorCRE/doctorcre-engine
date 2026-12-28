@@ -1135,8 +1135,8 @@ for (const layout of viewports) {
     await queueRow(page, /Example post 5 for/).waitFor();
     assert.equal(await queueRow(page, /Example post [34] for/).count(), 0);
 
-    await tab("LinkedIn day 7");
-    await page.getByRole("form", { name: "Day-7 numbers for example-day-7-2" }).waitFor();
+    await tab("LinkedIn numbers");
+    await page.getByRole("form", { name: "One-week numbers for LinkedIn · Example Company" }).waitFor();
     assert.equal(await page.getByText(/Example LinkedIn post 6[45] for/).count(), 0);
     await tab("Scorecard");
     await page.getByText("2 of 3 published posts", { exact: true }).waitFor();
@@ -1167,18 +1167,21 @@ for (const layout of viewports) {
     // A read-only post has no editing or approval controls.
     assert.deepEqual(await paneButtons(page), ["Ask Doc", "Close", "Full", "Feed"]);
     await page.keyboard.press("Escape");
-    await tab("LinkedIn day 7");
-    const missingNumbers = page.getByRole("list", { name: "Missing day-7 numbers" });
+    await tab("LinkedIn numbers");
+    const missingNumbers = page.getByRole("list", { name: "Missing one-week numbers" });
     for (const name of [/^LinkedIn · Blake · published/, /^LinkedIn · Casey · published/])
       await missingNumbers.getByText(name).waitFor();
-    await missingNumbers.getByText(company.name, { exact: true }).waitFor();
-    assert.equal(await page.getByRole("form", { name: /Day-7 numbers for/ }).count(), 0);
+    await missingNumbers.getByText(/^LinkedIn · Example Company · published/).waitFor();
+    assert.equal(await page.getByRole("form", { name: /One-week numbers for/ }).count(), 0);
     await tab("Scorecard");
     await page.getByText("4 of 5 published posts", { exact: true }).waitFor();
-    for (const account of accounts) {
-      const row = topAndBottom.getByRole("listitem").filter({ hasText: account.handle });
-      await row.getByText(shown(account.owner), { exact: true }).waitFor();
-    }
+    assert.deepEqual(await topAndBottom.locator(".marketing-row-title").allTextContents(), [
+      "LinkedIn · Avery",
+      "Facebook · Blake",
+      "LinkedIn · Casey",
+      "LinkedIn · Example Company",
+      "Instagram · Avery",
+    ]);
     assert.equal(await page.getByText(surnamed).count(), 0, "Scorecard shows no surname");
     await tab("Brain & voice");
     await page.getByRole("listitem", { name: lesson.title }).waitFor();
@@ -1189,11 +1192,11 @@ for (const layout of viewports) {
     await choose("Casey");
     assert.equal(new URL(page.url()).searchParams.get("partner"), ownerC.slug);
     await page.getByText("1 of 1 published posts", { exact: true }).waitFor();
-    await topAndBottom.getByText(/example-partner-c/).waitFor();
+    await topAndBottom.getByText("LinkedIn · Casey", { exact: true }).waitFor();
     assert.equal(await topAndBottom.getByRole("listitem").count(), 1);
-    await tab("LinkedIn day 7");
+    await tab("LinkedIn numbers");
     await page.getByText("Waiting on Casey's numbers.", { exact: true }).waitFor();
-    assert.equal(await page.getByRole("list", { name: "Missing day-7 numbers" }).getByRole("listitem").count(), 1);
+    assert.equal(await page.getByRole("list", { name: "Missing one-week numbers" }).getByRole("listitem").count(), 1);
     await tab("Queue");
     await queueRow(page, /Example post 4 for/).waitFor();
     assert.equal(await page.getByRole("navigation", { name: "Posts" }).getByRole("button").count(), 1);
@@ -1230,13 +1233,13 @@ for (const layout of viewports) {
     engine.linkedin = [...missing, measured, handEntered];
     const page = await openMarketing(t, layout, engine, "tab=linkedin");
     await page
-      .getByText("Sign in to LinkedIn in Chrome on the office Mac so your day-7 numbers keep syncing.")
+      .getByText("Sign in to LinkedIn in Chrome on the office Mac so your LinkedIn numbers keep syncing.")
       .waitFor();
-    const forms = page.getByRole("form", { name: /Day-7 numbers for/ });
+    const forms = page.getByRole("form", { name: /One-week numbers for/ });
     await forms.first().waitFor();
     assert.equal(await forms.count(), missing.length);
     assert.equal(
-      await page.getByRole("form", { name: "Day-7 numbers for LinkedIn · Avery", exact: true }).count(),
+      await page.getByRole("form", { name: "One-week numbers for LinkedIn · Avery", exact: true }).count(),
       missing.length,
       "a partner's form is named for the partner, not the handle",
     );
@@ -1248,7 +1251,7 @@ for (const layout of viewports) {
     assert.equal(engine.writes.length, 0, "a blank metric sends nothing");
     await form.getByLabel("Clicks not measured reason").selectOption("not_shown");
     await form.getByRole("button", { name: "Save numbers", exact: true }).click();
-    await page.getByText("Day-7 numbers saved.", { exact: true }).waitFor();
+    await page.getByText("One-week numbers saved.", { exact: true }).waitFor();
     assert.equal(engine.writes.length, 1);
     assert.equal(engine.writes[0]?.path, `/api/engine/marketing/posts/${id(62)}/day-7-readings`);
     assert.deepEqual(engine.writes[0]?.body.readings, {
@@ -1268,7 +1271,7 @@ for (const layout of viewports) {
     engine.socialAccounts = engine.socialAccounts.filter(({ connection }) => connection.state !== "expired");
     const page = await openMarketing(t, layout, engine);
     await band(page).getByText("LinkedIn sync stopped", { exact: true }).waitFor();
-    await openView(page, "LinkedIn day 7");
+    await openView(page, "LinkedIn numbers");
     await page
       .getByText("LinkedIn changed its layout, so the LinkedIn stats pull stopped (page changed).", { exact: true })
       .waitFor();
@@ -1513,7 +1516,7 @@ for (const layout of viewports) {
     await week.getByText("2 posts need approval", { exact: true }).waitFor();
     await week.getByText("3 of 3", { exact: true }).waitFor();
     await week.getByText("Current", { exact: true }).waitFor();
-    await week.getByRole("button", { name: "Thu 9:00 AM · LinkedIn · example-dental-co", exact: true }).click();
+    await week.getByRole("button", { name: "Thu 9:00 AM · LinkedIn · Avery", exact: true }).click();
     await workspace(page).getByText("LinkedIn · example-dental-co").waitFor();
     assert.equal(param(page, "post"), id(1));
     await page.keyboard.press("Escape");
@@ -1528,7 +1531,7 @@ for (const layout of viewports) {
 
     await choosePartner(page, shown(ownerB));
     await band(page).getByText("Sign in to LinkedIn", { exact: true }).waitFor();
-    await openView(page, "LinkedIn day 7");
+    await openView(page, "LinkedIn numbers");
     await page.getByText("Blake's LinkedIn sync needs a sign-in on the office Mac.", { exact: true }).waitFor();
     await page.getByText("Blake's LinkedIn sync needs sign in today", { exact: true }).waitFor();
     await choosePartner(page, shown(ownerC));
@@ -2935,13 +2938,13 @@ for (const viewport of [
     await workspace(page).getByRole("button", { name: "Edit", exact: true }).click();
     await expectTargets("edit form");
     await workspace(page).getByRole("button", { name: "Close", exact: true }).click();
-    await openView(page, "LinkedIn day 7");
+    await openView(page, "LinkedIn numbers");
     await page
-      .getByRole("form", { name: /Day-7 numbers/ })
+      .getByRole("form", { name: /One-week numbers/ })
       .first()
       .waitFor();
     await page.getByText(/Measured posts/).click();
-    await expectTargets("LinkedIn day 7");
+    await expectTargets("LinkedIn numbers");
     await page.getByRole("tab", { name: "Campaign Book", exact: true }).click();
     await page.getByRole("list", { name: "Campaign Book designs" }).waitFor();
     await expectTargets("Templates");
@@ -2958,10 +2961,10 @@ for (const viewport of [
 
 const paidTab = (page: Page) => page.getByRole("tab", { name: "Paid ads", exact: true });
 const adCard = (page: Page, name: string) => page.getByRole("article", { name, exact: true });
-/** Brain & voice and LinkedIn day 7 open from Accounts; every other view is a tab. */
+/** Brain & voice and LinkedIn numbers open from Accounts; every other view is a tab. */
 async function openView(page: Page, name: string) {
   const tool = new Map([
-    ["LinkedIn day 7", "LinkedIn day-7 entries"],
+    ["LinkedIn numbers", "LinkedIn numbers"],
     ["Brain & voice", "Brain & voice"],
   ]).get(name);
   if (!tool) return page.getByRole("tab", { name, exact: true }).click();
@@ -4358,7 +4361,7 @@ for (const layout of viewports)
       "Demo LinkedIn caption 916",
     ]);
     await linkedIn
-      .getByText("Mon, Nov 23 · demo-dental-co · 4.0% · 1.6× median · at least 3.0% (90% sure)", {
+      .getByText("Mon, Nov 23 · Avery · 4.0% · 1.6× median · at least 3.0% (90% sure)", {
         exact: true,
       })
       .waitFor();
@@ -4478,7 +4481,7 @@ for (const [error, label, notice] of [
   [
     "chrome_js_disabled",
     "Office Mac setting off",
-    "Turn on View → Developer → Allow JavaScript from Apple Events in Chrome on the office Mac so your day-7 numbers keep syncing.",
+    "Turn on View → Developer → Allow JavaScript from Apple Events in Chrome on the office Mac so your LinkedIn numbers keep syncing.",
   ],
   ["chrome_unavailable", "Sync failed", "Your LinkedIn stats pull failed on the office Mac."],
   ["chrome_timeout", "Sync failed", "Your LinkedIn stats pull failed on the office Mac."],
@@ -4497,7 +4500,7 @@ for (const [error, label, notice] of [
     await page.getByRole("region", { name: "This week" }).getByText(label, { exact: true }).waitFor();
     await page.getByRole("tab", { name: "Accounts", exact: true }).click();
     await syncsRegion(page).getByText(label, { exact: true }).waitFor();
-    await openView(page, "LinkedIn day 7");
+    await openView(page, "LinkedIn numbers");
     await page.getByText(notice, { exact: true }).waitFor();
     await page.getByRole("tab", { name: "Queue", exact: true }).click();
     await choosePartner(page, "All");

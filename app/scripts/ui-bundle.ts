@@ -119,7 +119,6 @@ export const UI_ENTRIES: Record<string, string> = {
   "ui-offline-tour-session": "js/offline-tour-session",
   "ui-owner-filters": "js/owner-filters",
   "ui-phone-call-client": "js/phone-call-client",
-  "ui-phone-calls": "js/phone-calls",
   "ui-pipeline": "js/pipeline",
   "ui-pipeline-model": "js/pipeline-model",
   "ui-post-call-client": "js/post-call-client",

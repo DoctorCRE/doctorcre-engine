@@ -167,7 +167,7 @@ async function pendingLetters(tx: Tx, id?: string) {
 }
 
 // Saved Field Notes can name the city twice in the address, their second line.
-function withoutRepeatedCity(notes: string) {
+export function withoutRepeatedCity(notes: string) {
 	const lines = notes.split("\n");
 	const parts = lines[1]?.split(", ");
 	if (!parts) return notes;

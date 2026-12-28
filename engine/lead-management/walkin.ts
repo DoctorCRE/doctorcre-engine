@@ -2,6 +2,7 @@ import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { RADAR_CORRIDORS } from "../../shared/territory-radar-wire.ts";
 import { contactHolds, refusedPhone } from "../contact-holds.ts";
+import { withoutRepeatedCity } from "../doc-work-decisions.ts";
 import type { DB } from "../next-database.d.ts";
 import { fieldNotesTitle } from "../opportunities/doc-weekly.ts";
 import {
@@ -197,7 +198,9 @@ export async function officeVisitPlan(
 				address: row.address,
 				corridor,
 				follow_up: row.follow_up,
-				...(row.field_notes && { field_notes: row.field_notes }),
+				...(row.field_notes && {
+					field_notes: withoutRepeatedCity(row.field_notes),
+				}),
 			});
 		}
 	}

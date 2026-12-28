@@ -524,7 +524,7 @@ test("Build presentation shows the secondary button's hover treatment", async (t
   await expect(summary).not.toHaveCSS("box-shadow", rest);
 });
 
-test("the client website opens unlocked and the portal copies its link and opens a broker preview", async (t) => {
+test("the client website opens unlocked and the portal copies its link and opens a client preview", async (t) => {
   const { page, grants, previews } = await openPortal(t, { width: 1440, height: 900 });
   const website = page.getByRole("region", { name: "Website for Example Cedar Dental" });
   await website.waitFor();
@@ -555,7 +555,7 @@ test("the client website opens unlocked and the portal copies its link and opens
   const exchangeRequest = Promise.withResolvers<PlaywrightRequest>();
   await context.route(`${clientPortal}/preview/exchange**`, (route) => {
     exchangeRequest.resolve(route.request());
-    return route.fulfill({ contentType: "text/html", body: "<title>Broker preview</title>" });
+    return route.fulfill({ contentType: "text/html", body: "<title>Client preview</title>" });
   });
   const [tab, exchange] = await Promise.all([context.waitForEvent("page"), exchangeRequest.promise, viewAs.click()]);
   assert.deepEqual(previews, [{ party: contactId }]);

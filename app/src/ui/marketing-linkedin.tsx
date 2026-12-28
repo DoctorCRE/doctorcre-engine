@@ -10,7 +10,7 @@ type Metric = (typeof metrics)[number];
 const reasons = { not_shown: "Not shown on LinkedIn", not_available: "Not available" };
 type Entry = { value: string; reason: string };
 const refusals: Record<string, string> = {
-  before_day_7: "This post is not at day 7 yet.",
+  before_day_7: "This post is less than a week old.",
   metrics_incomplete: "Every number needs a value or a reason.",
   not_your_account: "Only the account owner can log these numbers.",
   not_sent: "Not sent. Check the connection and try again.",
@@ -74,7 +74,7 @@ function NumbersForm({
   return (
     <form
       className="marketing-numbers"
-      aria-label={`Day-7 numbers for ${account}`}
+      aria-label={`One-week numbers for ${account}`}
       noValidate
       onSubmit={async (event) => {
         event.preventDefault();
@@ -103,7 +103,7 @@ function NumbersForm({
           },
         );
         setBusy(false);
-        if (result.ok) return done("Day-7 numbers saved.");
+        if (result.ok) return done("One-week numbers saved.");
         if (result.error === "already_entered") return done("These numbers were already logged.");
         setProblem(refusals[result.error] ?? "Not saved. Try again.");
       }}
@@ -169,12 +169,11 @@ function PostRow({
   const [correcting, setCorrecting] = useState(false);
   const missing = missingDay7(post);
   const canEnter = !allPartners && post.can_review && !post.has_hand_entry;
-  const title = post.owner.slug === null ? post.account_handle : `LinkedIn · ${post.owner.name}`;
+  const title = `LinkedIn · ${post.owner.name}`;
   return (
     <li className="marketing-linkedin-post">
       <p className="marketing-row-title">
         {title} · published {centralDay(post.published_at)}
-        {allPartners && post.owner.slug === null && <span className="marketing-owner">{post.owner.name}</span>}
       </p>
       <p className="marketing-row-text">{post.text_preview}</p>
       {post.has_hand_entry && <p className="marketing-muted">Logged by hand</p>}
@@ -249,7 +248,7 @@ export function LinkedInDay7({
     void api.reloadQueue();
   };
   return (
-    <section className="marketing-linkedin" aria-label="LinkedIn day 7">
+    <section className="marketing-linkedin" aria-label="LinkedIn numbers">
       {syncNotice}
       <div className="marketing-toolbar marketing-syncs">
         {linkedInSyncLines(queue.data, view, syncs.data, api.today).map((line) => (
@@ -268,7 +267,7 @@ export function LinkedInDay7({
       </div>
       <div className="marketing-scroll">
         {missing.length > 0 && (
-          <ul className="marketing-linkedin-list" aria-label="Missing day-7 numbers">
+          <ul className="marketing-linkedin-list" aria-label="Missing one-week numbers">
             {missing.map((post) => (
               <PostRow key={post.post_id} post={post} api={api} allPartners={allPartners} onSaved={onSaved} />
             ))}

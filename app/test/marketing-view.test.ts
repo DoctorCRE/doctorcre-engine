@@ -6,7 +6,7 @@ import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { createElement, type FunctionComponent } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { Api, LinkedInPost, Sync } from "../src/ui/marketing.tsx";
+import type { Api, LinkedInPost, MarketingQueue, Sync } from "../src/ui/marketing.tsx";
 import type { Ad } from "../src/ui/marketing-ads-model.ts";
 import {
   feedFold,
@@ -394,7 +394,7 @@ test("the office sync line says what failed without naming a missing partner", a
   assert.equal(syncLine("Meta sync", sync("ok", null), "2026-12-27"), "Meta sync: Sat, Dec 26");
 });
 
-test("the team snapshot leaves out day-7 counts that are both zero", async () => {
+test("the team snapshot shows one-week numbers and leaves out counts that are both zero", async () => {
   const { TeamSnapshot } = await load<Header>("marketing-header");
   const account = { id: id(101), platform: "linkedin", handle: "blake-example", owner: blake };
   const best = { id: id(2), published_at: "2026-12-01T00:00:00Z", engagement_per_view: 0.042 };
@@ -404,7 +404,7 @@ test("the team snapshot leaves out day-7 counts that are both zero", async () =>
     day7Accounts: [{ ...account, posts: 1, best, worst: best }],
     today: "2026-12-27",
   });
-  assert.deepEqual(view.texts('td[data-label="Day 7"]'), ["0 measured · 1 missing", "best 4.2%", "—"]);
+  assert.deepEqual(view.texts('td[data-label="One-week numbers"]'), ["0 measured · 1 missing", "best 4.2%", "—"]);
 });
 
 test("sync badges and notices never name the browser for a failed pull", async () => {
@@ -531,7 +531,7 @@ test("an editable LinkedIn post names its form for the partner, not the account 
     reload: () => {},
   });
   const names = [...view.body.querySelectorAll("form")].map((form) => form.getAttribute("aria-label"));
-  assert.deepEqual(names, ["Day-7 numbers for LinkedIn · Blake"]);
+  assert.deepEqual(names, ["One-week numbers for LinkedIn · Blake"]);
 });
 
 const noResults = {
@@ -555,7 +555,7 @@ const outcomes = {
   subsequent_touches: 0,
 };
 
-async function scorecard() {
+async function scorecard(accounts: MarketingQueue["accounts"] = []) {
   const { Scorecard } = await load<typeof import("../src/ui/marketing-scorecard.tsx")>("marketing-scorecard");
   return render(Scorecard, {
     brief: {
@@ -572,7 +572,7 @@ async function scorecard() {
     selectedWeek: "2026-11-30",
     // Only the fields the Scorecard reads are filled in.
     brain: { state: "ready", data: { channel_rankings: [], averages: { ideas: [], templates: [] } } as never },
-    queue: { state: "ready", data: queue },
+    queue: { state: "ready", data: { ...queue, accounts } },
     view: { kind: "mine", canonical: null },
     paid: {
       state: "ready",
@@ -592,6 +592,17 @@ async function scorecard() {
     reload: () => {},
   });
 }
+
+test("the Scorecard names partners and the company on top and bottom posts", async () => {
+  const view = await scorecard([
+    { id: id(101), platform: "linkedin", handle: "avery-example", owner: avery },
+    { id: id(102), platform: "facebook", handle: "example-dental-company", owner: firm },
+  ]);
+  assert.deepEqual(view.texts('[aria-label="Top and bottom posts"] .marketing-row-title'), [
+    "LinkedIn · Avery",
+    "Facebook · Example Dental Company",
+  ]);
+});
 
 test("the Scorecard counts one-week numbers in plain words and drops the writing check", async () => {
   const view = await scorecard();
