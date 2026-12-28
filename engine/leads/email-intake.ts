@@ -352,9 +352,15 @@ async function saveIntake(tx: Transaction<DB>, request: Intake | StoredIntake) {
 		prospect.email || prospect.phone ? null : (prospect.practice ?? null);
 	const {
 		rows: [match, another],
-	} = await sql<{ party_id: string; is_lead: boolean; is_internal: boolean }>`
+	} = await sql<{
+		party_id: string;
+		is_lead: boolean;
+		is_internal: boolean;
+		same_name: boolean;
+	}>`
 		select m.party_id, exists(select from party_role r where r.party_id = m.party_id and r.role = 'lead') as is_lead,
-			exists(select from app_user u where u.id = m.party_id) as is_internal
+			exists(select from app_user u where u.id = m.party_id) as is_internal,
+			${withoutInitials(sql.ref("p.name"))} = ${withoutInitials(sql`${prospect.name}::text`)} as same_name
 		from (select party_id from party_email where address = ${prospect.email ?? null}
 			union select party_id from party_phone where number = ${prospect.phone ?? null}
 			union select pc.person_id from party_company pc
@@ -362,6 +368,7 @@ async function saveIntake(tx: Transaction<DB>, request: Intake | StoredIntake) {
 				join party company on company.id = pc.company_id
 				where pc.ended_on is null and lower(company.name) = lower(${practice})
 				and lower(person.name) = lower(${prospect.name})) m
+			join party p on p.id = m.party_id
 		limit 2
 	`.execute(tx);
 	if (another)
@@ -371,7 +378,8 @@ async function saveIntake(tx: Transaction<DB>, request: Intake | StoredIntake) {
 	if (preview) return { party_id: match?.party_id ?? null };
 	const party_id = match?.party_id ?? (await createLead(tx, prospect));
 	const { evidence, ...facts } = prospect;
-	if (facts.email)
+	// A shared phone can reach another person's lead, which must not gain this contact's address.
+	if (facts.email && (capture || !match || match.same_name))
 		await sql`insert into party_email (party_id, address, label, is_primary)
 		values (${party_id}, ${facts.email}, 'work', ${!match}) on conflict do nothing`.execute(
 			tx,

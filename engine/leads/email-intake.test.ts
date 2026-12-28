@@ -261,6 +261,90 @@ test("a report whose phone reaches another person's lead never settles its prosp
 	await refusedWith({ candidate_id: candidate });
 });
 
+const linkedParties = async (sender: string) => {
+	const [status, { about }] = await save(
+		{ job: "mail_capture", for_user: "joe" },
+		"activities",
+		{
+			idempotency_key: randomUUID(),
+			kind: "email",
+			happened_at: "2026-11-03T15:00:00Z",
+			about: [{ party_id: JOE }],
+			email: {
+				message_id: `${randomUUID()}@example.test`,
+				sender,
+				recipients: [{ address: "partner@example.test", kind: "to" }],
+				subject: "Example subject",
+				body: "Example body",
+			},
+		},
+	);
+	assert.equal(status, 201);
+	return about
+		.map(({ party_id }: { party_id: string }) => party_id)
+		.filter((id: string) => id !== JOE);
+};
+
+test("a shared phone never gives one person's lead another person's email", async () => {
+	const phone = "202-555-0133";
+	const [, { party_id }] = await take(
+		await storeReport(`KENDALL SAMPLE · ${phone}`, "SHARED DESK LLC"),
+	);
+	const candidate = await addCandidate("Lennox Sample");
+	const report = (contact: string, email: string) =>
+		storeReport(`${contact} · ${phone} · ${email}`, "SHARED DESK LLC");
+
+	const theirs = await report("LENNOX SAMPLE", "lennox@example.test");
+	assert.deepEqual(await take(theirs, { candidate_id: null }), [
+		200,
+		{ party_id, activity_id: theirs, created_lead: false },
+	]);
+	assert.equal((await candidateState(candidate)).status, "unreviewed");
+	assert.deepEqual(await linkedParties("lennox@example.test"), []);
+
+	const own = await report("KENDALL P. SAMPLE", "kendall@example.test");
+	assert.deepEqual(await take(own), [
+		200,
+		{ party_id, activity_id: own, created_lead: false },
+	]);
+	assert.deepEqual(await linkedParties("kendall@example.test"), [party_id]);
+
+	const { rows } = await db.query(
+		"select address from party_email where party_id = $1",
+		[party_id],
+	);
+	assert.deepEqual(rows, [{ address: "kendall@example.test" }]);
+});
+
+test("a lead who writes in under a nickname keeps the new address", async () => {
+	const phone = "202-555-0134";
+	const [, { party_id }] = await take(
+		await storeReport(`ROBERTA SAMPLE · ${phone}`, "NICKNAME LLC"),
+	);
+	const sender = "bobbie@example.test";
+	const evidence = `I need an office. Bobbie Sample ${phone}`;
+	const [status, { party_id: joined }] = await save(
+		{ job: "mail_capture", for_user: "joe" },
+		"leads/email-intake",
+		{
+			idempotency_key: randomUUID(),
+			happened_at: "2026-11-03T14:00:00Z",
+			kind: "direct_inquiry",
+			evidence,
+			prospect: { kind: "person", name: "Bobbie Sample", email: sender, phone },
+			email: {
+				message_id: "nickname@example.test",
+				sender,
+				recipients: [{ address: "partner@example.test", kind: "to" }],
+				subject: "Example subject",
+				body: evidence,
+			},
+		},
+	);
+	assert.deepEqual([status, joined], [200, party_id]);
+	assert.deepEqual(await linkedParties(sender), [party_id]);
+});
+
 test("a later report about the same lead settles the prospect once", async () => {
 	const report = ["JULES SAMPLE · 202-555-0132", "RETURNING LLC"] as const;
 	const [, { party_id }] = await take(await storeReport(...report));
