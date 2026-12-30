@@ -19,8 +19,11 @@ const linkExpired = () =>
 
 /** PV-3. The router has already required the exact App Origin. */
 export async function exchangePreview({ request, env }: PortalContext) {
-	const grant = (await readForm(request))?.get("grant");
-	if (!isCredential(grant)) return portalNotFound();
+	const form = await readForm(request);
+	const grant = form?.get("grant");
+	const section = form?.get("section");
+	if (!isCredential(grant) || (section && section !== "website"))
+		return portalNotFound();
 	const prior = await readSession(
 		request,
 		env.PORTAL_SESSION_SECRET,
@@ -46,7 +49,7 @@ export async function exchangePreview({ request, env }: PortalContext) {
 	);
 	if (!redeemed) return linkExpired();
 	return redirectPortal(
-		`/preview/deals/${redeemed.deal_id}`,
+		`/preview/deals/${redeemed.deal_id}${section ? "/website" : ""}`,
 		portalCookie(cookieNames.preview, token, redeemed.seconds),
 	);
 }

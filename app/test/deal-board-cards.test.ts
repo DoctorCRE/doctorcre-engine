@@ -471,10 +471,9 @@ test("rowHtml renders parked controls, client portal link, attention label, and 
   assert.equal(required(parkedRow.querySelector(".deal-attention-label")).textContent, "Needs attention");
   assert.equal(required(parkedRow.querySelector(".deal-stage")).textContent, "Touring");
   assert.equal(required(parkedRow.querySelector("button[data-revive]")).getAttribute("data-revive"), "d-park");
-  assert.equal(
-    required(parkedRow.querySelector("button[data-open-client-website]")).getAttribute("data-open-client-website"),
-    "d-park",
-  );
+  const openWebsite = required(parkedRow.querySelector("button[data-open-client-website]"));
+  assert.equal(openWebsite.getAttribute("data-open-client-website"), "d-park");
+  assert.equal(openWebsite.getAttribute("data-open-client-website-url"), "https://portal.example.test/deal");
   assert.deepEqual(
     [...parkedRow.querySelectorAll(".deal-list-fact")].map((n) => n.textContent),
     ["Market: Austin", "Last activity: Not recorded"],

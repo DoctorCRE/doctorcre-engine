@@ -36,10 +36,12 @@ const {
 } = await import(new URL("../src/worker.ts", import.meta.url).href);
 const {
   openEngineClientWebsite,
+  openPortalPreview,
   renderClientPortalLink,
 }: {
-  openEngineClientWebsite(deal: string): Promise<string | null>;
-  renderClientPortalLink(url: string | null): string;
+  openEngineClientWebsite(deal: string, url?: string): Promise<string | null>;
+  openPortalPreview(deal: string, party: string): Promise<string | null>;
+  renderClientPortalLink(url: string | null, grantDeal?: string): string;
 } = await import(new URL("../src/ui/js/client-portal-link.ts", import.meta.url).href);
 
 const root = new URL("../", import.meta.url);
@@ -53,6 +55,10 @@ test("the client portal link renders only for https and escapes the address", ()
   const html = renderClientPortalLink('https://share.doctorcre.com/a"b');
   assert.match(html, /href="https:\/\/share\.doctorcre\.com\/a&quot;b"/);
   assert.match(html, /target="_blank" rel="noopener noreferrer"/);
+  assert.match(
+    renderClientPortalLink('https://share.doctorcre.com/a"b', "deal-1"),
+    /data-open-client-website="deal-1" data-open-client-website-url="https:\/\/share\.doctorcre\.com\/a&quot;b"/,
+  );
 });
 
 test("the deal opens a grant only at its configured share origin", async (t) => {
@@ -246,14 +252,18 @@ test("a closed deal without a website has no website placeholder or setup", asyn
   assert.equal(await page.locator("#detailClientPortalForm").count(), 0);
 });
 
-test("PV-2 the preview tab posts the grant in a top-level form, never in a URL", async (t) => {
-  const deal = "00000000-0000-4000-8000-000000000001";
-  const party = "00000000-0000-4000-8000-000000000002";
-  const grant = "g".repeat(43);
+const previewDeal = "00000000-0000-4000-8000-000000000001";
+const previewGrant = "g".repeat(43);
+const previewPath = `/api/engine/deals/${previewDeal}/client-portal/preview`;
+const legacyOpenPath = `/api/engine/deals/${previewDeal}/client-website/open`;
+const websiteRequest = [previewPath, "POST", JSON.stringify({ section: "website" })];
+
+function previewTab(t: TestContext, respond: (path: string) => Response) {
   type Field = { type: string; name: string; value: string };
   type Form = { method?: string; action?: string; fields: Field[] };
   const submitted: Form[] = [];
-  let closed = 0;
+  const requests: unknown[][] = [];
+  const counts = { opened: 0, closed: 0 };
   const tab = {
     opener: {},
     document: {
@@ -269,8 +279,8 @@ test("PV-2 the preview tab posts the grant in a top-level form, never in a URL",
         return {
           tag,
           fields,
-          append(field: Field) {
-            this.fields.push(field);
+          append(...added: Field[]) {
+            this.fields.push(...added);
           },
           submit() {
             submitted.push(this);
@@ -279,39 +289,123 @@ test("PV-2 the preview tab posts the grant in a top-level form, never in a URL",
       },
     },
     close: () => {
-      closed++;
+      counts.closed++;
     },
   };
-  Object.defineProperty(globalThis, "window", { configurable: true, value: { open: () => tab } });
+  const open = () => {
+    counts.opened++;
+    return tab;
+  };
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { open } });
   t.after(() => Reflect.deleteProperty(globalThis, "window"));
-  const { openPortalPreview }: { openPortalPreview(deal: string, party: string): Promise<string | null> } =
-    await import(new URL("../src/ui/js/client-portal-link.ts", import.meta.url).href);
-  const requests: unknown[][] = [];
-  let exchange = "https://client.example.test/preview/exchange";
   t.mock.method(globalThis, "fetch", async (path: string, init: RequestInit) => {
     requests.push([path, init.method, init.body]);
-    return Response.json({ grant, exchange });
+    return respond(path);
   });
+  const forms = () =>
+    submitted.map(({ method, action, fields }) => ({
+      method,
+      action,
+      fields: fields.map(({ type, name, value }) => [type, name, value]),
+    }));
+  return { tab, requests, counts, forms };
+}
 
-  assert.equal(await openPortalPreview(deal, party), null);
+test("PV-2 the preview tab posts the grant in a top-level form, never in a URL", async (t) => {
+  const party = "00000000-0000-4000-8000-000000000002";
+  let exchange = "https://client.example.test/preview/exchange";
+  const { tab, requests, counts, forms } = previewTab(t, () => Response.json({ grant: previewGrant, exchange }));
+
+  assert.equal(await openPortalPreview(previewDeal, party), null);
   assert.equal(tab.opener, null);
-  assert.deepEqual(requests, [[`/api/engine/deals/${deal}/client-portal/preview`, "POST", JSON.stringify({ party })]]);
-  const [form] = submitted;
-  assert.ok(form);
-  assert.equal(form.method, "post");
-  assert.equal(form.action, exchange);
-  assert.deepEqual(
-    form.fields.map(({ type, name, value }) => [type, name, value]),
-    [["hidden", "grant", grant]],
-  );
+  assert.deepEqual(requests, [[previewPath, "POST", JSON.stringify({ party })]]);
+  assert.deepEqual(forms(), [{ method: "post", action: exchange, fields: [["hidden", "grant", previewGrant]] }]);
 
   for (const refused of [
     "http://client.example.test/preview/exchange",
     "https://client.example.test/preview/exchange?grant=x",
   ]) {
     exchange = refused;
-    assert.match(required(await openPortalPreview(deal, party)), /Could not open the preview/);
+    assert.match(required(await openPortalPreview(previewDeal, party)), /Could not open the preview/);
   }
-  assert.equal(submitted.length, 1);
-  assert.equal(closed, 2);
+  assert.equal(forms().length, 1);
+  assert.equal(counts.closed, 2);
+});
+
+const migratedWebsite = "https://portal.example.test/w/00000000-0000-4000-8000-000000000003";
+const exchange = "https://portal.example.test/preview/exchange";
+const websiteForm = {
+  method: "post",
+  action: exchange,
+  fields: [
+    ["hidden", "grant", previewGrant],
+    ["hidden", "section", "website"],
+  ],
+};
+
+test("a migrated website opens through a one-use preview without asking for a share link", async (t) => {
+  const { requests, counts, forms } = previewTab(t, () => Response.json({ grant: previewGrant, exchange }));
+  assert.equal(await openEngineClientWebsite(previewDeal, migratedWebsite), null);
+  assert.equal(await openEngineClientWebsite(previewDeal, `${migratedWebsite}/`), null);
+  assert.deepEqual(requests, [websiteRequest, websiteRequest]);
+  assert.deepEqual(forms(), [websiteForm, websiteForm]);
+  assert.deepEqual(counts, { opened: 2, closed: 0 });
+});
+
+test("a website with no share link falls back to the portal in the same tab", async (t) => {
+  let legacyStatus = 404;
+  const { requests, counts, forms } = previewTab(t, (path) =>
+    path === legacyOpenPath
+      ? Response.json({ error: "not_found" }, { status: legacyStatus })
+      : Response.json({ grant: previewGrant, exchange }),
+  );
+  const elsewhere = [
+    undefined,
+    migratedWebsite.replace("https:", "http:"),
+    migratedWebsite.replace("/w/", "/x/w/"),
+    `${migratedWebsite}/more`,
+    "https://share.example.test/example-site",
+    "not a url",
+  ];
+  for (const url of elsewhere) assert.equal(await openEngineClientWebsite(previewDeal, url), null);
+  assert.deepEqual(
+    requests,
+    elsewhere.flatMap(() => [[legacyOpenPath, "POST", "{}"], websiteRequest]),
+  );
+  assert.deepEqual(
+    forms(),
+    elsewhere.map(() => websiteForm),
+  );
+  assert.deepEqual(counts, { opened: elsewhere.length, closed: 0 });
+
+  legacyStatus = 503;
+  requests.length = 0;
+  assert.match(required(await openEngineClientWebsite(previewDeal)), /Could not open the client website/);
+  assert.deepEqual(requests, [[legacyOpenPath, "POST", "{}"]]);
+  assert.equal(counts.closed, 1);
+});
+
+test("a website that cannot open closes its tab and says what to do", async (t) => {
+  let response = () => Response.json({ error: "no_portal_contact" }, { status: 409 });
+  const { counts, forms } = previewTab(t, () => response());
+  assert.equal(
+    await openEngineClientWebsite(previewDeal, migratedWebsite),
+    "Add a contact to the portal before opening the client website.",
+  );
+  const failure = "Could not open the client website. Refresh the deal and try again.";
+  for (const refused of [
+    () => Response.json({ error: "not_found" }, { status: 404 }),
+    () => Response.json({ error: "target_changed" }, { status: 409 }),
+    () => Response.json({ grant: previewGrant, exchange }, { status: 503 }),
+    () => Response.json({ grant: "short", exchange }),
+    () => new Response("not json"),
+    () => {
+      throw new TypeError("offline");
+    },
+  ]) {
+    response = refused;
+    assert.equal(await openEngineClientWebsite(previewDeal, migratedWebsite), failure);
+  }
+  assert.deepEqual(forms(), []);
+  assert.deepEqual(counts, { opened: 7, closed: 7 });
 });
