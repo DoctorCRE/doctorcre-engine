@@ -437,7 +437,7 @@ intake.post("/media", async (c) => {
 					content_type: contentType,
 					changed_at: sql<string>`now()`,
 				})
-				.onConflict((conflict) => conflict.column("id").doNothing())
+				.onConflict((conflict) => conflict.doNothing())
 				.returning("id")
 				.executeTakeFirst();
 			if (!created) {
