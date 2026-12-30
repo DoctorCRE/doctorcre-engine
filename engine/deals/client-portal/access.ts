@@ -1,7 +1,8 @@
 import type { Context } from "hono";
-import { sql } from "kysely";
+import { sql, type Transaction } from "kysely";
 import { randomToken, tokenDigest } from "../../client-portal/session.ts";
 import { nextTransaction } from "../../next-connection.ts";
+import type { DB } from "../../next-database.d.ts";
 import type { PartnerSessionEnv } from "../../partner-session.ts";
 import { isUuid } from "../../uuid.ts";
 
@@ -34,18 +35,49 @@ export async function readJson(c: PartnerPortalContext) {
 		: new Map<string, unknown>();
 }
 
-/** PV-1. Mints a 60-second one-use grant for viewing an enrolled contact's portal. */
+/** Matches the portal_websites view, which shows rows only to a portal session. */
+const publishedWebsite = (db: Transaction<DB>, deal: string) =>
+	db
+		.selectFrom("portal_release as r")
+		.innerJoin("deal_client_website as w", (join) =>
+			join
+				.onRef("w.slug", "=", "r.website_slug")
+				.onRef("w.deal_id", "=", "r.deal_id"),
+		)
+		.innerJoin("deal_client_website_revision as v", (join) =>
+			join
+				.onRef("v.slug", "=", "w.slug")
+				.onRef("v.revision", "=", "r.website_revision"),
+		)
+		.select("r.id")
+		.where("r.deal_id", "=", deal)
+		.where("r.kind", "=", "website_revision")
+		.where("r.withdrawn_at", "is", null)
+		.where("v.published_at", "is not", null)
+		.executeTakeFirst();
+
+/**
+ * PV-1. Mints a 60-second one-use grant for viewing an enrolled contact's portal. A website request may leave the
+ * contact out: it opens as the deal's client, or its earliest enrolled contact.
+ */
 export async function partnerPortalAccess(c: PartnerPortalContext) {
 	const portal = partnerPortalRequest(c);
 	if (!portal) return unavailable(c);
-	const party = (await readJson(c)).get("party");
-	if (!isUuid(party)) return notFound(c);
+	const body = await readJson(c);
+	const section = body.get("section");
+	const website = section === "website";
+	const requested = body.get("party");
+	const party = isUuid(requested) ? requested : undefined;
+	if (section !== undefined && !website) return notFound(c);
+	if (!party && !(website && requested === undefined)) return notFound(c);
 	const grant = randomToken(32);
 	const digest = await tokenDigest(grant);
-	const minted = await nextTransaction(
+	const refusal = await nextTransaction(
 		portal.connection,
 		"save",
 		async (db) => {
+			if (website && !(await publishedWebsite(db, portal.deal)))
+				return "not_found";
 			const { numInsertedOrUpdatedRows } = await db
 				.insertInto("portal_preview_grant")
 				.columns([
@@ -69,15 +101,27 @@ export async function partnerPortalAccess(c: PartnerPortalContext) {
 							"e.deal_id",
 						])
 						.where("e.deal_id", "=", portal.deal)
-						.where("e.party_id", "=", party)
+						.$if(party !== undefined, (query) =>
+							query.where("e.party_id", "=", party ?? null),
+						)
 						.where("e.revoked_at", "is", null)
-						.where("p.revoked_at", "is", null),
+						.where("p.revoked_at", "is", null)
+						.orderBy(sql`e.deal_party_role = 'client'`, "desc")
+						.orderBy("e.enrolled_at")
+						.orderBy("e.party_id")
+						.limit(1),
 				)
 				.executeTakeFirst();
-			return Number(numInsertedOrUpdatedRows) === 1;
+			if (Number(numInsertedOrUpdatedRows) === 1) return;
+			return party ? "not_found" : "no_portal_contact";
 		},
 	);
-	if (!minted) return notFound(c);
+	if (refusal === "not_found") return notFound(c);
+	if (refusal) return c.json({ error: refusal }, 409);
 	c.header("Cache-Control", "private, no-store");
-	return c.json({ grant, exchange: `${portal.origin}/preview/exchange` });
+	return c.json({
+		grant,
+		exchange: `${portal.origin}/preview/exchange`,
+		...(website && { section }),
+	});
 }

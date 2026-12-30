@@ -15,6 +15,7 @@ export function websiteCard(document: Document, deal: string, url: string, clien
       class: "deal-client-portal-preview deal-client-portal-site",
       type: "button",
       "data-open-client-website": deal,
+      "data-open-client-website-url": url,
       "aria-label": `Open website ${address} (opens in a new tab)`,
     },
     el(

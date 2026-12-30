@@ -517,7 +517,7 @@ export function createDealWorkspaceNavigationController<Detail extends Navigatio
     const id = String(website.dataset.openClientWebsite);
     const onDealPage = $("panelBody").contains(website);
     website.disabled = true;
-    const message = await openEngineClientWebsite(id);
+    const message = await openEngineClientWebsite(id, website.dataset.openClientWebsiteUrl);
     website.disabled = false;
     if (message && (!onDealPage || state.panelDeal === id)) showToast(message, { error: true });
   }
