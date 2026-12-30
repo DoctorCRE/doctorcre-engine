@@ -23,9 +23,15 @@ const FACEBOOK = id(4);
 const X = id(6);
 // An email attachment, which intake never checked.
 const UNTYPED = id(5);
-// Monday 12/21 at midnight in Central time.
-const ENGINE_FROM = "2026-12-21T06:00:00.000001+00:00";
-const WEEK = "2026-12-28";
+// March 8 always falls in the week that ends on the second Sunday in March.
+const year = Temporal.Now.plainDateISO("UTC").year + 1;
+const march8 = Temporal.PlainDate.from({ year, month: 3, day: 8 });
+const springWeek = march8.subtract({ days: march8.dayOfWeek - 1 });
+const cutover = springWeek.subtract({ weeks: 8 });
+const ENGINE_FROM = `${cutover}T06:00:00.000001+00:00`;
+const WEEK = cutover.add({ weeks: 1 });
+const slot = (weeks: number, days = 1) =>
+	`${WEEK.add({ weeks, days })}T15:00:00Z`;
 
 // The Workers runtime's stream that holds a body to its length.
 Object.assign(globalThis, {
@@ -188,7 +194,7 @@ const photoPost = (n: number, media: readonly string[], fields = {}) => ({
 	id: id(n),
 	social_account_id: LINKEDIN,
 	format: "photo",
-	scheduled_at: "2026-12-29T15:00:00Z",
+	scheduled_at: slot(0),
 	text: "Five example lease questions",
 	media,
 	quality_checks: checks(media),
@@ -252,6 +258,26 @@ test("media replay returns one document, including concurrent delivery", async (
 	);
 });
 
+test("media replay refuses a storage key recorded for another document", async (t) => {
+	const key = id(602);
+	const db = new pg.Client({ connectionString: target.href });
+	await db.connect();
+	t.after(() => db.end());
+	await db.query("set engine.job = 'intake'");
+	await db.query(
+		"insert into document (name, r2_key, content_type) values ('Replay.jpg', $1, 'image/jpeg')",
+		[key],
+	);
+	const response = await upload(
+		jpeg,
+		jpeg.length,
+		"?name=Replay.jpg",
+		env(),
+		key,
+	);
+	assert.deepEqual(await refusal(response), [409, "media_key_conflict"]);
+});
+
 test("a media replay finishes recording an already stored file after a database failure", async (t) => {
 	t.mock.method(console, "error", () => {});
 	const key = id(601);
@@ -313,7 +339,7 @@ test("a post goes in with its text and picture, and reads back alone and in its 
 		social_account_id: LINKEDIN,
 		platform: "linkedin",
 		format: "photo",
-		scheduled_at: "2026-12-29T15:00:00+00:00",
+		scheduled_at: `${WEEK.add({ days: 1 })}T15:00:00+00:00`,
 		status: "scheduled",
 		reason: null,
 		platform_post_id: null,
@@ -365,10 +391,10 @@ test("a post goes in with its text and picture, and reads back alone and in its 
 
 	// Central time's Sunday night and the next Monday fall outside the week.
 	for (const [n, scheduled_at] of [
-		[11, "2026-12-28T05:59:00Z"],
-		[12, "2026-12-28T06:00:00Z"],
-		[13, "2027-01-04T05:59:00Z"],
-		[14, "2027-01-04T06:00:00Z"],
+		[11, `${WEEK}T05:59:00Z`],
+		[12, `${WEEK}T06:00:00Z`],
+		[13, `${WEEK.add({ weeks: 1 })}T05:59:00Z`],
+		[14, `${WEEK.add({ weeks: 1 })}T06:00:00Z`],
 	] as const)
 		await create({ ...photoPost(n, []), format: "text", scheduled_at });
 	const week = (await (await read(`/posts?week=${WEEK}`)).json()) as {
@@ -383,7 +409,7 @@ test("a post goes in with its text and picture, and reads back alone and in its 
 		"not_found",
 	]);
 	// 2027-02-29 does not exist; JavaScript alone would read it as Monday 3/1.
-	for (const day of ["2026-12-29", "2027-02-29"])
+	for (const day of [WEEK.add({ days: 1 }).toString(), "2027-02-29"])
 		assert.deepEqual(await refusal(await read(`/posts?week=${day}`)), [
 			400,
 			"invalid_week",
@@ -391,17 +417,17 @@ test("a post goes in with its text and picture, and reads back alone and in its 
 });
 
 test("a week across a clock change runs from midnight to midnight in Central time", async () => {
-	// Clocks go forward on Sunday 3/14, so the week ends at 05:00 UTC, not 06:00.
+	const nextWeek = springWeek.add({ weeks: 1 });
 	for (const [n, scheduled_at] of [
-		[50, "2027-03-08T05:59:00Z"],
-		[51, "2027-03-08T06:00:00Z"],
-		[52, "2027-03-15T04:59:00Z"],
-		[53, "2027-03-15T05:00:00Z"],
+		[50, `${springWeek}T05:59:00Z`],
+		[51, `${springWeek}T06:00:00Z`],
+		[52, `${nextWeek}T04:59:00Z`],
+		[53, `${nextWeek}T05:00:00Z`],
 	] as const) {
 		const post = { ...photoPost(n, []), format: "text", scheduled_at };
 		assert.equal((await create(post)).status, 201);
 	}
-	const week = (await (await read("/posts?week=2027-03-08")).json()) as {
+	const week = (await (await read(`/posts?week=${springWeek}`)).json()) as {
 		posts: { id: string }[];
 	};
 	assert.deepEqual(
@@ -412,9 +438,9 @@ test("a week across a clock change runs from midnight to midnight in Central tim
 
 test("intake assigns the publisher at the account's cut-over instant", async () => {
 	for (const [n, scheduled_at, external_publisher] of [
-		[20, "2026-12-21T06:00:00Z", "blotato"],
-		[21, "2026-12-21T00:00:00.0000006-06:00", null],
-		[22, "2027-05-03T15:00:00Z", null],
+		[20, `${cutover}T06:00:00Z`, "blotato"],
+		[21, `${cutover}T00:00:00.0000006-06:00`, null],
+		[22, slot(18, 0), null],
 	] as const) {
 		const ready = await create(
 			photoPost(n, [await uploaded()], { scheduled_at }),
@@ -451,9 +477,9 @@ test("a post whose format or files do not fit is refused, and nothing is kept", 
 		[35, { text: " " }, [422, "blank_text"]],
 		[36, { media: [] }, [400, "invalid_post"]],
 		[37, { format: "text" }, [400, "invalid_post"]],
-		[38, { scheduled_at: "2026-12-29T15:00:00" }, [400, "invalid_post"]],
+		[38, { scheduled_at: `${WEEK}T15:00:00` }, [400, "invalid_post"]],
 		[39, { alt_text: "Example" }, [400, "invalid_post"]],
-		[41, { scheduled_at: "2027-02-30T15:00:00Z" }, [400, "invalid_post"]],
+		[41, { scheduled_at: `${year}-02-30T15:00:00Z` }, [400, "invalid_post"]],
 		[42, { media: [UNTYPED] }, [422, "unknown_document"]],
 	] as const) {
 		const post = photoPost(n, [photo], fields);
@@ -461,7 +487,7 @@ test("a post whose format or files do not fit is refused, and nothing is kept", 
 		assert.equal((await read(`/posts/${id(n)}`)).status, 404);
 	}
 	const fittingPhoto = photoPost(40, [photo], {
-		scheduled_at: "2027-01-11T15:00:00Z",
+		scheduled_at: slot(2, 0),
 	});
 	assert.equal((await create(fittingPhoto)).status, 201);
 	assert.deepEqual(await refusal(await create(fittingPhoto)), [
@@ -628,7 +654,7 @@ test("Friday intake publishes committed media and post changes once and skips a 
 	});
 
 	const post = photoPost(60, [document_id], {
-		scheduled_at: "2027-01-18T15:00:00Z",
+		scheduled_at: slot(3, 0),
 	});
 	const save = (body: typeof post) =>
 		send("/posts", { method: "POST", body: JSON.stringify(body) });
@@ -668,7 +694,7 @@ test("Friday intake publishes committed media and post changes once and skips a 
 const flaggedPost = (index: number, findings: unknown) => ({
 	...photoPost(810 + index, []),
 	format: "text",
-	scheduled_at: new Date(Date.UTC(2027, 3, 6 + 7 * index, 15)).toISOString(),
+	scheduled_at: slot(14 + index),
 	approval_reasons: ["quality_warning"],
 	quality_checks: [
 		{ ...checks([])[0], result: "flagged", findings },
@@ -716,7 +742,7 @@ test("intake refuses stored identifiers and unknown nested fields", async (t) =>
 	const post = {
 		...photoPost(70, []),
 		format: "text",
-		scheduled_at: "2027-02-02T15:00:00Z",
+		scheduled_at: slot(5),
 	};
 	const identified = await create({
 		...post,
@@ -756,7 +782,7 @@ test("drawn intake refusals roll back the post, idea, text and receipts", async 
 	const post = {
 		...photoPost(75, []),
 		format: "text",
-		scheduled_at: "2027-02-02T15:00:00Z",
+		scheduled_at: slot(5),
 		idea: {
 			id: id(76),
 			angle: "Example angle",
@@ -829,7 +855,7 @@ test("concurrent intakes can't both take the final format slot on an account", a
 	const textPost = (n: number) => ({
 		...photoPost(n, []),
 		format: "text",
-		scheduled_at: "2027-02-15T15:00:00Z",
+		scheduled_at: slot(10, 0),
 	});
 	assert.equal((await create(textPost(80))).status, 201);
 	const candidates = [textPost(81), textPost(82)];
@@ -869,7 +895,7 @@ test("the external publisher can schedule through the review window on an accoun
 		...photoPost(90, []),
 		social_account_id: FACEBOOK,
 		format: "text",
-		scheduled_at: "2027-03-01T15:00:00Z",
+		scheduled_at: slot(9, 0),
 	});
 	assert.equal(ready.status, 201);
 	assert.partialDeepStrictEqual(await ready.json(), {
@@ -1001,7 +1027,7 @@ test("intake mints HTTPS links with the deployed writer binding and replaces eac
 	const payload = {
 		...photoPost(91, []),
 		format: "text",
-		scheduled_at: "2027-04-20T15:00:00Z",
+		scheduled_at: slot(16),
 		text: "Read {{resource}} and {{guide}}. Save {{resource}}.",
 		links: [
 			{
@@ -1086,7 +1112,7 @@ test("intake validates offers and mints a link to its inquiry page", async () =>
 	const payload = {
 		...photoPost(92, []),
 		format: "text",
-		scheduled_at: "2027-04-27T15:00:00Z",
+		scheduled_at: slot(17),
 		text: "Request {{audit}} or read {{guide}}.",
 	};
 	const request = (link: object, inquiryOrigin?: string) =>
@@ -1177,13 +1203,13 @@ test("intake validates offers and mints a link to its inquiry page", async () =>
 test("a new file for a slide resolves its redraw request and leaves the post drafted", async () => {
 	const [first, second] = [await uploaded(), await uploaded()];
 	const post = photoPost(120, [first], {
-		scheduled_at: "2027-06-08T15:00:00Z",
+		scheduled_at: slot(23),
 		approval_reasons: ["quality_warning"],
 	});
 	const drafted = await create(post);
 	assert.equal(drafted.status, 201, await drafted.clone().text());
 	const scheduled = photoPost(121, [await uploaded()], {
-		scheduled_at: "2027-06-15T15:00:00Z",
+		scheduled_at: slot(24),
 	});
 	const live = await create(scheduled);
 	assert.equal(live.status, 201, await live.clone().text());
@@ -1300,11 +1326,13 @@ test("intake returns a file only while a post uses it", async () => {
 		await uploaded(),
 	];
 	const saved = await create(
-		photoPost(130, [attached], { scheduled_at: "2027-07-06T15:00:00Z" }),
+		photoPost(130, [attached], { scheduled_at: slot(27) }),
 	);
 	assert.equal(saved.status, 201, await saved.clone().text());
 	const other = await create(
-		photoPost(131, [missing], { scheduled_at: "2027-07-06T16:00:00Z" }),
+		photoPost(131, [missing], {
+			scheduled_at: `${WEEK.add({ weeks: 27, days: 1 })}T16:00:00Z`,
+		}),
 	);
 	assert.equal(other.status, 201, await other.clone().text());
 
@@ -1374,7 +1402,7 @@ const readPost = async (post: string) =>
 	(await (await read(`/posts/${post}`)).json()) as Record<string, unknown>;
 
 test("a checked post replaces a flagged draft in its slot once and keeps its idea", async () => {
-	const slotTime = "2027-01-12T15:00:00Z";
+	const slotTime = slot(2);
 	assert.equal((await create(flaggedDraft(900, slotTime))).status, 201);
 	const checked = {
 		id: id(902),
@@ -1417,7 +1445,7 @@ test("a checked post replaces a flagged draft in its slot once and keeps its ide
 });
 
 test("a flagged draft that cannot pass is cancelled with its findings, and bad replacements change nothing", async () => {
-	const slotTime = "2027-01-19T15:00:00Z";
+	const slotTime = slot(3);
 	const draft = await create(flaggedDraft(910, slotTime));
 	assert.equal(draft.status, 201, await draft.text());
 	const replacementPost = (fields: object) => ({
@@ -1435,7 +1463,7 @@ test("a flagged draft that cannot pass is cancelled with its findings, and bad r
 	});
 	for (const [fields, expected] of [
 		[{ approval_reasons: ["ai_detector_warning"] }, "replacement_flagged"],
-		[{ scheduled_at: "2027-01-20T15:00:00Z" }, "different_slot"],
+		[{ scheduled_at: slot(3, 2) }, "different_slot"],
 		[{ social_account_id: LINKEDIN }, "different_slot"],
 		[{ quality_checks: [] }, "checks_missing"],
 		[{ approval_reasons: ["video"], quality_checks: [] }, "checks_missing"],
@@ -1481,7 +1509,7 @@ test("a flagged draft that cannot pass is cancelled with its findings, and bad r
 	});
 
 	const unflagged = await create({
-		...flaggedDraft(920, "2027-01-26T15:00:00Z"),
+		...flaggedDraft(920, slot(4)),
 		approval_reasons: [],
 		quality_checks: checks([]),
 	});
@@ -1513,7 +1541,7 @@ test("a flagged draft that cannot pass is cancelled with its findings, and bad r
 test("a replacement with media needs passing visual checks even when a partner must approve it", async () => {
 	const uploaded = await upload(jpeg);
 	const { document_id } = (await uploaded.json()) as { document_id: string };
-	const scheduled_at = "2027-02-09T15:00:00Z";
+	const scheduled_at = slot(6);
 	const draft = await create(
 		photoPost(930, [document_id], {
 			scheduled_at,
@@ -1535,7 +1563,7 @@ test("a replacement with media needs passing visual checks even when a partner m
 });
 
 test("intake and replacement check the caption even when their receipts pass", async () => {
-	const slotTime = "2027-01-26T15:00:00Z";
+	const slotTime = slot(4);
 	const post = {
 		id: id(982),
 		social_account_id: X,
