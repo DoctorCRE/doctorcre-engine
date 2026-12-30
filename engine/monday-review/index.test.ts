@@ -1266,7 +1266,7 @@ async function clientOutputs(
 		insert into portal_contact(party_id,email_id) values ('${lead}','${email}');
 		insert into portal_enrollment(deal_id,party_id,deal_party_role,enrolled_by) values ('${deal}','${lead}','client_contact','${joeId}')`);
 	await db.query(
-		"insert into portal_session(digest,kind,party_id,email_id,expires_at) values ($1,'client',$2,$3,now()+interval '1 day')",
+		"insert into portal_session(digest,kind,party_id,email_id,expires_at) values ($1,'client',$2,$3,statement_timestamp()+interval '1 day')",
 		[await tokenDigest(token), lead, email],
 	);
 	const call_id = randomUUID();
