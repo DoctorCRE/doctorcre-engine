@@ -573,6 +573,29 @@ test("the client website opens unlocked and the portal copies its link and opens
   await portal.getByRole("button", { name: /^View as Example Updated Contact/ }).waitFor();
 });
 
+test("a migrated client website opens in one click from Manage and Shared items", async (t) => {
+  const { page, grants, previews } = await openPortal(t, { url: `${clientPortal}/w/${contactId}` });
+  const context = page.context();
+  const posts: (string | null)[] = [];
+  await context.route(`${clientPortal}/preview/exchange**`, (route) => {
+    posts.push(route.request().postData());
+    return route.fulfill({ contentType: "text/html", body: "<title>Client website</title>" });
+  });
+  const openWebsite = async () => {
+    const site = page.getByRole("button", { name: /^Open website client\./ }).filter({ visible: true });
+    const [tab] = await Promise.all([context.waitForEvent("page"), site.click()]);
+    await tab.waitForURL(`${clientPortal}/preview/exchange`);
+    await tab.close();
+  };
+  await openWebsite();
+  await page.getByRole("button", { name: "Shared items", exact: true }).click();
+  await openWebsite();
+  assert.deepEqual(previews, [{ section: "website" }, { section: "website" }]);
+  const post = `grant=${previewGrant}&section=website`;
+  assert.deepEqual(posts, [post, post]);
+  assert.deepEqual(grants, [], "a migrated website never asks for a share link");
+});
+
 test("client portal flags an unshareable link and a past planned tour", async (t) => {
   const { page } = await openPortal(t, { width: 390, height: 844, touch: true });
   await page.clock.setFixedTime(new Date("2026-12-24T05:30:00Z"));

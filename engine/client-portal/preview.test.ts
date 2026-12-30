@@ -14,6 +14,7 @@ import type { PortalViewer } from "./home.ts";
 import { endPreviews } from "./preview.ts";
 import { type PortalBindings, routePortal } from "./router.ts";
 import { cookieNames, randomToken, tokenDigest } from "./session.ts";
+import { disabledWebsiteHash } from "./websites.ts";
 
 const appOrigin = "https://app.example.test";
 const partnerSessionRef = "fixture-preview-partner-session";
@@ -118,22 +119,26 @@ test("CP3 partner preview is one click, read only and ends with the partner sess
 			await next();
 		})
 		.post("/api/engine/deals/:deal/client-portal/preview", partnerPortalAccess);
-	async function grant(party = contactA, forDeal = deal) {
-		const response = await partner.request(
+	const requestPreview = (forDeal: string, body: object) =>
+		partner.request(
 			`/api/engine/deals/${forDeal}/client-portal/preview`,
-			{ method: "POST", body: JSON.stringify({ party }) },
+			{ method: "POST", body: JSON.stringify(body) },
 			{
 				DATABASE_WRITER: { connectionString },
 				CLIENT_PORTAL_ORIGIN: origin,
 			},
 		);
-		return response;
-	}
-	const exchange = (value: string, headers: Record<string, string> = {}) =>
+	const grant = (party = contactA, forDeal = deal) =>
+		requestPreview(forDeal, { party });
+	const exchange = (
+		value: string,
+		headers: Record<string, string> = {},
+		extra: Record<string, string> = {},
+	) =>
 		check("/preview/exchange", {
 			method: "POST",
 			headers: { origin: appOrigin, ...headers },
-			body: new URLSearchParams({ grant: value }),
+			body: new URLSearchParams({ grant: value, ...extra }),
 		});
 	const minted = async () => {
 		const response = await grant();
@@ -322,6 +327,138 @@ test("CP3 partner preview is one click, read only and ends with the partner sess
 			assert.equal(viewed.viewer.name, "Example Contact A");
 		},
 	);
+
+	await t.test("one click opens the deal's published website", async () => {
+		const [siteDeal, property, outsiderEmail] = [
+			randomUUID(),
+			randomUUID(),
+			randomUUID(),
+		];
+		const slug = "example-preview-site";
+		const save = (statements: string) =>
+			db.query(
+				`begin; set local engine.job = 'old_system'; ${statements} commit;`,
+			);
+		const refused = async (body: object, status: number, error: string) => {
+			const response = await requestPreview(siteDeal, body);
+			assert.equal(response.status, status);
+			assert.deepEqual(await response.json(), { error });
+		};
+		const website = { section: "website" };
+		await save(`
+			insert into role (slug, label) values ('client', 'Client');
+			insert into how_found (slug, label) values ('referral', 'Referral');
+			update party set how_found = 'referral' where id = '${contactB}';
+			insert into party_role (party_id, role) values ('${contactB}', 'client');
+			insert into client (party_id, owner_user_id) values ('${contactB}', '${owner}');
+			insert into deal (id, name, owner_user_id) values ('${siteDeal}', 'Example Website Deal', '${owner}');
+			insert into deal_party (deal_id, party_id, role) values
+				('${siteDeal}', '${contactA}', 'client_contact'), ('${siteDeal}', '${contactB}', 'client');
+			insert into property (id, address) values ('${property}', '1 Example Avenue');
+			insert into deal_property (deal_id, property_id) values ('${siteDeal}', '${property}');
+			insert into deal_client_website (slug, deal_id, client_party_id, password_hash, disabled_at)
+				values ('${slug}', '${siteDeal}', '${contactB}', '${disabledWebsiteHash}', now());
+			insert into deal_client_website_revision (slug, revision) values ('${slug}', 1);
+			insert into deal_client_website_property (slug, revision, property_id, position, address)
+				values ('${slug}', 1, '${property}', 1, '1 Example Avenue');
+		`);
+		await refused(website, 404, "not_found");
+		await save(`
+			insert into portal_release (kind, deal_id, website_slug, website_revision, released_by)
+				values ('website_revision', '${siteDeal}', '${slug}', 1, '${owner}');
+		`);
+		await refused(website, 404, "not_found");
+		await save(
+			`update deal_client_website_revision set published_at = now() where slug = '${slug}';`,
+		);
+		await refused(website, 409, "no_portal_contact");
+		await save(`
+			insert into party_email (id, party_id, address, label)
+				values ('${outsiderEmail}', '${outsider}', 'outsider@example.test', 'work');
+			insert into portal_contact (party_id, email_id, revoked_at) values ('${outsider}', '${outsiderEmail}', now());
+			insert into deal_party (deal_id, party_id, role) values ('${siteDeal}', '${outsider}', 'client_contact');
+			insert into portal_enrollment (deal_id, party_id, deal_party_role, enrolled_by, enrolled_at, revoked_at) values
+				('${siteDeal}', '${outsider}', 'client_contact', '${owner}', now(), null),
+				('${siteDeal}', '${contactB}', 'client', '${owner}', now(), now());
+		`);
+		await refused(website, 409, "no_portal_contact");
+		await refused({ ...website, party: contactA }, 404, "not_found");
+		await save(`
+			insert into portal_enrollment (deal_id, party_id, deal_party_role, enrolled_by, enrolled_at) values
+				('${siteDeal}', '${contactA}', 'client_contact', '${owner}', now() - interval '1 day'),
+				('${siteDeal}', '${contactB}', 'client', '${owner}', now());
+		`);
+
+		const openedAs = async (body: object) => {
+			const response = await requestPreview(siteDeal, body);
+			assert.equal(response.status, 200);
+			assert.equal(response.headers.get("cache-control"), "private, no-store");
+			const { grant: value, ...rest } = (await response.json()) as Record<
+				string,
+				unknown
+			>;
+			assert.deepEqual(rest, {
+				exchange: `${origin}/preview/exchange`,
+				section: "website",
+			});
+			const redirect = await exchange(String(value), {}, website);
+			assert.equal(redirect.status, 303);
+			const location = redirect.headers.get("location") ?? "";
+			assert.equal(location, `/preview/deals/${siteDeal}/website`);
+			const page = await check(location, {
+				headers: { cookie: previewCookie(redirect).split(";", 1)[0] ?? "" },
+			});
+			assert.equal(page.status, 200);
+			const { viewer, properties } = (await page.json()) as Page & {
+				properties: { address: string }[];
+			};
+			assert.equal(properties[0]?.address, "1 Example Avenue");
+			return viewer.name;
+		};
+		assert.equal(await openedAs(website), "Example Contact B");
+		assert.equal(
+			await openedAs({ ...website, party: contactA }),
+			"Example Contact A",
+		);
+
+		await save(`
+			update portal_enrollment set revoked_at = now() where party_id = '${contactB}' and deal_id = '${siteDeal}';
+			update portal_contact set revoked_at = null where party_id = '${outsider}';
+		`);
+		assert.equal(
+			await openedAs(website),
+			"Example Contact A",
+			"with no client enrolled, the earliest contact is used",
+		);
+
+		assert.equal(
+			(await requestPreview(deal, website)).status,
+			404,
+			"another deal's website does not count",
+		);
+		for (const section of ["messages", "", null, "//example.test", ["website"]])
+			for (const party of [undefined, contactA])
+				await refused({ section, party }, 404, "not_found");
+		for (const party of [null, "", "not-a-party"])
+			await refused({ ...website, party }, 404, "not_found");
+		const response = await grant(contactA, siteDeal);
+		const { grant: value } = (await response.json()) as { grant: string };
+		for (const section of ["messages", "//example.test", "website/../.."]) {
+			const rejected = await exchange(value, {}, { section });
+			assert.equal(rejected.status, 404);
+			assert.equal(rejected.headers.get("location"), null);
+		}
+		assert.equal(
+			(await exchange(value, {}, { section: "" })).headers.get("location"),
+			`/preview/deals/${siteDeal}`,
+		);
+
+		await save(
+			`update portal_release set withdrawn_at = now() where deal_id = '${siteDeal}';`,
+		);
+		await refused(website, 404, "not_found");
+		await refused({ ...website, party: contactA }, 404, "not_found");
+	});
 
 	await t.test(
 		"V-PV-06 partner sign-out ends every preview from that session",

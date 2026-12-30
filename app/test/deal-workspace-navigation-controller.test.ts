@@ -111,7 +111,7 @@ function fixture(t: TestContext, path = "/deals", overrides: Partial<Ports> = {}
         <button id="suggestion-proposal-1">Suggestion</button>
       </div>
       <div id="panelEmailFollowups"></div>
-      <button id="website" data-open-client-website="deal-1">Client website</button>
+      <button id="website" data-open-client-website="deal-1" data-open-client-website-url="https://portal.example.test/w/site">Client website</button>
       <details class="deal-path-more" open><summary>Phases</summary><button data-path-less>Less</button></details>
       <div class="deal-path-ask">Move question</div>`;
     return true;
@@ -190,7 +190,10 @@ function fixture(t: TestContext, path = "/deals", overrides: Partial<Ports> = {}
     },
     refusePanelDetail: record("refuse detail"),
     refreshPanel,
-    openEngineClientWebsite: async () => "Client website is unavailable.",
+    openEngineClientWebsite: async (...args) => {
+      record("open website")(...args);
+      return "Client website is unavailable.";
+    },
     mountActivityAttribution: (root, options) => {
       record("mount attribution")(root.className, options?.engineSignIn);
       return { dispose: record("dispose attribution") };
@@ -351,6 +354,7 @@ test("a path dismissal restores focus and a stale website read suppresses the er
   const website = byId<HTMLButtonElement>("website");
   const pending = navigation.openClientWebsiteFrom(website);
   assert.equal(website.disabled, true);
+  assert.deepEqual(calls.at(-1), ["open website", "deal-1", "https://portal.example.test/w/site"]);
   state.panelDeal = "another-deal";
   await pending;
   assert.equal(website.disabled, false);

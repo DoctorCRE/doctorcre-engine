@@ -135,6 +135,7 @@ test("The summary names a shared date plainly, never by its stored kind", () => 
 test("The summary keeps the website clickable, opening it the way Manage does", () => {
   const site = render(full).querySelector("button[data-open-client-website]");
   assert.equal(site?.getAttribute("data-open-client-website"), deal);
+  assert.equal(site?.getAttribute("data-open-client-website-url"), "https://website.example.test/demo-portal/");
   assert.equal(site?.hasAttribute("disabled"), false);
   assert.match(site?.textContent ?? "", /website\.example\.test\/demo-portal/);
 });
