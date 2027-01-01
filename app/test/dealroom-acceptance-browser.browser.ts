@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import test from "node:test";
+import { openSuggestions } from "./open-suggestions.ts";
 import { required } from "./test-values.ts";
 
 function refusalRows(rows: [string, number, string, string][]): [string, number, string, string][] {
@@ -561,7 +562,7 @@ for (const width of [1440, 390]) {
     await button(late.name).click();
     const openStep = panel.locator(".dcc-step[data-state=active]", { hasText: "due Nov 17" });
     await openStep.waitFor();
-    await panel.locator(".dcc-suggested").click();
+    await openSuggestions(panel);
     await panel.getByRole("list", { name: "Suggested steps" }).getByText(date, { exact: false }).waitFor();
     await panel
       .getByRole("dialog", { name: "Suggested steps" })
@@ -888,7 +889,7 @@ for (const [actor, readsOn, savesOn] of [
       page.getByRole("dialog", { name }).getByRole("button", { name: "Close", exact: true }).click();
     if (!readsOn) await followups.getByText("No email follow-ups.", { exact: true }).waitFor({ timeout: 5000 });
     if (readsOn) {
-      await page.locator(".dcc-suggested").click();
+      await openSuggestions(page);
       const suggested = followups.getByRole("list", { name: "Suggested steps" });
       const planCard = suggested.getByRole("listitem").filter({ hasText: "Send the plan" });
       await planCard.getByText(/^From Example's email, Sun, Nov 1/).waitFor({ timeout: 5000 });
@@ -940,7 +941,7 @@ for (const [actor, readsOn, savesOn] of [
       await path.screenshot({ path: join(evidence, `engine-checklist-${actor}.png`) });
       await closeDialog("Deal details");
       if (savesOn) {
-        await page.locator(".dcc-suggested").click();
+        await openSuggestions(page);
         await followups.evaluate((element) => element.scrollIntoView({ block: "end" }));
         await followups.screenshot({ path: join(evidence, `engine-followups-${actor}.png`) });
         await planCard.getByRole("button", { name: "Edit", exact: true }).click();
@@ -972,7 +973,7 @@ for (const [actor, readsOn, savesOn] of [
             // The receipt dock sits outside the modal Suggested steps dialog.
             await closeDialog("Suggested steps");
             await reload.click();
-            await page.locator(".dcc-suggested").click();
+            await openSuggestions(page);
           } else {
             assert.equal(await reload.count(), 0);
             if (refusal.kind === "next_step") {

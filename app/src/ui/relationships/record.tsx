@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { type Decision, recordViews, type Subject } from "../../../../shared/relationships-core-wire.ts";
 import type { ContactEvidence, LeadRouteSummary, RecordBody } from "../../../../shared/relationships-record-wire.ts";
 import type { SeatRow } from "../../../../shared/relationships-team-wire.ts";
+import { type Fold, FoldButton } from "../deal-rail-fold.tsx";
 import { createBoundedRoot } from "../error-boundary.tsx";
 import { privateSession, sessionFetch } from "../js/private-session.ts";
 import { relationshipsHref } from "../js/routes.ts";
@@ -88,9 +89,15 @@ type RecordRead =
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-type Props = { subject: Subject; className?: string; heading?: "h2" | "h3" };
+type Props = {
+  subject: Subject;
+  className?: string;
+  heading?: "h2" | "h3";
+  /** Folded, the record keeps only its headline in view. */
+  fold?: Fold;
+};
 
-export function RelationshipsRecord({ subject, className, heading: Heading = "h3" }: Props) {
+export function RelationshipsRecord({ subject, className, heading: Heading = "h3", fold }: Props) {
   const { id } = subject;
   const context = subject.kind === "deal" ? "deal" : subject.context;
   const service = subject.kind === "deal" ? subject.service : undefined;
@@ -101,17 +108,17 @@ export function RelationshipsRecord({ subject, className, heading: Heading = "h3
   return (
     <section className={`relationships-record${className ? ` ${className}` : ""}`} aria-label="Relationships">
       <header className="relationships-record-header">
-        <Heading>Relationships</Heading>
+        <Heading>{fold ? <FoldButton fold={fold}>Relationships</FoldButton> : "Relationships"}</Heading>
         <a className="relationships-record-action" href={relationshipsHref(subject, recordViews[context])}>
           Open full map
         </a>
       </header>
-      <RecordAnswer key={`${context}:${id}:${service ?? ""}`} subject={about} />
+      <RecordAnswer key={`${context}:${id}:${service ?? ""}`} subject={about} folded={fold?.open === false} />
     </section>
   );
 }
 
-function RecordAnswer({ subject }: { subject: Subject }) {
+function RecordAnswer({ subject, folded }: { subject: Subject; folded: boolean }) {
   const [read, setRead] = useState<RecordRead>({ status: "loading" });
   const loading = read.status === "loading";
   function reload() {
@@ -151,7 +158,12 @@ function RecordAnswer({ subject }: { subject: Subject }) {
           </button>
         </div>
       )}
-      {answer && <RecordDetails answer={answer} subject={subject} stale={read.status !== "ready"} refresh={reload} />}
+      {answer && <p className="relationships-record-headline">{answer.headline}</p>}
+      {answer && (
+        <div className="relationships-record-body" hidden={folded}>
+          <RecordDetails answer={answer} subject={subject} stale={read.status !== "ready"} refresh={reload} />
+        </div>
+      )}
     </>
   );
 }
@@ -181,7 +193,6 @@ function RecordDetails({
       : originBlocked;
   return (
     <>
-      <p className="relationships-record-headline">{answer.headline}</p>
       {answer.reason && <p>{answer.reason}</p>}
       {answer.limit && <p>{answer.limit}</p>}
       {body.context === "lead" && <p>{body.holder ? `${partners[body.holder]} holds the relationship` : "No owner"}</p>}

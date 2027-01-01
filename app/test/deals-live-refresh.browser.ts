@@ -6,6 +6,7 @@ import type { DealCardAttention } from "../../shared/deals.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import { startWorkerFixture } from "../scripts/fixture-http.ts";
 import { chromium, returnToTab } from "./browser-harness.ts";
+import { openSuggestions } from "./open-suggestions.ts";
 
 const dealId = "00000000-0000-4000-8000-000000000021";
 const stepId = "00000000-0000-4000-8000-000000000022";
@@ -255,9 +256,6 @@ async function openDeals(
 
 // The Command Center's next step, and the Overview dialogs that hold suggestions and dates.
 const activeStep = (page: Page) => page.locator(".dcc-step[data-state=active]");
-async function openSuggestions(page: Page) {
-  await page.locator(".dcc-suggested").click();
-}
 async function openDetails(page: Page) {
   await page.getByRole("button", { name: "Edit details" }).click();
 }

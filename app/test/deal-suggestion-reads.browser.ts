@@ -5,6 +5,7 @@ import type { Page } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import { startWorkerFixture } from "../scripts/fixture-http.ts";
 import { chromium } from "./browser-harness.ts";
+import { openSuggestions } from "./open-suggestions.ts";
 
 const dealId = "00000000-0000-4000-8000-000000000051";
 const joeId = "00000000-0000-4000-8000-000000000052";
@@ -144,7 +145,7 @@ async function openDeal(t: TestContext, { ownersFailFirst }: { ownersFailFirst?:
     socket.send(JSON.stringify({ type: "hello", epoch: "synthetic", seq: 0 }));
   });
   await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}`);
-  await page.getByRole("button", { name: /suggestions$/ }).click();
+  await openSuggestions(page);
   return {
     page,
     data,

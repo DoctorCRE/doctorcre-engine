@@ -1,6 +1,7 @@
 import { criticalDateDisplayLabel } from "../../../shared/calendar.ts";
 import type { NextDealTimeline } from "../../../shared/deals.ts";
 import { decodeRecordInsight, publicInsightUrl, type RecordInsight } from "../../../shared/record-insight.ts";
+import { type AttentionItem, dealAttention, nameKey, type WaitingView } from "./deal-attention-model.ts";
 import { dealPeople, type PeopleDeal } from "./deal-overview-side.ts";
 import {
   chartRow,
@@ -157,8 +158,8 @@ export type CommandCenterInput = DealFacts & {
   }[];
   /** Whether this partner can save on the deal, such as marking a step done. */
   can_save?: boolean;
-  /** How many suggested steps wait for a decision. */
-  suggested?: number;
+  /** The suggested steps waiting for a decision, each with its short heading. */
+  suggestions?: readonly { id: string; title: string }[];
   proposal_ball_holders?: readonly { display_name: string; proposal_id?: string }[];
   proposal_titles?: Readonly<Record<string, string>>;
   unanswered_email?: { activity_id: string; happened_at: string; draft_id: string | null } | null;
@@ -276,7 +277,6 @@ type PropertyCard = {
 };
 export type ContactView = ReturnType<typeof dealPeople>[number];
 type TouchpointView = { kind: "email" | "meeting" | "note" | "activity"; text: string; source: string };
-type WaitingView = { name: string; role: string; reason: string | null };
 type UnansweredView = {
   days: number;
   activityId: string;
@@ -285,10 +285,7 @@ type UnansweredView = {
   subject: string | null;
   summary: string | null;
 };
-export type StandAction = { kind: "proposal" | "step"; id: string };
-type BallView = { name: string; title: string; action: StandAction };
 type NextStepLine = { title: string; who: string | null; overdue: boolean; soon: boolean };
-type IssueView = { text: string; overdue: boolean };
 export type AskDocSkill = "compare_lois" | "client_website";
 type AskDocChip = { label: string; prompt: string; skill?: AskDocSkill };
 export type CommandCenter = {
@@ -309,15 +306,13 @@ export type CommandCenter = {
     context: string | null;
     insight?: RecordInsight;
     insightEvidence?: DealInsightEvidence;
-    waitingOn: WaitingView | null;
-    openIssues: IssueView[];
+    /** Every issue, held proposal and suggestion once, with the most pressing first. */
+    attention: AttentionItem[];
+    hasSuggestions: boolean;
     updated: string | null;
     vitals: VitalView[];
-    waitingAction: StandAction | null;
-    ballInCourt: BallView[];
     unanswered: UnansweredView | null;
     dates: CriticalDateView[];
-    suggested: number;
   };
   canSave: boolean;
   canPark: boolean;
@@ -337,7 +332,8 @@ const TOUCHPOINTS_SHOWN = 3;
 const DATES_SHOWN = 2;
 const SOON_DAYS = 7;
 const DUE_SOON_DAYS = 3;
-const ISSUES_SHOWN = 3;
+/** An older unanswered email moves from its own callout to the end of the attention list. */
+const REPLY_CALLOUT_DAYS = 30;
 
 const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1).replaceAll("_", " ");
 const personName = (slug: string | null | undefined) => (slug ? (partner(slug) ?? capitalized(slug)) : null);
@@ -822,7 +818,6 @@ function vitals(input: CommandCenterInput): VitalView[] {
   ].filter((vital) => vital !== null);
 }
 
-const nameKey = (name: string) => name.trim().toLowerCase();
 const SHORTHAND = 110;
 /** A sentence that only restates the phase, which the track already shows. */
 const PHASE_FILLER =
@@ -845,20 +840,6 @@ function stepLine(step: StepView): NextStepLine {
     overdue: step.overdue,
     soon: step.dueSoon && !step.overdue,
   };
-}
-
-const OVERDUE_ISSUE = /\b(?:past due|overdue|was due)\b/i;
-const ISSUE_STOP_WORDS = new Set(["past", "overdue", "with", "from", "that", "this", "have", "been", "needs"]);
-
-function echoes(issue: string, title: string) {
-  const missedStep = /^(.+) was due /i.exec(issue)?.[1];
-  if (missedStep !== undefined) return missedStep === title;
-  const words = (text: string) => {
-    const matches = text.toLowerCase().match(/\p{L}{4,}/gu) ?? [];
-    return new Set(matches.filter((word) => !ISSUE_STOP_WORDS.has(word)));
-  };
-  const titleWords = words(title);
-  return [...words(issue)].filter((word) => titleWords.has(word)).length >= 2;
 }
 
 /** The open steps already give any Engine "Next: …" segment its own line. */
@@ -886,83 +867,29 @@ function waitingParty(waiting: DealSummaryBrief["waiting_on"] | undefined): Wait
   };
 }
 
-function visibleWaiting(
-  { waitingOn, waitingAction, openIssues }: Pick<CommandCenter["stand"], "waitingOn" | "waitingAction" | "openIssues">,
-  steps: readonly StepView[],
-) {
-  const reason = waitingOn?.reason;
-  if (
-    reason &&
-    waitingAction?.kind !== "proposal" &&
-    (steps.some((step) => step.overdue && step.title === reason) ||
-      openIssues.some((issue) => issue.text.startsWith(`${reason} was due `)))
-  ) {
-    return { waitingOn: null, waitingAction: null };
-  }
-  return { waitingOn, waitingAction };
-}
-
-/** The Engine's brief adds its waiting party, issues and shorthand lines; its waiting party is not repeated as a ball holder. */
-function stand(
-  input: CommandCenterInput,
-  note: Touch | undefined,
-  hasNextSteps: boolean,
-  visibleOverdueTitle: string | null,
-) {
+/** The Engine's brief adds its shorthand lines to the deal's own latest note. */
+function stand(input: CommandCenterInput, note: Touch | undefined, hasNextSteps: boolean) {
   const brief = input.deal_summary ?? input.deal.deal_summary;
   // Only older reads omit last_note. An explicit null suppresses the thread fallback.
   const decided = brief?.last_note !== undefined;
   const recorded = shorthand(brief?.last_note);
   const noted = note ? shorthand(note.text) : null;
   const notedLine = note && noted ? `${noted} · ${dayText(touchDayKey(note.at), input.today)}` : null;
-  const waiting = waitingParty(brief?.waiting_on);
-  const holders = input.proposal_ball_holders ?? [];
-  const proposal =
-    waiting?.reason === "Proposal to review"
-      ? holders.find(({ display_name }) => nameKey(display_name) === nameKey(waiting.name))
-      : null;
-  const step =
-    waiting?.reason && !proposal
-      ? input.next_actions?.find(
-          (step) =>
-            step.status === "open" &&
-            step.display_title === waiting.reason &&
-            nameKey(personName(step.owner) ?? "") === nameKey(waiting.name),
-        )
-      : null;
-  const waitingAction: StandAction | null = proposal?.proposal_id
-    ? { kind: "proposal", id: proposal.proposal_id }
-    : step?.id
-      ? { kind: "step", id: step.id }
-      : null;
-  const routed = new Set<string>();
-  const ballInCourt: BallView[] = holders.flatMap(({ display_name, proposal_id }) => {
-    const title = proposal_id && input.proposal_titles?.[proposal_id];
-    if (!display_name || !proposal_id || !title || proposal_id === proposal?.proposal_id) return [];
-    // One person can hold several proposals with the same title; one pill opens the first.
-    const key = `${nameKey(display_name)}\n${title}`;
-    if (routed.has(key)) return [];
-    routed.add(key);
-    return [{ name: display_name, title, action: { kind: "proposal", id: proposal_id } }];
-  });
   const updated = brief?.updated_at ? touchDayKey(brief.updated_at) : null;
   return {
     lastNote: decided ? recorded : notedLine,
     noteFromTouch: !decided && Boolean(notedLine),
     context: standContext(brief?.context_line, hasNextSteps),
-    waitingOn: waiting,
-    openIssues: (brief?.open_issues ?? [])
-      .map((issue) => plainText(issue, Infinity))
-      .filter(Boolean)
-      .map((text) => ({ text, overdue: OVERDUE_ISSUE.test(text) }))
-      .filter((issue) => !/^Email unanswered · \d+d$/.test(issue.text))
-      .filter((issue) => !(issue.overdue && visibleOverdueTitle && echoes(issue.text, visibleOverdueTitle)))
-      .slice(0, ISSUES_SHOWN)
-      .map((issue) => ({ ...issue, text: plainText(issue.text, 80) })),
     updated: updated ? `No new notes or events since ${dayText(updated, input.today)}` : null,
-    waitingAction,
-    ballInCourt,
-    unanswered: unansweredEmail(input),
+  };
+}
+
+function oldReply({ days, activityId, draftId, from, subject }: UnansweredView): AttentionItem {
+  return {
+    tone: "reply",
+    who: null,
+    text: [`Needs a reply · ${days}d`, from, subject].filter(Boolean).join(" · "),
+    action: { kind: "reply", activityId, draftId },
   };
 }
 
@@ -978,6 +905,21 @@ function unansweredEmail({ unanswered_email: mail, correspondence, today }: Comm
     subject: plainText(sent?.subject, 120) || null,
     summary: plainText(sent?.summary, 200) || null,
   };
+}
+
+/** What waits on the deal: a recent unanswered email in its own callout, and everything else in one list. */
+function standAttention(
+  input: CommandCenterInput,
+  waiting: WaitingView | null,
+  visible: Parameters<typeof dealAttention>[3],
+): Pick<CommandCenter["stand"], "attention" | "hasSuggestions" | "unanswered"> {
+  const issues = (input.deal_summary ?? input.deal.deal_summary)?.open_issues ?? [];
+  const attention = dealAttention(input, waiting, issues, visible);
+  const hasSuggestions = Boolean(input.suggestions?.length);
+  const reply = unansweredEmail(input);
+  return reply && reply.days > REPLY_CALLOUT_DAYS
+    ? { attention: [...attention, oldReply(reply)], hasSuggestions, unanswered: null }
+    : { attention, hasSuggestions, unanswered: reply };
 }
 
 const firstName = (name: string) => nameKey(name).split(/\s+/)[0];
@@ -1099,12 +1041,8 @@ export function dealCommandCenter(input: CommandCenterInput, selectedPhase?: Tra
   const listedSteps = listed.slice(0, NEXT_STEPS_SHOWN);
   const nextSteps = !listed.length && leadShown ? null : listedSteps.map(stepLine);
   const latestNote = touches.find((touch) => touch.kind === "note");
-  const { noteFromTouch, ...standing } = stand(
-    input,
-    latestNote,
-    leadShown || listed.length > 0,
-    leadShown && active.overdue ? active.title : null,
-  );
+  const { noteFromTouch, ...standing } = stand(input, latestNote, leadShown || listed.length > 0);
+  const waiting = waitingParty((input.deal_summary ?? input.deal.deal_summary)?.waiting_on);
   const pool = noteFromTouch ? touches.filter((touch) => touch !== latestNote) : touches;
   const recent = pool.slice(0, TOUCHPOINTS_SHOWN).map(({ at: _, ...entry }) => entry);
   return {
@@ -1117,11 +1055,13 @@ export function dealCommandCenter(input: CommandCenterInput, selectedPhase?: Tra
     stand: {
       ...standing,
       ...dealInsight(input),
-      ...visibleWaiting(standing, [...playbookSteps, ...listedSteps]),
+      ...standAttention(input, waiting, {
+        steps: new Set([...playbookSteps, ...listedSteps].map((step) => step.title)),
+        overdueLead: leadShown && active.overdue ? active.title : null,
+      }),
       nextSteps,
       vitals: vitals(input),
       dates: criticalDates(plan, input.today, lifecycle),
-      suggested: input.suggested ?? 0,
     },
     canSave: input.can_save ?? true,
     canPark: input.can_park ?? true,
@@ -1130,6 +1070,6 @@ export function dealCommandCenter(input: CommandCenterInput, selectedPhase?: Tra
     touchpoints: recent,
     hiddenNotes,
     askDoc: askDocChips(lifecycle, properties.canCompare),
-    askPrompt: askPrompt(lifecycle, active, followUpWith(standing.waitingOn, input.viewer), canCounterOffers),
+    askPrompt: askPrompt(lifecycle, active, followUpWith(waiting, input.viewer), canCounterOffers),
   };
 }
