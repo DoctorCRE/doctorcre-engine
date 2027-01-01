@@ -3167,7 +3167,7 @@ test("filing claims stay on their own deal when one email names two deals", asyn
 		);
 		const { deal_id } = claim.context;
 		assert.ok(deal_id);
-		assert.equal(claim.context.latest_activity_target?.deal_id, deal_id);
+		assert.deepEqual(claim.context.latest_activity_target, { deal_id });
 		deals.push(deal_id);
 		await f.finish(claim.claim_id, {
 			outcome: "nothing_to_do",

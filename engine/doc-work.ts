@@ -357,7 +357,8 @@ async function readClaimContext(
 			left join lateral (${matchedLease}) matched_lease on true
 			left join deal d on d.id = coalesce(s.deal_id, matched_lease.deal_id, (
 				select (array_agg(distinct dp.deal_id))[1] from deal_party dp join deal owned on owned.id = dp.deal_id
-				where dp.party_id = s.party_id and owned.owner_user_id = ${owner} having count(distinct dp.deal_id) = 1
+				where dp.party_id = s.party_id and owned.owner_user_id = ${owner} and not exists (select from event_deal)
+				having count(distinct dp.deal_id) = 1
 			))
 			left join deal_state state on state.deal_id = d.id
 			left join party p on p.id = coalesce(s.party_id, (
@@ -856,8 +857,6 @@ async function dealInEventContext(
 	claim: LiveClaim,
 	dealId: string,
 ) {
-	if (claim.kind === "email_filed")
-		return (await claimDeal(tx, owner, claim)) === dealId;
 	const sharedCall = sql`${claim.kind === "call_finished"} and a.id = ${claim.record_id}::uuid`;
 	const {
 		rows: [direct],
@@ -1011,9 +1010,11 @@ const keepDocActs = async (
 		deal_fact_fills?: unknown[] | undefined;
 	},
 ) => {
-	const contextDealId = deal_fact_fills.length
-		? await claimDeal(tx, owner, claim)
-		: undefined;
+	const contextDealId =
+		deal_fact_fills.length ||
+		(claim.kind === "email_filed" && playbook_completions.length)
+			? await claimDeal(tx, owner, claim)
+			: undefined;
 	return [
 		...(await keepValid(
 			tx,
@@ -1021,7 +1022,10 @@ const keepDocActs = async (
 			playbook_completions,
 			5,
 			docWorkPlaybookCompletion,
-			(c) => completePlaybookStep(tx, owner, claim, c),
+			async (c) =>
+				(claim.kind !== "email_filed" ||
+					c.deal_id.toLowerCase() === contextDealId) &&
+				completePlaybookStep(tx, owner, claim, c),
 		)),
 		...(await keepValid(
 			tx,
