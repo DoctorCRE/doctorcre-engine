@@ -36,10 +36,6 @@ import type { LiveChannelBinding } from "../live/session.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { ACTING_USER, type Stamp } from "../next-save.ts";
-import {
-	dismissAnsweredDrafts,
-	lockConversationDrafts,
-} from "../reply-draft-store.ts";
 import { SaveRefusal } from "../save.ts";
 import { isArguments } from "../save-door.ts";
 import { isUuid } from "../uuid.ts";
@@ -561,8 +557,11 @@ export async function recordEmail(
 				)
 			: undefined;
 	// Deal decisions take the draft lock before the review lock that storing an email takes.
-	if (conversation && replier)
+	if (conversation && replier) {
+		// A static import closes a cycle that loads Doc email before its own rules.
+		const { lockConversationDrafts } = await import("../reply-draft-store.ts");
 		await lockConversationDrafts(tx, replier.id, conversation);
+	}
 	const selfNote =
 		autoFile &&
 		(stored?.self_note ??
@@ -679,8 +678,10 @@ export async function recordEmail(
 		await requestDealFiling(tx, activity_id, withheld, filingReviewEvidence);
 	if (email.sent_capture)
 		await recordSentCapture(tx, email, activity_id, stored !== undefined);
-	if (conversation && replier && mailboxAdded)
+	if (conversation && replier && mailboxAdded) {
+		const { dismissAnsweredDrafts } = await import("../reply-draft-store.ts");
 		await dismissAnsweredDrafts(tx, replier.id, conversation, activity_id);
+	}
 	if (autoFile && mailboxAdded) {
 		const {
 			rows: [storage],
