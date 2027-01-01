@@ -41,6 +41,7 @@ import {
 	unstamped,
 } from "./next-database.test-support.ts";
 import {
+	applyProposalDedupe,
 	copyTest,
 	PRE_DIRECT_FILING_SETTLEMENT,
 	readSchema,
@@ -1630,11 +1631,10 @@ test("the direct deal filing migration installs the settlement, keeps saved requ
 	const migration =
 		(await readSchema("settle-direct-deal-filing.sql")) +
 		"\n" +
-		(await readSchema("add-doc-deal-decisions.sql")) +
-		"\n" +
-		(await readSchema("fix-proposal-dedupe.sql"));
+		(await readSchema("add-doc-deal-decisions.sql"));
 	for (const run of [1, 2]) {
 		await legacy.db.query(migration);
+		await applyProposalDedupe(legacy.db);
 		assert.deepEqual(await settlement(), fresh, `migration run ${run}`);
 	}
 	assert.deepEqual(

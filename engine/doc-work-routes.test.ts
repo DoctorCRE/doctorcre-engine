@@ -15,7 +15,7 @@ import type { listReadyDocWork } from "./doc-work-decisions.ts";
 import { bindHomeCommand } from "./home-doc-notes.ts";
 import { nextTransaction } from "./next-connection.ts";
 import { stampNextSave } from "./next-save.ts";
-import { readSchema } from "./test-copy.ts";
+import { applyProposalDedupe, readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 import worker from "./worker.ts";
 
@@ -1244,9 +1244,8 @@ test("proposal migration retires existing duplicates before indexing and matches
 		(await f.db.query("select from proposal where status='pending'")).rowCount,
 		5,
 	);
-	const migration = await readSchema("fix-proposal-dedupe.sql");
 	for (const run of [1, 2]) {
-		await f.db.query(migration);
+		await applyProposalDedupe(f.db);
 		assert.deepEqual(await schema(), fresh, `migration run ${run}`);
 		assert.deepEqual(
 			(await f.db.query("select what,status from next.proposal order by what"))

@@ -122,6 +122,13 @@ export async function applyReceiptUndoMigration(db: pg.Client) {
 	await db.query(migration.slice(index));
 }
 
+export async function applyProposalDedupe(db: pg.Client) {
+	const migration = await readSchema("fix-proposal-dedupe.sql");
+	const index = migration.indexOf("create unique index concurrently");
+	await db.query(migration.slice(0, index));
+	await db.query(migration.slice(index));
+}
+
 export async function beforeBrokerageSplits(db: pg.Client) {
 	await db.query(
 		await readSchema("count-invoiced-imports-in-commission-order.sql"),

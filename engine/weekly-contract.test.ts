@@ -33,6 +33,7 @@ import {
 import { docRunCeilings } from "./doc-run-ceilings.ts";
 import { nextTransaction } from "./next-connection.ts";
 import {
+	applyProposalDedupe,
 	applyReceiptUndoMigration,
 	copyTest,
 	readSchema,
@@ -906,7 +907,7 @@ test("the forward migration installs on the pinned schema, reruns, keeps rows an
 				"schema/fix-merge-party-territory-reviews.sql",
 			]);
 		}
-		await prior.db.query(await readSchema("fix-proposal-dedupe.sql"));
+		await applyProposalDedupe(prior.db);
 		// This policy freezes production's knowledge_revision column order, which no migration reproduces.
 		const comparable = ({ catalog, functions }: SchemaState) => ({
 			catalog: catalog.filter(

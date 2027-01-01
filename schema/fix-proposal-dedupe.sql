@@ -1,5 +1,5 @@
 begin;
-set local search_path = next, pg_catalog;
+set local search_path = next, pg_temp;
 set local engine.job = 'doc_work';
 set local engine.user_id = '';
 
@@ -9,14 +9,14 @@ alter table doc_event drop constraint doc_event_kind_check,
 	'signed_document_filed', 'call_finished', 'portal_upload', 'website_inquiry', 'collector_failed',
 	'weekly_practice_list', 'weekly_call', 'weekly_update', 'deal_note_added',
 	'outreach_followup_draft'
-));
+)) not valid;
 alter table doc_preference_signal drop constraint doc_preference_signal_job_kind_check,
 	add constraint doc_preference_signal_job_kind_check check (job_kind in (
 	'date_ahead', 'development_match', 'deal_no_next_step', 'deal_quiet', 'email_unanswered', 'email_filed',
 	'signed_document_filed', 'call_finished', 'portal_upload', 'website_inquiry', 'collector_failed',
 	'weekly_practice_list', 'weekly_call', 'weekly_update', 'deal_note_added',
 	'outreach_followup_draft'
-));
+)) not valid;
 
 alter table proposal drop constraint proposal_decision_whole,
 	add constraint proposal_decision_whole check (
@@ -25,7 +25,7 @@ alter table proposal drop constraint proposal_decision_whole,
 		or (status = 'superseded' and decided_at is not null and kind in ('file_to_deal', 'possible_new_deal'))
 		or (status = 'withdrawn' and ((kind = 'workflow_step' and todo_key is not null)
 			or (kind = 'next_step' and activity_kind = 'email' and deal_id is not null))
-			and decided_by_user_id is null and decided_at is not null));
+			and decided_by_user_id is null and decided_at is not null)) not valid;
 
 create or replace function supersede_filing() returns trigger
 language plpgsql set search_path = pg_catalog, next, pg_temp as $$
@@ -141,10 +141,6 @@ with ranked as (
 	where p.status = 'pending' and p.kind = 'next_step' and p.activity_kind = 'email' and p.deal_id is not null
 )
 update proposal p set status = 'withdrawn' from ranked r where r.id = p.id and r.position > 1;
-set constraints all immediate;
-
-create unique index if not exists proposal_one_pending_email_step on proposal (deal_id, activity_id)
-	where status = 'pending' and kind = 'next_step' and activity_kind = 'email' and deal_id is not null;
 
 create or replace function replace_pending_step() returns trigger
 language plpgsql set search_path = pg_catalog, next, pg_temp as $$
@@ -180,3 +176,10 @@ create or replace trigger replace_pending_step before insert on proposal
 	execute function replace_pending_step();
 
 commit;
+
+alter table next.doc_event validate constraint doc_event_kind_check;
+alter table next.doc_preference_signal validate constraint doc_preference_signal_job_kind_check;
+alter table next.proposal validate constraint proposal_decision_whole;
+
+create unique index concurrently if not exists proposal_one_pending_email_step on next.proposal (deal_id, activity_id)
+	where status = 'pending' and kind = 'next_step' and activity_kind = 'email' and deal_id is not null;
