@@ -1450,6 +1450,102 @@ test("deal_no_next_step keeps cross-kind precedence ahead of signed documents wh
 	);
 });
 
+test("filed mail takes only the remaining daily slots after other work", async (t) => {
+	const { db, owner, sweep, write, deal: signedDeal } = await fixture(t);
+	const deal = await quietDeal(db, owner);
+	const upload = randomUUID();
+	const request = randomUUID();
+	for (let i = 0; i < 24; i++)
+		await quietEmail(db, deal, owner, randomUUID(), {
+			age: 5,
+			to: i < 2 ? ["one@example.test"] : [],
+		});
+	await write(`update activity set happened_at='2026-03-03T12:00Z';
+		update activity_about set created_at='2026-03-09T12:00Z';
+		insert into document_kind values ('signed_representation_agreement', 'Agreement');
+		insert into document (name, r2_key, deal_id, kind, content_type, sha256, bytes)
+			values ('Example.pdf', 'agreement', '${signedDeal}', 'signed_representation_agreement', 'application/pdf', repeat('a',64), 1);
+		insert into portal_document_request (id, deal_id, party_id, label, requested_by)
+			select '${request}', deal_id, party_id, 'Example request', '${owner}' from deal_party where deal_id='${deal}';
+		insert into portal_upload (id, request_id, deal_id, uploaded_by, attempt, quarantine_key, bytes, sha256, mime, state)
+			select '${upload}', id, deal_id, party_id, gen_random_uuid(), 'portal-quarantine/${upload}', 1, repeat('b',64), 'application/pdf', 'in_review'
+			from portal_document_request;
+		with account as (
+			insert into social_account (platform, owner_party_id, handle) values ('facebook', '${owner}', 'example') returning id
+		), published as (
+			insert into post (social_account_id, platform, format, scheduled_at, status, published_at, platform_post_id)
+			select id, 'facebook', 'text', now(), 'published', now(), 'example' from account returning id
+		), link as (
+			insert into tracked_link (code, post_id, destination, offer)
+			select 'sample1', id, 'https://example.test/inquire/sample1', 'lease_timeline_audit' from published returning *
+		)
+		insert into marketing_inquiry (id, received_at, link_code, post_id, offer, name, email, outcome)
+			select gen_random_uuid(), now(), code, post_id, offer, 'Example', 'site@example.test', 'needs_review' from link`);
+	await sweep("2026-03-09T18:00Z");
+	const { rows } = await db.query(
+		`select kind from doc_event where owner_user_id=$1 and job_id is not null`,
+		[owner],
+	);
+	assert.equal(rows.length, DAILY_DOC_WORK_CAP);
+	assert.deepEqual(
+		rows
+			.map((r) => r.kind)
+			.filter((kind) => kind !== "email_filed")
+			.sort(),
+		[
+			"deal_quiet",
+			"email_unanswered",
+			"email_unanswered",
+			"portal_upload",
+			"signed_document_filed",
+			"website_inquiry",
+		],
+	);
+});
+
+test("a new quiet spell after a reply queues one fresh reminder per deal and unanswered exchange", async (t) => {
+	const { db, owner, sweep, write } = await fixture(t);
+	const deal = await quietDeal(db, owner);
+	const thread = randomUUID();
+	const mail = async (day: string, reply = false) => {
+		const id = await quietEmail(
+			db,
+			deal,
+			owner,
+			thread,
+			reply
+				? { sender: "one@example.test", to: [`${deal}@example.test`] }
+				: { to: ["one@example.test"] },
+		);
+		await write(
+			`update activity set happened_at='2026-03-${day}T12:00Z' where id='${id}'`,
+		);
+		return id;
+	};
+	const reminders = async (day: string) => {
+		const at = `2026-03-${day}T18:00Z`;
+		await Promise.all([sweep(at), sweep(at)]);
+		return (
+			await db.query(`select e.kind, e.record_id, w.state from doc_event e join doc_work w on w.id=e.job_id
+			where e.kind in ('deal_quiet','email_unanswered') order by e.detected_at,e.kind`)
+		).rows;
+	};
+	const pair = (id: string, state: string) => [
+		{ kind: "deal_quiet", record_id: deal, state },
+		{ kind: "email_unanswered", record_id: id, state },
+	];
+	await mail("03");
+	const first = await mail("04");
+	assert.deepEqual(await reminders("09"), pair(first, "queued"));
+	await mail("10", true);
+	await mail("11");
+	const second = await mail("12");
+	assert.deepEqual(await reminders("17"), [
+		...pair(first, "expired"),
+		...pair(second, "queued"),
+	]);
+});
+
 test("parallel sweeps queue just the newest unanswered message per deal conversation", async (t) => {
 	const { db, detect, deal, owner, write } = await fixture(t);
 	const to = ["one@example.test"];

@@ -1173,6 +1173,48 @@ for (const [kind, from, evidence, to] of [
 	});
 }
 
+test("Home hides replaced work in both lists but keeps Field Notes and pending drafts", async (t) => {
+	const f = await fixture(t);
+	const newer = await f.addMail();
+	const notes = randomUUID();
+	const first = randomUUID();
+	const last = randomUUID();
+	await f.db.query(`set local engine.job='old_system';
+		update email set conversation_id='shared-thread';
+		update activity set happened_at=now()-interval '1 hour' where id='${f.mail}';
+		with events as (
+			insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version) values
+				('${first}', 'quiet', 'deal_quiet', '${f.owner}', 'deal', '${f.deal}', '1'),
+				('${last}', 'unanswered', 'email_unanswered', '${f.owner}', 'activity', '${newer}', '1'),
+				('${notes}', 'notes', 'weekly_practice_list', '${f.owner}', 'candidate', gen_random_uuid(), '1')
+			returning *
+		)
+		insert into doc_work (id, event_id, owner_user_id, state, run_ceiling_seconds, spend_ceiling_cents, title, why_now, finished_at)
+			select id, id, owner_user_id, 'ready', 1200, 0, case when id='${notes}' then 'Field Notes · Example' else kind end, 'Review', now() from events;
+		set local engine.job='doc_work';
+		insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, doc_work_id, deal_id, what, owner_party_id)
+			values ('next_step', '${f.mail}', 'email', 'Example', 'doc_work', '${first}', '${f.deal}', 'Review plans', '${f.owner}');`);
+	const visible = async (...ids: string[]) => {
+		const ready = (await f.list()).map(({ id }) => id).sort();
+		const ranked = (
+			await f.read<Awaited<ReturnType<typeof readRankedHome>>>("ranked")
+		).items
+			.filter(({ kind }) => kind === "doc_work")
+			.map(({ record }) => record.ref.id)
+			.sort();
+		assert.deepEqual({ ready, ranked }, { ready: ids.sort(), ranked: ids });
+	};
+	await visible(first, last, notes);
+	await f.db.query(`set local engine.job='doc_work';
+		insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, doc_work_id, deal_id, what, owner_party_id)
+			values ('next_step', '${newer}', 'email', 'Example', 'doc_work', '${last}', '${f.deal}', 'Confirm terms', '${f.owner}');`);
+	await visible(last, notes);
+	await f.db.query(`set local engine.job='doc_work';
+		insert into reply_draft (doc_work_id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
+			values ('${first}', '${f.mail}', '${f.owner}', 'doc_work', 'Example', 'Example', 'Example')`);
+	await visible(first, last, notes);
+});
+
 test("concurrent Doc suggestions leave one pending step on the newest email, including retries", async (t) => {
 	const f = await fixture(t);
 	const newer = await f.addMail();
