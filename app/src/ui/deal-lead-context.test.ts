@@ -62,7 +62,7 @@ const radar: DealRadarMatch = {
 };
 
 const markup = (before_deal?: DealLeadHistory, radar_matches?: DealRadarMatch[]) =>
-  renderToStaticMarkup(createElement(DealLeadContext, { before_deal, radar_matches }));
+  renderToStaticMarkup(createElement(DealLeadContext, { before_deal, radar_matches, fold: () => ({ open: true, toggle() {} }) }));
 
 test("lead history is one flat panel of short highlights, files and research", () => {
   const { document } = new JSDOM(markup(history)).window;

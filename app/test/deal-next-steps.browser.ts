@@ -6,6 +6,7 @@ import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import { startWorkerFixture } from "../scripts/fixture-http.ts";
 import worker from "../src/worker.ts";
 import { chromium } from "./browser-harness.ts";
+import { openSuggestions } from "./open-suggestions.ts";
 import { stepItemProgressFixture } from "./step-item-progress-fixture.ts";
 
 const shots = "out/test-artifacts/deal-next-steps";
@@ -402,7 +403,7 @@ async function openDeal(
   await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}`);
   await page.getByRole("region", { name: "Deal plan" }).waitFor();
   const dialog = page.getByRole("dialog", { name: "Suggested steps" });
-  await page.getByRole("button", { name: /^\d+ suggestions?$/ }).click();
+  await openSuggestions(page);
   if (!holdEmail)
     await dialog.getByText("Our lender cannot fund until late February", { exact: false }).first().waitFor();
   return {

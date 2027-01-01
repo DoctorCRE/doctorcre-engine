@@ -41,6 +41,7 @@ const unansweredEmail = id(0xe501);
 const replyDraft = id(0xe511);
 const openProposal = id(0xe512);
 const partnerProposal = id(0xe513);
+const denseDeal = id(0xd419);
 
 const todo = (key: string, phase: string, label: string, state: "finished" | "current" | "expected", n: number) =>
   state === "finished"
@@ -365,6 +366,53 @@ function negotiating() {
   };
 }
 
+const denseAsks = Array.from({ length: 15 }, (_, n) => `Send example vendor ${n + 1} the revised sample floor plan`);
+
+/** Every slot full at once: 15 suggestions, 6 of them held, 4 issues, 8 contacts, 6 properties and an unanswered origin. */
+function dense() {
+  const read = negotiating();
+  const ask = (n: number) => id(0xe700 + n);
+  const [firstOffer] = read.offers;
+  return {
+    ...read,
+    id: denseDeal,
+    deal_id: denseDeal,
+    name: "Example Dense Practice Relocation",
+    deal_summary: {
+      waiting_on: { role: "", name: "Joe", reason: "Proposal to review" },
+      open_issues: [
+        "Email unanswered · 2d",
+        "Example survey was due Nov 30",
+        denseAsks[0],
+        "Build-out scope needs the contractor's sign-off",
+        "Example signage rights are unsettled",
+      ],
+      updated_at: "2026-12-06T15:00:00Z",
+      last_note: "Example landlord will hold the rent if the build-out allowance comes down. ".repeat(2),
+      context_line: "Example client wants to open before the spring rush and needs the larger suite",
+    },
+    unanswered_email: { activity_id: unansweredEmail, happened_at: "2026-12-03T15:00:00Z", draft_id: null },
+    proposal_ball_holders: denseAsks
+      .slice(0, 6)
+      .map((_, n) => ({ proposal_id: ask(n), user_id: id(1), display_name: n === 5 ? "Dell" : "Joe", routing_revision: "1" })),
+    workflow_suggestions: denseAsks.map((what, n) => ({ proposal_id: ask(n), what })),
+    participants: Array.from({ length: 8 }, (_, n) => ({
+      role: "client_contact",
+      name: `Sample Contact ${n + 1}`,
+      party_id: id(0xe800 + n),
+      phone: "555-0102",
+      email: "example@example.test",
+    })),
+    properties: Array.from({ length: 6 }, (_, n) => ({
+      id: id(0xf401 + n),
+      name: `Example Building ${n + 1}`,
+      address: `${n + 1}00 Example Way`,
+    })),
+    offers: Array.from({ length: 6 }, (_, n) => ({ ...firstOffer, id: id(0xf501 + n), property_id: id(0xf401 + n) })),
+    commission: null,
+  };
+}
+
 /** A deal led by a workflow to-do, with no partner step; `workflow` makes that to-do's card openable. */
 function todoLed(dealId: string, workflow: boolean) {
   const read = detail(dealId, "due_diligence");
@@ -587,6 +635,7 @@ async function openDeal(
     [workflowDeal, () => todoLed(workflowDeal, true)],
     [resultDeal, results.read],
     [negotiatingDeal, negotiating],
+    [denseDeal, dense],
     [closedDeal, () => ({ ...bare(), id: closedDeal, deal_id: closedDeal, phase: "closed" })],
     [
       closedWonDeal,
@@ -855,7 +904,7 @@ async function openDeal(
         if (path === "/auth/session")
           return Response.json(overview?.readOnly ? { ...session, read_only: true } : session);
         if (overview && path === "/api/engine/prospects") return Response.json({ count: 0, prospects: [] });
-        if (overview && path === "/api/engine/relationships/decision") {
+        if ((overview || dealId === denseDeal) && path === "/api/engine/relationships/decision") {
           const version = "a".repeat(64);
           const origin = {
             deal: { id: dealId, name: "Example search" },
@@ -1150,9 +1199,7 @@ test("Overview shows the overdue lead once and retains a different overdue issue
   await expect(page.getByText(/Waiting on Joe.*Review the example counter/)).toHaveCount(0);
   await expect(page.locator('.dcc-step[data-state="active"]')).toContainText(prospectStep);
   await expect(page.locator('.dcc-step[data-state="active"]')).toContainText("Overdue");
-  await expect(page.getByRole("list", { name: "Open issues" }).getByRole("listitem")).toHaveText([
-    unrelatedProspectIssue,
-  ]);
+  await expect(page.getByRole("group", { name: "Needs attention" })).toHaveText(unrelatedProspectIssue);
 });
 
 test("Overview uses a friendly label for a key date that needs review", async (t) => {
@@ -1221,6 +1268,95 @@ test("the Command Center fits a computer screen with no scroll on every phase", 
           }
           assert.deepEqual(errors, []);
         });
+});
+
+for (const [width, height] of [
+  [1440, 900],
+  [1280, 800],
+] as const)
+  for (const theme of ["dark", "light"] as const)
+    test(`a dense deal is one view with nothing to scroll at ${width}x${height} in ${theme}`, async (t) => {
+      const browser = await chromium.launch();
+      t.after(() => browser.close());
+      const { page, errors } = await openDeal(t, browser, denseDeal, { width, height, theme });
+      const rail = page.getByRole("complementary", { name: "Deal context" });
+      await expect(rail.getByText("Example team")).toBeVisible();
+      await page.screenshot({ path: `${shots}/dense-${width}-${theme}.png` });
+      const fit = await page.evaluate(() => {
+        const screen = document.querySelector(".dcc-body")?.getBoundingClientRect();
+        const inside = (node: Element) => {
+          const { top, bottom } = node.getBoundingClientRect();
+          return !!screen && top >= screen.top - 0.5 && bottom <= screen.bottom + 0.5;
+        };
+        return {
+          page: document.documentElement.scrollHeight - innerHeight,
+          columns: [...document.querySelectorAll(".dcc-col")].map((column) => column.scrollHeight - column.clientHeight),
+          outside: [
+            ...document.querySelectorAll(
+              ".dcc-phase, .dcc-date, .dcc-col > section, .dcc-step, .dcc-actions .btn, .dcc-offer, .dcc-chip, .dcc-col h2",
+            ),
+          ]
+            .filter((node) => node.checkVisibility() && !inside(node))
+            .map((node) => node.textContent?.slice(0, 40)),
+        };
+      });
+      assert.ok(fit.page <= 0, `the page needs ${fit.page}px more`);
+      assert.deepEqual(fit.columns, [0, 0], "neither column needs to scroll");
+      assert.deepEqual(fit.outside, [], "every panel, step, card and action is on screen");
+
+      const attention = page.getByRole("group", { name: "Needs attention" });
+      const bar = await attention.boundingBox();
+      assert.ok(bar && bar.height <= 36, `the attention bar is one line, not ${bar?.height}px`);
+      await expect(attention.getByRole("button", { name: /Example survey was due Nov 30/ })).toHaveCount(0);
+      await expect(attention).toContainText("Example survey was due Nov 30");
+      await attention.getByRole("button", { name: "18 to review" }).click();
+      const sheet = page.getByRole("dialog", { name: "To review" });
+      const rows = sheet.getByRole("listitem");
+      await expect(rows).toHaveCount(18);
+      for (const ask of denseAsks) await expect(rows.filter({ hasText: new RegExp(`${ask}$`) })).toHaveCount(1);
+      await expect(rows.nth(1)).toContainText("Ball with Joe");
+      assert.ok(await sheet.evaluate((node) => node.getBoundingClientRect().bottom <= innerHeight));
+      await page.screenshot({ path: `${shots}/dense-sheet-${width}-${theme}.png` });
+      await sheet.getByRole("button", { name: new RegExp(`${denseAsks[8]}$`) }).click();
+      await expect(sheet).toBeHidden();
+      await expect(page.getByRole("heading", { name: denseAsks[8], exact: true })).toBeFocused();
+      assert.deepEqual(errors, []);
+    });
+
+test("a dense deal reads down a phone with a one-line attention bar and no sideways scroll", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const theme of ["dark", "light"] as const) {
+    const { page, errors } = await openDeal(t, browser, denseDeal, { width: 390, height: 844, theme, touch: true });
+    await page.screenshot({ path: `${shots}/dense-390-${theme}.png`, fullPage: true });
+    const bar = await page.getByRole("group", { name: "Needs attention" }).boundingBox();
+    assert.ok(bar && bar.height <= 48, `one touch row, not ${bar?.height}px`);
+    assert.equal((await overflow(page)).horizontal, 0);
+    await expect(page.getByRole("region", { name: "Touchpoints" }).getByRole("listitem").first()).toBeVisible();
+    await expect(page.getByRole("radio", { name: "Unanswered" })).toBeVisible();
+    assert.deepEqual(errors, []);
+  }
+});
+
+test("the context column opens one section at a time beside the plan", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page, errors } = await openDeal(t, browser, denseDeal, { width: 1280, height: 800 });
+  const rail = page.getByRole("complementary", { name: "Deal context" });
+  const fold = (name: string) => rail.getByRole("button", { name, exact: true });
+  await expect(fold("Touchpoints")).toHaveAttribute("aria-expanded", "true");
+  await fold("Relationships").click();
+  await expect(rail.getByRole("radio", { name: "Unanswered" })).toBeVisible();
+  await expect(fold("Touchpoints")).toHaveAttribute("aria-expanded", "false");
+  await rail.getByRole("button", { name: "Edit commission" }).click();
+  await expect(rail.getByLabel("Gross commission ($)")).toBeVisible();
+  await expect(fold("Relationships")).toHaveAttribute("aria-expanded", "false");
+  assert.deepEqual(
+    await rail.evaluate((column) => column.scrollHeight - column.clientHeight),
+    0,
+    "an open section scrolls inside itself",
+  );
+  assert.deepEqual(errors, []);
 });
 
 test("the deal header's tabs, facts and signing date never overlap, with all five workspace tabs", async (t) => {
@@ -1431,7 +1567,7 @@ test("a deal with three touchpoints and imported notes scrolls inside its contex
   assert.deepEqual(await overflow(page, { columns: false }), { vertical: 0, horizontal: 0 });
 });
 
-test("the desktop right rail has 24px between sections and a hairline between columns", async (t) => {
+test("the desktop right rail has 12px between sections and a hairline between columns", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const { page } = await openDeal(t, browser, separateClientDeal, { width: 1440, height: 900 });
@@ -1445,7 +1581,7 @@ test("the desktop right rail has 24px between sections and a hairline between co
   );
   assert.equal(gaps.length, 3);
   assert.ok(
-    gaps.every((gap) => Math.abs(gap - 24) <= 1),
+    gaps.every((gap) => Math.abs(gap - 12) <= 1),
     JSON.stringify(gaps),
   );
   const seam = await page.locator(".dcc-body").evaluate((node) => {
@@ -2183,7 +2319,14 @@ test("Where we stand lists extra steps and keeps distinct issues in Negotiating"
   const stand = page.getByRole("region", { name: "Where we stand" });
   await expect(stand.locator(".dcc-lines dt").first()).toHaveText("Next steps");
   assert.ok((await stand.locator(".dcc-lines dd").first().locator("li").count()) > 1);
-  await expect(stand.locator(".dcc-issues li")).toHaveText(["Build-out scope needs the contractor's sign-off"]);
+  const attention = stand.getByRole("group", { name: "Needs attention" });
+  await expect(attention).toContainText("Build-out scope needs the contractor's sign-off");
+  await attention.getByRole("button", { name: "2 to review" }).click();
+  await expect(page.getByRole("dialog", { name: "To review" }).getByRole("listitem")).toHaveText([
+    "Build-out scope needs the contractor's sign-off",
+    "Waiting on Example Elena Agent · Landlord's broker · Answer on the free-rent counter",
+  ]);
+  await page.keyboard.press("Escape");
   const who = stand.locator(".dcc-next-who");
   await expect(who.first()).toContainText("Dell · due Dec 11");
   assert.deepEqual(
@@ -2717,10 +2860,15 @@ test("Overview opens the exact unanswered email, reply draft and proposals", { t
   assert.ok(sent);
   assert.partialDeepStrictEqual(sent[1], { body: "Here is the revised example reply.", version: 2 });
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: /Ball with Joe · Check the example zoning letter/ }).click();
+  const attention = page.getByRole("group", { name: "Needs attention" });
+  await attention.getByRole("button", { name: "Ball with Joe · Check the example zoning letter" }).click();
   await expect(page.getByRole("heading", { name: "Check the example zoning letter" })).toBeFocused();
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: /Waiting on Dell · Proposal to review/ }).click();
+  await attention.getByRole("button", { name: "2 to review" }).click();
+  await page
+    .getByRole("dialog", { name: "To review" })
+    .getByRole("button", { name: "Ball with Dell · Review the example signage proposal" })
+    .click();
   await expect(page.getByRole("heading", { name: "Review the example signage proposal" })).toBeFocused();
 });
 
@@ -2844,37 +2992,36 @@ test("the viewing partner is never asked to follow up with themself, and each em
   });
 });
 
-test("Overview contacts show five rows per column with no nested scroll", { timeout: 120_000 }, async (t) => {
+test("Overview contacts read across two columns beside the plan and down one on a phone", {
+  timeout: 120_000,
+}, async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   for (const width of [1440, 390]) {
     const { page } = await openDeal(t, browser, actionsDeal, { width, height: 900, touch: width === 390 });
-    const contacts = page.getByRole("region", { name: "Contacts" });
-    const list = contacts.locator(".dcc-contacts");
-    await expect(list).not.toHaveAttribute("tabindex");
-    const boxes = await list.getByRole("listitem").evaluateAll((items) =>
+    const list = page.getByRole("region", { name: "Contacts" }).locator(".dcc-contacts");
+    const people = await list.getByRole("listitem").evaluateAll((items) =>
       items.map((item) => {
-        const { top, left, bottom } = item.getBoundingClientRect();
-        const ways = item.querySelector(".dcc-ways")?.getBoundingClientRect();
-        return { top, left, bottom, waysTop: ways?.top, waysLeft: ways?.left };
+        const name = item.querySelector(".dcc-who > :first-child");
+        return {
+          top: item.getBoundingClientRect().top,
+          cut: !name || name.scrollWidth > name.clientWidth,
+          full: name?.getAttribute("title") === name?.textContent,
+        };
       }),
     );
-    const [first, second, , , fifth, sixth, , , , tenth, eleventh] = boxes;
-    assert.ok(first && second && fifth && sixth && tenth && eleventh, "more than ten contacts");
-    assert.equal(first.left, fifth.left);
-    assert.equal(first.top, sixth.top);
-    assert.ok(sixth.left > first.left);
-    assert.equal(second.left, second.waysLeft);
-    assert.ok(second.waysTop && second.waysTop > second.top);
-    assert.ok(eleventh.top >= tenth.bottom - 1);
-    const frame = await list.boundingBox();
-    assert.ok(frame);
-    assert.ok(Math.max(...boxes.map(({ bottom }) => bottom)) <= frame.y + frame.height + 1, "no contact is clipped");
-    assert.deepEqual(
-      await list.evaluate((node) => [getComputedStyle(node).overflowY, node.scrollHeight <= node.clientHeight]),
-      ["visible", true],
-    );
-    await expect(contacts.getByRole("button", { name: /more/ })).toHaveCount(0);
+    assert.equal(people.length, 12);
+    assert.equal(people[0]?.top === people[1]?.top, width === 1440);
+    assert.ok(people.every(({ cut, full }) => full && !(cut && width === 390)));
+    const { scrolls, height } = await list.evaluate((node) => ({
+      scrolls: node.scrollHeight > node.clientHeight + 1,
+      height: node.clientHeight,
+    }));
+    assert.equal(scrolls, width === 1440, "only the column beside the plan bounds its list");
+    if (width === 1440) assert.ok(height <= 142, `${height}px`);
+    const last = list.getByRole("listitem").last();
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport({ ratio: 1 });
   }
 });
 
@@ -3028,6 +3175,10 @@ async function inspectEvidence(
   await checkTarget(summary, width);
   const citation = stand.getByText(proof.link_reason, { exact: false });
   await expect(citation).toBeHidden();
+  if (width === 1440 && proof.kind !== "inquiry")
+    await page
+      .getByRole("button", { name: proof.kind === "local_context" ? "Territory Radar" : "Lead history", exact: true })
+      .click();
   const requests: string[] = [];
   page.on("request", (request) => requests.push(request.url()));
   await summary.focus();
@@ -3212,13 +3363,12 @@ for (const { width, theme, withRadarItemId } of [
       /\/territory-radar\?.*view=all.*item=00000000-0000-4000-8000-000000000005/,
     );
 
-    const externalLinks = page.locator(`a[href="${practiceMatch.evidence.source_url}"]`);
-    await expect(externalLinks).toHaveCount(1);
-    await checkTarget(externalLinks, width);
-
     await jump.click();
     const targetRow = page.locator(`#deal-evidence-research-${distinctSignalId}`);
     await expect(targetRow).toBeFocused();
+    const externalLinks = page.locator(`a[href="${practiceMatch.evidence.source_url}"]`);
+    await expect(externalLinks).toHaveCount(1);
+    await checkTarget(externalLinks, width);
 
     assert.equal((await overflow(page)).horizontal, 0);
     assert.deepEqual(writes, []);

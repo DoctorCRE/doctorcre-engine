@@ -4,6 +4,7 @@ client-relationships-record {
 }
 
 .relationships-record,
+.relationships-record-body:not([hidden]),
 .relationships-origin {
   display: grid;
   gap: var(--space-2);

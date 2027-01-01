@@ -509,12 +509,14 @@ test("Park deal shows only where the deal can still be parked or revived", () =>
   assert.equal(dealCommandCenter(input({ can_park: false })).canPark, false);
 });
 
-test("Mark done shows only where the partner can save, and suggested steps are counted", () => {
+test("Mark done shows only where the partner can save", () => {
   assert.equal(dealCommandCenter(input()).canSave, true);
-  const view = dealCommandCenter(input({ can_save: false, suggested: 2 }));
-  assert.equal(view.canSave, false);
-  assert.equal(view.stand.suggested, 2);
+  assert.equal(dealCommandCenter(input({ can_save: false })).canSave, false);
 });
+
+/** Each attention row as its tone, whose move it is and its words. */
+const attention = ({ stand }: ReturnType<typeof dealCommandCenter>) =>
+  stand.attention.map(({ tone, who, text }) => [tone, who && `${who.relation} ${who.name}`, text]);
 
 test("skipped template steps fold out with their reason and proved steps show their proof", () => {
   const view = dealCommandCenter(input());
@@ -592,7 +594,7 @@ test("where we stand lists the partners' open steps in short lines, never intern
   assert.doesNotMatch(JSON.stringify(fromResearch), /Proposal|[0-9a-f]{8}-|phase|Negotiating/i);
   assert.equal(view.stand.lastNote, null);
   assert.equal(view.stand.context, null);
-  assert.deepEqual(view.stand.ballInCourt, []);
+  assert.deepEqual(view.stand.attention, []);
   const quiet = dealCommandCenter(input({ plan: null, next_actions: [] }));
   assert.deepEqual(quiet.stand.nextSteps, []);
   const workflow = input({ next_actions: [], plan: { ...plan, rows: plan.rows.filter((row) => row.kind !== "step") } });
@@ -644,9 +646,13 @@ test("Last note follows the Engine brief and falls back to the thread on older r
 });
 
 test("ball in court names the routed item and preserves its exact target", () => {
-  const { stand } = dealCommandCenter(
+  const view = dealCommandCenter(
     input({
-      deal_summary: { ...brief, waiting_on: { name: "Dell", role: "partner", reason: "Proposal to review" } },
+      deal_summary: {
+        ...brief,
+        waiting_on: { name: "Dell", role: "partner", reason: "Proposal to review" },
+        open_issues: [],
+      },
       proposal_ball_holders: [
         { display_name: "Dell", proposal_id: "proposal-dell" },
         { display_name: "Joe", proposal_id: "proposal-joe" },
@@ -656,11 +662,18 @@ test("ball in court names the routed item and preserves its exact target", () =>
       unanswered_email: { activity_id: "source-email", happened_at: "2026-12-03T15:00:00Z", draft_id: "draft" },
     }),
   );
-  assert.deepEqual(stand.waitingAction, { kind: "proposal", id: "proposal-dell" });
-  assert.deepEqual(stand.ballInCourt, [
-    { name: "Joe", title: "Read the counter", action: { kind: "proposal", id: "proposal-joe" } },
+  assert.deepEqual(attention(view), [
+    ["court", "Ball with Dell", "Check the signage"],
+    ["court", "Ball with Joe", "Read the counter"],
   ]);
-  assert.deepEqual(stand.unanswered, {
+  assert.deepEqual(
+    view.stand.attention.map((item) => item.action),
+    [
+      { kind: "proposal", id: "proposal-dell" },
+      { kind: "proposal", id: "proposal-joe" },
+    ],
+  );
+  assert.deepEqual(view.stand.unanswered, {
     days: 4,
     activityId: "source-email",
     draftId: "draft",
@@ -670,7 +683,7 @@ test("ball in court names the routed item and preserves its exact target", () =>
   });
 });
 
-test("ball in court shows one pill for the same person and item routed more than once", () => {
+test("ball in court shows one row for the same person and item routed more than once", () => {
   const { stand } = dealCommandCenter(
     input({
       proposal_ball_holders: ["a", "b", "c", "d"].map((key) => ({
@@ -682,17 +695,89 @@ test("ball in court shows one pill for the same person and item routed more than
       ),
     }),
   );
-  assert.deepEqual(stand.ballInCourt, [
-    { name: "Joe", title: "Follow-up — Demo clinic", action: { kind: "proposal", id: "proposal-a" } },
-    { name: "Dell", title: "Follow-up — Demo clinic", action: { kind: "proposal", id: "proposal-d" } },
+  assert.deepEqual(
+    stand.attention.map(({ who, action }) => [who?.name, action]),
+    [
+      ["Joe", { kind: "proposal", id: "proposal-a" }],
+      ["Dell", { kind: "proposal", id: "proposal-d" }],
+    ],
+  );
+});
+
+test("one proposal named by an issue, its holder and its suggestion is one attention row", () => {
+  const view = dealCommandCenter(
+    input({
+      deal_summary: {
+        ...brief,
+        waiting_on: { name: "Joe", role: "", reason: "Proposal to review" },
+        open_issues: ["Email unanswered · 2d", "Check the signage", "Parking ratio", "Site plan was due Dec 1"],
+      },
+      suggestions: [
+        { id: "proposal-a", title: "Read the counter" },
+        { id: "proposal-b", title: "Check the signage" },
+        { id: "proposal-c", title: "Order the survey" },
+      ],
+      proposal_ball_holders: [
+        { display_name: "Joe", proposal_id: "proposal-a" },
+        { display_name: "Joe", proposal_id: "proposal-b" },
+      ],
+      proposal_titles: { "proposal-a": "Read the landlord's counter in full", "proposal-b": "Check every sign" },
+    }),
+  );
+  assert.deepEqual(attention(view), [
+    ["overdue", null, "Site plan was due Dec 1"],
+    ["issue", "Ball with Joe", "Check the signage"],
+    ["issue", null, "Parking ratio"],
+    ["court", "Ball with Joe", "Read the counter"],
+    ["suggested", null, "Order the survey"],
   ]);
+});
+
+test("suggestions headed alike, or only with the deal's name, show what each one asks", () => {
+  const followUp = `Follow-up — ${input().deal.name}`;
+  const view = (headings: string[]) =>
+    attention(
+      dealCommandCenter(
+        input({
+          suggestions: headings.map((title, n) => ({ id: `proposal-${n}`, title })),
+          proposal_titles: { "proposal-0": "Ask about the sample tour", "proposal-1": "Ask about the sample rent" },
+        }),
+      ),
+    ).map(([, , text]) => text);
+  assert.deepEqual(view([followUp]), ["Ask about the sample tour"]);
+  assert.deepEqual(view(["Email the broker", "Email the broker"]), [
+    "Ask about the sample tour",
+    "Ask about the sample rent",
+  ]);
+  assert.deepEqual(view(["Email the broker", "Call the broker"]), ["Email the broker", "Call the broker"]);
+});
+
+test("an unanswered email leaves its callout for the end of the attention list after 30 days", () => {
+  const view = (happened_at: string) =>
+    dealCommandCenter(
+      input({
+        unanswered_email: { activity_id: "old-email", happened_at, draft_id: null },
+        suggestions: [{ id: "proposal-a", title: "Read the counter" }],
+      }),
+    );
+  const recent = view("2026-11-07T18:00:00Z");
+  assert.equal(recent.stand.unanswered?.days, 30);
+  assert.equal(recent.stand.attention.length, 1);
+  const old = view("2026-11-06T18:00:00Z");
+  assert.equal(old.stand.unanswered, null);
+  assert.deepEqual(old.stand.attention.at(-1), {
+    tone: "reply",
+    who: null,
+    text: "Needs a reply · 31d",
+    action: { kind: "reply", activityId: "old-email", draftId: null },
+  });
 });
 
 test("Needs a reply names who wrote the unanswered email and what they asked", () => {
   const mail = (sender_name: string | null) => ({
     kind: "email" as const,
     activity_id: "ask-email",
-    happened_at: "2026-09-11T15:00:00Z",
+    happened_at: "2026-11-11T15:00:00Z",
     sender: "broker@example.test",
     sender_name,
     subject: "Re: Example suite TI question",
@@ -701,7 +786,7 @@ test("Needs a reply names who wrote the unanswered email and what they asked", (
   const unanswered = (sender_name: string | null) =>
     dealCommandCenter(
       input({
-        unanswered_email: { activity_id: "ask-email", happened_at: "2026-09-11T15:00:00Z", draft_id: null },
+        unanswered_email: { activity_id: "ask-email", happened_at: "2026-11-11T15:00:00Z", draft_id: null },
         correspondence: [
           { ...mail("Someone Else"), activity_id: "other-email", subject: "Example other thread" },
           mail(sender_name),
@@ -709,7 +794,7 @@ test("Needs a reply names who wrote the unanswered email and what they asked", (
       }),
     ).stand.unanswered;
   assert.deepEqual(unanswered("Example Broker"), {
-    days: 87,
+    days: 26,
     activityId: "ask-email",
     draftId: null,
     from: "Example Broker",
@@ -1240,7 +1325,7 @@ const brief = {
   context_line: "Client wants to open by March.",
 };
 
-test("Where we stand takes the Engine brief's waiting party, three issues, its day and its short lines", () => {
+test("Where we stand takes the Engine brief's waiting party, every issue, its day and its short lines", () => {
   const view = dealCommandCenter(
     input({
       deal_summary: brief,
@@ -1249,72 +1334,76 @@ test("Where we stand takes the Engine brief's waiting party, three issues, its d
   );
   assert.equal(view.stand.lastNote, "Landlord holds the rate if the build-out drops");
   assert.equal(view.stand.context, "Client wants to open by March");
-  assert.deepEqual(view.stand.waitingOn, {
-    name: "Sample Avery Agent",
-    role: "Landlord rep",
-    reason: "Revised build-out counter",
-  });
-  assert.deepEqual(
-    view.stand.openIssues.map((issue) => issue.text),
-    ["Second free month", "Parking ratio", "Signage rights"],
-  );
-  assert.ok(view.stand.openIssues.every((issue) => !issue.overdue));
+  assert.deepEqual(attention(view), [
+    ["issue", null, "Second free month"],
+    ["issue", null, "Parking ratio"],
+    ["issue", null, "Signage rights"],
+    ["issue", null, "Fourth issue"],
+    ["court", "Waiting on Sample Avery Agent", "Revised build-out counter"],
+  ]);
+  assert.equal(view.stand.attention.at(-1)?.who?.role, "Landlord rep");
   assert.equal(view.stand.updated, "No new notes or events since Dec 6");
-  assert.deepEqual(view.stand.ballInCourt, []);
 });
 
-test("Where we stand skips waiting on the visible overdue step and keeps distinct waiting reasons", () => {
+test("attention skips a step the page already lists and keeps distinct waiting reasons", () => {
   const title = "Demo review the counter";
-  const dealSummary = { ...brief, waiting_on: { name: "Joe", role: "", reason: title } };
+  const waiting = (reason: string) => ({ ...brief, waiting_on: { name: "Joe", role: "", reason }, open_issues: [] });
   const scenario = input({
     plan: null,
-    next_actions: [{ id: "next", display_title: title, owner: "joe", status: "open", due_on: "2026-12-01" }],
-    deal_summary: dealSummary,
+    next_actions: [{ id: "next", display_title: title, owner: "joe", status: "open", due_on: "2026-12-09" }],
+    deal_summary: waiting(title),
   });
-  assert.equal(dealCommandCenter(scenario).stand.waitingOn, null);
-  assert.equal(
-    dealCommandCenter({
-      ...scenario,
-      deal_summary: { ...brief, waiting_on: { name: "Joe", role: "", reason: "Demo review the lease" } },
-    }).stand.waitingOn?.reason,
-    "Demo review the lease",
+  assert.deepEqual(attention(dealCommandCenter(scenario)), []);
+  assert.deepEqual(
+    attention(dealCommandCenter({ ...scenario, deal_summary: waiting("Demo review the lease") })),
+    [["court", "Waiting on Joe", "Demo review the lease"]],
   );
   const warning = `${title} was due Dec 1`;
-  const warningOnly = dealCommandCenter({
-    ...scenario,
-    next_actions: [],
-    deal_summary: { ...dealSummary, open_issues: [warning] },
-  }).stand;
-  assert.equal(warningOnly.openIssues[0]?.text, warning);
-  assert.equal(warningOnly.waitingOn, null);
+  const missed = { ...waiting(title), open_issues: [warning] };
+  assert.deepEqual(attention(dealCommandCenter({ ...scenario, next_actions: [], deal_summary: missed })), [
+    ["overdue", "Waiting on Joe", warning],
+  ]);
 });
 
-test("a proposal waiting pill stays actionable when an overdue step has the same wording", () => {
+test("a held proposal stays actionable when an overdue step has the same wording", () => {
   const title = "Proposal to review";
   const view = dealCommandCenter(
     input({
       plan: null,
       next_actions: [{ id: "next", display_title: title, owner: "joe", status: "open", due_on: "2026-12-01" }],
       proposal_ball_holders: [{ display_name: "Joe", proposal_id: "proposal-demo" }],
-      deal_summary: { ...brief, waiting_on: { name: "Joe", role: "", reason: title } },
+      deal_summary: { ...brief, open_issues: [], waiting_on: { name: "Joe", role: "", reason: title } },
     }),
   );
-  assert.deepEqual(view.stand.waitingAction, { kind: "proposal", id: "proposal-demo" });
+  assert.deepEqual(
+    view.stand.attention.map((item) => item.action),
+    [{ kind: "proposal", id: "proposal-demo" }],
+  );
 });
 
-test("Where we stand shows the partners by first name alone", () => {
+test("a waiting partner shows by first name alone and opens the step they hold", () => {
   for (const [name, role, reason, firstName] of [
     ["joe", "partner", "Review the counter", "Joe"],
     ["Dell Sample", "Partner", null, "Dell"],
   ] as const) {
     const { stand } = dealCommandCenter(
       input({
-        deal_summary: { ...brief, waiting_on: { name, role, reason } },
+        deal_summary: { ...brief, open_issues: [], waiting_on: { name, role, reason } },
         proposal_ball_holders: [{ display_name: firstName }],
+        next_actions: [
+          ...Array.from({ length: 6 }, (_, n) => ({ id: `step-${n}`, display_title: `Demo step ${n}`, status: "open" })),
+          { id: "held", display_title: "Review the counter", status: "open" },
+        ],
       }),
     );
-    assert.deepEqual(stand.waitingOn, { name: firstName, role: "", reason });
-    assert.deepEqual(stand.ballInCourt, []);
+    assert.deepEqual(stand.attention, [
+      {
+        tone: "court",
+        who: { relation: "Waiting on", name: firstName, role: "" },
+        text: reason ?? "",
+        action: reason && { kind: "step", id: "held" },
+      },
+    ]);
   }
 });
 
@@ -1353,15 +1442,14 @@ test("Where we stand drops a leading Next segment from context_line when Next st
 });
 
 test("the brief may sit on the deal, and a bare holder has no item to open", () => {
-  const nested = dealCommandCenter(input({ deal: { ...input().deal, deal_summary: { ...brief, waiting_on: null } } }));
+  const nested = dealCommandCenter(input({ deal: { ...input().deal, deal_summary: { ...brief, waiting_on: null, open_issues: [] } } }));
   assert.equal(nested.stand.lastNote, "Landlord holds the rate if the build-out drops");
-  assert.equal(nested.stand.waitingOn, null);
+  assert.deepEqual(nested.stand.attention, []);
   const none = dealCommandCenter(input({ proposal_ball_holders: [{ display_name: "Sample Avery Agent" }] }));
   assert.deepEqual(
-    [none.stand.lastNote, none.stand.context, none.stand.waitingOn, none.stand.openIssues, none.stand.updated],
-    [null, null, null, [], null],
+    [none.stand.lastNote, none.stand.context, none.stand.attention, none.stand.updated],
+    [null, null, [], null],
   );
-  assert.deepEqual(none.stand.ballInCourt, []);
 });
 
 test("the Ask Doc box suggests a question from where the deal stands", () => {
@@ -1490,8 +1578,8 @@ test("an open issue that names a missed date reads as overdue, like the step's O
     }),
   );
   assert.deepEqual(
-    view.stand.openIssues.map((issue) => issue.overdue),
-    [true, true, false],
+    view.stand.attention.map((item) => item.tone),
+    ["overdue", "overdue", "issue"],
   );
 });
 
@@ -1511,33 +1599,30 @@ test("an overdue issue stays visible until the Playbook shows the matching overd
         due_on: "2026-12-04",
       },
     ],
-    deal_summary: { ...brief, open_issues: openIssues },
+    deal_summary: { ...brief, waiting_on: null, open_issues: openIssues },
   });
   assert.deepEqual(
-    dealCommandCenter(scenario).stand.openIssues.map((issue) => issue.text),
+    dealCommandCenter(scenario).stand.attention.map((item) => item.text),
     openIssues.slice(1),
   );
   assert.deepEqual(
-    dealCommandCenter(scenario, "research").stand.openIssues.map((issue) => issue.text),
+    dealCommandCenter(scenario, "research").stand.attention.map((item) => item.text),
     openIssues,
   );
 });
 
-test("the Engine's missed-date issue is hidden only for the overdue Playbook lead it names", () => {
+test("the Engine's missed-date issue is hidden wherever the page lists the step it names", () => {
   const title = "Review the example counter";
   const leadIssue = `${title} was due Dec 4`;
   const otherIssue = "Review the example lease was due Dec 3";
   const scenario = input({
     plan: null,
     next_actions: [{ id: "step-demo", display_title: title, status: "open", due_on: "2026-12-04" }],
-    deal_summary: { ...brief, open_issues: [leadIssue, otherIssue] },
+    deal_summary: { ...brief, waiting_on: null, open_issues: [leadIssue, otherIssue] },
   });
 
-  assert.deepEqual(dealCommandCenter(scenario).stand.openIssues, [{ text: otherIssue, overdue: true }]);
-  assert.deepEqual(dealCommandCenter(scenario, "research").stand.openIssues, [
-    { text: leadIssue, overdue: true },
-    { text: otherIssue, overdue: true },
-  ]);
+  for (const phase of [undefined, "research"] as const)
+    assert.deepEqual(attention(dealCommandCenter(scenario, phase)), [["overdue", null, otherIssue]]);
 });
 
 test("closed won deals hide Compare LOIs and use post-close Ask Doc prompts and chips", () => {

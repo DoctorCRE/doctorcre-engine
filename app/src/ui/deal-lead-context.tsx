@@ -2,6 +2,7 @@ import type { CSSProperties, ReactNode } from "react";
 import type { NextDealTimeline } from "../../../shared/deals.ts";
 import { RADAR_STAGE_LABELS } from "../../../shared/territory-radar-wire.ts";
 import type { DealInsightEvidence } from "./deal-command-center-model.ts";
+import { type Fold, FoldButton, type RailSection } from "./deal-rail-fold.tsx";
 import { formatCentralDate, safeSourceUrl } from "./territory-radar/model.ts";
 
 const touch: CSSProperties = { minBlockSize: 44, minInlineSize: 44, overflowWrap: "anywhere" };
@@ -60,11 +61,15 @@ export function DealLeadContext({
   before_deal,
   radar_matches,
   insightEvidence,
+  fold,
 }: {
   before_deal: NextDealTimeline["before_deal"];
   radar_matches: NextDealTimeline["radar_matches"];
   insightEvidence?: DealInsightEvidence | undefined;
+  fold(section: RailSection): Fold;
 }) {
+  const history = fold("history");
+  const radar = fold("radar");
   const anchorFor = (section: DealInsightEvidence["section"], id: string) =>
     insightEvidence?.section === section && insightEvidence.sourceId === id ? insightEvidence.anchor : undefined;
   const { activities = [], documents = [], research = [] } = before_deal ?? {};
@@ -82,10 +87,13 @@ export function DealLeadContext({
   return (
     <>
       {(highlights.length > 0 || documents.length > 0 || findings.length > 0) && (
-        <section className="dcc-panel" aria-label="Lead history">
+        <section className="dcc-panel dcc-fold" aria-label="Lead history">
           <div className="dcc-panel-head">
-            <h2>Lead history</h2>
+            <h2>
+              <FoldButton fold={history}>Lead history</FoldButton>
+            </h2>
           </div>
+          <div className="dcc-fold-body" hidden={!history.open}>
           {highlights.length > 0 && (
             <ul style={list}>
               {highlights.map(({ id, kind, text, occurred_at }) => (
@@ -126,13 +134,17 @@ export function DealLeadContext({
               </ul>
             </>
           )}
+          </div>
         </section>
       )}
       {radar_matches && radar_matches.length > 0 && (
-        <section className="dcc-panel" aria-label="Territory Radar matches">
+        <section className="dcc-panel dcc-fold" aria-label="Territory Radar matches">
           <div className="dcc-panel-head">
-            <h2>Territory Radar</h2>
+            <h2>
+              <FoldButton fold={radar}>Territory Radar</FoldButton>
+            </h2>
           </div>
+          <div className="dcc-fold-body" hidden={!radar.open}>
           <ul style={list}>
             {radar_matches.map(({ id, title, stage, source_name, source_url, date, href }) => {
               const anchor = anchorFor("radar", id);
@@ -147,6 +159,7 @@ export function DealLeadContext({
               );
             })}
           </ul>
+          </div>
         </section>
       )}
     </>

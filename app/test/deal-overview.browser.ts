@@ -1753,6 +1753,7 @@ test("Overview saves gross, reloads the split and refreshes a competing edit", a
   assert.deepEqual(saved, { ...commission, gross: "10000", fee_rate: null, base_version: 4 });
   await page.reload();
   await expect(card).toContainText("$10,000.00 gross");
+  await card.getByRole("button", { name: "Commission", exact: true }).click();
   await expect(card.getByRole("listitem")).toHaveText([
     "Joe41.25%$4,125.00",
     "Dell25%$2,500.00",

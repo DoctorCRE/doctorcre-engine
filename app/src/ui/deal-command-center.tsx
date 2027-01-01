@@ -10,6 +10,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { recordInsightRadarHref } from "../../../shared/record-insight.ts";
+import type { AttentionItem } from "./deal-attention-model.ts";
 import {
   type AskDocSkill,
   type CommandCenter,
@@ -19,7 +20,6 @@ import {
   dealCommandCenter,
   draftEmailPrompt,
   type PhaseView,
-  type StandAction,
   type StepTarget,
   type StepView,
   type TrackPhase,
@@ -27,6 +27,7 @@ import {
 import { DealCommission, type SaveCommission } from "./deal-commission-card.tsx";
 import { DealLeadContext } from "./deal-lead-context.tsx";
 import { MailChanges, type MailReviewPort } from "./deal-mail-changes.tsx";
+import { FoldButton, type RailSection, useRailFolds } from "./deal-rail-fold.tsx";
 import { DraftSteering } from "./draft-steering.tsx";
 import { createBoundedRoot } from "./error-boundary.tsx";
 import { privateSession, READ_ONLY_REASON } from "./js/private-session.ts";
@@ -231,9 +232,11 @@ const dealInsightChecks = {
 function DealInsight({
   insight,
   target,
+  reveal,
 }: {
   insight: NonNullable<CommandCenter["stand"]["insight"]>;
   target: DealInsightEvidence | undefined;
+  reveal(section: RailSection): void;
 }) {
   const { opener_prompt: _opener, ...internalInsight } = insight;
   const date = formatCentralDate(
@@ -260,6 +263,7 @@ function DealInsight({
                 onClick={(event) => {
                   // A fragment navigation makes the Deals router reopen the workspace.
                   event.preventDefault();
+                  flushSync(() => reveal(target.section === "radar" ? "radar" : "history"));
                   const row = event.currentTarget.ownerDocument.getElementById(target.anchor);
                   row?.focus({ preventScroll: true });
                   row?.scrollIntoView({ block: "center" });
@@ -290,26 +294,133 @@ function DealInsight({
   );
 }
 
-function Stand({ view, ports, phaseKey }: { view: CommandCenter; ports: CommandCenterPorts; phaseKey: TrackPhase }) {
+/** Whose move an item is, then the item; a shape and its color mark how pressing it is. */
+function AttentionText({ item: { tone, who, text } }: { item: AttentionItem }) {
+  return (
+    <>
+      <span className="dcc-attention-mark" data-tone={tone} aria-hidden="true" />
+      <span className="dcc-attention-text">
+        {who && (
+          <span className="dcc-attention-who">
+            {who.relation} <b>{who.name}</b>
+            {who.role && ` · ${who.role}`}
+            {text && " · "}
+          </span>
+        )}
+        {text}
+      </span>
+    </>
+  );
+}
+
+/** One line however much waits on the deal: the most pressing item, then a count that opens the whole list. */
+function Attention({
+  items,
+  hasSuggestions,
+  ports,
+}: {
+  items: AttentionItem[];
+  hasSuggestions: boolean;
+  ports: CommandCenterPorts;
+}) {
+  const sheet = useRef<HTMLDialogElement>(null);
+  const heading = useId();
+  const lead = items.find(({ tone }) => tone !== "reply");
+  if (!items.length) return null;
+  const open = (action: NonNullable<AttentionItem["action"]>) => {
+    sheet.current?.close();
+    if (action.kind === "reply") ports.openUnanswered(action.activityId, action.draftId);
+    else if (action.kind === "proposal") ports.openProposal(action.id);
+    else ports.openStep(action.id);
+  };
+  const row = (item: AttentionItem) => {
+    const { action, text } = item;
+    return action ? (
+      <button
+        className="dcc-attention-item"
+        type="button"
+        aria-haspopup="dialog"
+        title={text}
+        onClick={() => open(action)}
+      >
+        <AttentionText item={item} />
+      </button>
+    ) : (
+      <span className="dcc-attention-item" title={text}>
+        <AttentionText item={item} />
+      </span>
+    );
+  };
+  return (
+    <>
+      {/* biome-ignore lint/a11y/useSemanticElements: a fieldset is for form fields, and these are links into the deal. */}
+      <div className="dcc-attention" role="group" aria-label="Needs attention">
+        {lead && row(lead)}
+        {items.length > (lead ? 1 : 0) && (
+          <button
+            className="dcc-attention-count"
+            type="button"
+            aria-haspopup="dialog"
+            onClick={() => sheet.current?.showModal()}
+          >
+            {items.length} to review
+            <Icon name="chevron" />
+          </button>
+        )}
+      </div>
+      <dialog ref={sheet} className="dcc-drawer dcc-attention-sheet" aria-labelledby={heading}>
+        <header className="dcc-drawer-head">
+          <h2 id={heading}>To review</h2>
+          {hasSuggestions && (
+            <button
+              className="btn"
+              type="button"
+              aria-haspopup="dialog"
+              onClick={() => {
+                sheet.current?.close();
+                ports.reviewSuggestions();
+              }}
+            >
+              Suggested steps
+            </button>
+          )}
+          <button className="btn btn-quiet" type="button" onClick={() => sheet.current?.close()}>
+            Close
+          </button>
+        </header>
+        <ul className="dcc-drawer-body dcc-attention-list">
+          {items.map((item) => (
+            <li key={`${item.who?.name}|${item.text}`}>{row(item)}</li>
+          ))}
+        </ul>
+      </dialog>
+    </>
+  );
+}
+
+function Stand({
+  view,
+  ports,
+  phaseKey,
+  reveal,
+}: {
+  view: CommandCenter;
+  ports: CommandCenterPorts;
+  phaseKey: TrackPhase;
+  reveal(section: RailSection): void;
+}) {
   const {
     nextSteps,
     lastNote,
     context,
-    waitingOn,
-    openIssues,
+    attention,
+    hasSuggestions,
     updated,
     vitals,
-    ballInCourt,
-    suggested,
-    waitingAction,
     unanswered,
     insight,
     insightEvidence,
   } = view.stand;
-  const openItem = (action: StandAction) =>
-    action.kind === "proposal" ? ports.openProposal(action.id) : ports.openStep(action.id);
-  const WaitingPill = waitingAction ? "button" : "span";
-  const waitingText = waitingOn && [waitingOn.role, waitingOn.reason].filter(Boolean).join(" · ");
   return (
     <section className="dcc-panel dcc-stand" aria-labelledby="dcc-stand-heading">
       <div>
@@ -377,68 +488,8 @@ function Stand({ view, ports, phaseKey }: { view: CommandCenter; ports: CommandC
           )}
         </dl>
         {unanswered && <NeedsReply email={unanswered} open={ports.openUnanswered} />}
-        {openIssues.length > 0 && (
-          <ul className="dcc-issues" aria-label="Open issues">
-            {openIssues.map((issue) => (
-              <li key={issue.text} title={issue.text} data-overdue={issue.overdue || undefined}>
-                {issue.text}
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="dcc-stand-meta">
-          {waitingOn && (
-            <WaitingPill
-              className={waitingAction ? "dcc-court dcc-suggested" : "dcc-court"}
-              title={waitingText ? `${waitingOn.name} · ${waitingText}` : waitingOn.name}
-              {...(waitingAction && {
-                type: "button",
-                "aria-haspopup": "dialog",
-                onClick: () => openItem(waitingAction),
-              })}
-            >
-              <Icon name="clock" />
-              <span className="dcc-court-copy">
-                <span className="dcc-court-who">
-                  Waiting on <b>{waitingOn.name}</b>
-                  {waitingOn.role && <span className="dcc-court-role"> ·&nbsp;{waitingOn.role}</span>}
-                </span>
-                {waitingOn.reason && (
-                  <span className="dcc-court-why">
-                    <span className="dcc-court-sep"> ·&nbsp;</span>
-                    {waitingOn.reason}
-                  </span>
-                )}
-              </span>
-            </WaitingPill>
-          )}
-          {ballInCourt.map(({ name, title, action }) => (
-            <button
-              className="dcc-court dcc-suggested"
-              type="button"
-              aria-haspopup="dialog"
-              key={action.id}
-              onClick={() => openItem(action)}
-            >
-              <Icon name="clock" />
-              <span>
-                Ball with <b>{name}</b> · {title}
-              </span>
-            </button>
-          ))}
-          {suggested > 0 && (
-            <button
-              className="dcc-court dcc-suggested"
-              type="button"
-              aria-haspopup="dialog"
-              onClick={ports.reviewSuggestions}
-            >
-              <Icon name="spark" />
-              {plural(suggested, "suggestion")}
-            </button>
-          )}
-        </div>
-        {insight && <DealInsight key={insight.source_id} insight={insight} target={insightEvidence} />}
+        <Attention items={attention} hasSuggestions={hasSuggestions} ports={ports} />
+        {insight && <DealInsight key={insight.source_id} insight={insight} target={insightEvidence} reveal={reveal} />}
       </div>
     </section>
   );
@@ -709,22 +760,6 @@ function Playbook({
       <>
         {phase.startsAfter && <p className="dcc-caption dcc-starts">After {phase.startsAfter}</p>}
         <ul className="dcc-steps">
-          {latest && (
-            <li>
-              <button
-                className="dcc-step dcc-step-summary"
-                type="button"
-                aria-expanded={false}
-                onClick={() => setShowDone(true)}
-              >
-                <StepMark />
-                <span className="dcc-step-title">
-                  {phase.doneLabel} <Icon name="chevron" />
-                </span>
-                <span className="dcc-latest">Latest · {latest.proof}</span>
-              </button>
-            </li>
-          )}
           {phase.active && <ActiveStep step={phase.active} ports={ports} canSave={canSave} />}
           {phase.upcoming.map((step) => (
             <li className="dcc-step" key={step.id} {...focusTarget(step)}>
@@ -738,7 +773,6 @@ function Playbook({
             </li>
           ))}
         </ul>
-        {phase.more > 0 && <MoreSteps phase={phase} showAll={showAll} />}
         {!latest && !phase.active && !phase.upcoming.length && (
           <p className="dcc-empty">{playbookEmptyText(dealState, phase.state)}</p>
         )}
@@ -769,7 +803,20 @@ function Playbook({
         )}
       </div>
       {body}
-      {!listing && <Skipped steps={phase.skipped} />}
+      {!listing && (latest || phase.more > 0 || phase.skipped.length > 0) && (
+        <div className="dcc-playbook-foot">
+          {latest && (
+            <button className="dcc-done" type="button" aria-expanded={false} onClick={() => setShowDone(true)}>
+              <StepMark />
+              {phase.doneLabel}
+              <Icon name="chevron" />
+              <span className="dcc-latest">Latest · {latest.proof}</span>
+            </button>
+          )}
+          {phase.more > 0 && <MoreSteps phase={phase} showAll={showAll} />}
+          <Skipped steps={phase.skipped} />
+        </div>
+      )}
     </section>
   );
 }
@@ -962,16 +1009,21 @@ function Properties({
   );
 }
 
-function ContactRow({ contact, index }: { contact: ContactView; index: number }) {
-  const cell = index < 10 ? { gridRow: (index % 5) + 1, gridColumn: index < 5 ? 1 : 2 } : undefined;
+function ContactRow({ contact }: { contact: ContactView }) {
   const tel = contactPhoneLinks(contact.phone)?.tel;
   const call = tel && contact.phone && `Call ${contact.name} at ${phoneLabel(contact.phone)}`;
   // Many phone apps drop a dialed extension, so the row shows it to key in by hand.
   const ext = tel && /;ext=(\d+)$/.exec(tel)?.[1];
   return (
-    <li className="dcc-contact" style={cell}>
+    <li className="dcc-contact">
       <div className="dcc-who">
-        {contact.href ? <a href={contact.href}>{contact.name}</a> : <span>{contact.name}</span>}
+        {contact.href ? (
+          <a href={contact.href} title={contact.name}>
+            {contact.name}
+          </a>
+        ) : (
+          <span title={contact.name}>{contact.name}</span>
+        )}
         <div className="dcc-caption">
           <span className="dcc-role">{contact.role}</span>
           {ext && (
@@ -1033,8 +1085,8 @@ function Contacts({ view, ports }: { view: CommandCenter; ports: CommandCenterPo
       </div>
       {people.length > 0 && (
         <ul className="dcc-contacts" aria-label="Deal contacts">
-          {people.map((contact, index) => (
-            <ContactRow key={`${contact.href || contact.name}|${contact.role}`} contact={contact} index={index} />
+          {people.map((contact) => (
+            <ContactRow key={`${contact.href || contact.name}|${contact.role}`} contact={contact} />
           ))}
         </ul>
       )}
@@ -1110,13 +1162,16 @@ function Rail({
   ports,
   input,
   stepEmail,
+  folds,
 }: {
   view: CommandCenter;
   ports: CommandCenterPorts;
   input: CommandCenterInput;
   /** The open step's Draft email is on screen, so a deal-wide New email would repeat it. */
   stepEmail: boolean;
+  folds: ReturnType<typeof useRailFolds>;
 }) {
+  const touches = folds.fold("touchpoints");
   const chip = (icon: IconName, label: string, run: () => void, title?: string) => (
     <button key={label} className="dcc-chip" type="button" title={title} onClick={run}>
       <Icon name={icon} />
@@ -1142,7 +1197,12 @@ function Rail({
         </div>
       </section>
       <Contacts view={view} ports={ports} />
-      <RelationshipsRecord className="dcc-panel" heading="h2" subject={{ kind: "deal", id: input.deal.id }} />
+      <RelationshipsRecord
+        className="dcc-panel dcc-fold"
+        heading="h2"
+        subject={{ kind: "deal", id: input.deal.id }}
+        fold={folds.fold("relationships")}
+      />
       {input.commission !== undefined && (
         <DealCommission
           deal={input.deal.id}
@@ -1150,11 +1210,14 @@ function Rail({
           parts={input.commission_split ?? []}
           parties={input.participants ?? []}
           save={view.canSave ? ports.saveCommission : undefined}
+          fold={folds.fold("commission")}
         />
       )}
-      <section className="dcc-panel" aria-labelledby="dcc-touch-heading">
+      <section className="dcc-panel dcc-fold" aria-labelledby="dcc-touch-heading">
         <div className="dcc-panel-head">
-          <h2 id="dcc-touch-heading">Touchpoints</h2>
+          <h2 id="dcc-touch-heading">
+            <FoldButton fold={touches}>Touchpoints</FoldButton>
+          </h2>
           {ports.reviewCalls && (
             <button className="dcc-link dcc-calls" type="button" aria-haspopup="dialog" onClick={ports.reviewCalls}>
               Review calls
@@ -1164,35 +1227,38 @@ function Rail({
             All activity
           </button>
         </div>
-        {view.touchpoints.length ? (
-          <ul className="dcc-touch">
-            {view.touchpoints.map((touch) => (
-              <li key={`${touch.kind}|${touch.source}|${touch.text}`}>
-                <Icon name={TOUCH_ICONS[touch.kind]} />
-                <div>
-                  <div className="dcc-touch-text">{touch.text}</div>
-                  <div className="dcc-caption">
-                    <span className="sr-only">{TOUCH_LABEL[touch.kind]} · </span>
-                    {touch.source}
+        <div className="dcc-fold-body" hidden={!touches.open}>
+          {view.touchpoints.length ? (
+            <ul className="dcc-touch">
+              {view.touchpoints.map((touch) => (
+                <li key={`${touch.kind}|${touch.source}|${touch.text}`}>
+                  <Icon name={TOUCH_ICONS[touch.kind]} />
+                  <div>
+                    <div className="dcc-touch-text">{touch.text}</div>
+                    <div className="dcc-caption">
+                      <span className="sr-only">{TOUCH_LABEL[touch.kind]} · </span>
+                      {touch.source}
+                    </div>
                   </div>
-                </div>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="dcc-empty">None yet.</p>
-        )}
-        {view.hiddenNotes > 0 && (
-          <button className="dcc-more dcc-imported-notes" type="button" onClick={ports.showActivity}>
-            {plural(view.hiddenNotes, "older note")}
-            <Icon name="chevron" />
-          </button>
-        )}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="dcc-empty">None yet.</p>
+          )}
+          {view.hiddenNotes > 0 && (
+            <button className="dcc-more dcc-imported-notes" type="button" onClick={ports.showActivity}>
+              {plural(view.hiddenNotes, "older note")}
+              <Icon name="chevron" />
+            </button>
+          )}
+        </div>
       </section>
       <DealLeadContext
         before_deal={input.deal.before_deal ?? input.before_deal}
         radar_matches={input.deal.radar_matches ?? input.radar_matches}
         insightEvidence={view.stand.insightEvidence}
+        fold={folds.fold}
       />
     </aside>
   );
@@ -1209,6 +1275,7 @@ function CommandCenterView({ input, ports }: { input: CommandCenterInput; ports:
     setSelected(view.currentPhase);
   }
   const [drawer, setDrawer] = useState<TrackPhase | null>(null);
+  const folds = useRailFolds();
   const phase = view.phases.find((entry) => entry.key === selected) ?? view.phases[0];
   return (
     <div className="dcc">
@@ -1216,7 +1283,7 @@ function CommandCenterView({ input, ports }: { input: CommandCenterInput; ports:
         <section className="dcc-col dcc-plan" aria-label="Deal plan">
           <CriticalDates dates={view.stand.dates} />
           <Track phases={view.phases} selected={selected} choose={setSelected} showAll={setDrawer} />
-          <Stand view={view} ports={ports} phaseKey={selected} />
+          <Stand view={view} ports={ports} phaseKey={selected} reveal={folds.show} />
           {ports.mailReview && <MailChanges deal={input.deal.id} port={ports.mailReview} canSave={view.canSave} />}
           {view.completedStep && <CompletedStep step={view.completedStep} />}
           {phase && (
@@ -1231,7 +1298,7 @@ function CommandCenterView({ input, ports }: { input: CommandCenterInput; ports:
           )}
           <Properties view={view} ports={ports} input={input} />
         </section>
-        <Rail view={view} ports={ports} input={input} stepEmail={Boolean(phase?.active)} />
+        <Rail view={view} ports={ports} input={input} stepEmail={Boolean(phase?.active)} folds={folds} />
       </div>
       <StepsDrawer phases={view.phases} focus={drawer} close={() => setDrawer(null)} />
     </div>

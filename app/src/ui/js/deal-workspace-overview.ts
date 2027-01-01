@@ -493,20 +493,17 @@ export function createDealWorkspaceOverview<Detail extends OverviewDetail>({
     return {
       ...detail,
       unanswered_email: detail.deal.unanswered_email ?? detail.unanswered_email,
-      proposal_titles: Object.fromEntries([
-        ...Object.entries(detail.deal.proposal_titles ?? {}),
-        ...[...$("dealSuggestionsDialog").querySelectorAll('h3[id^="suggestion-"]')].map((heading) => [
-          heading.id.slice("suggestion-".length),
-          heading.textContent,
-        ]),
-      ]),
+      proposal_titles: detail.deal.proposal_titles ?? {},
+      suggestions: [...$("dealSuggestionsDialog").querySelectorAll('h3[id^="suggestion-"]')].map((heading) => ({
+        id: heading.id.slice("suggestion-".length),
+        title: heading.textContent,
+      })),
       today: businessDay(),
       deal: {
         ...detail.deal,
         phase: isClosedDeal(detail.deal) ? "closed" : (columnByValue(detail.deal.phase)?.slug ?? null),
       },
       can_save: Boolean(detail.next_deal_saves && Number.isSafeInteger(detail.deal.seen)),
-      suggested: $("panelBody").querySelectorAll('[data-detail-read="suggested"] .deal-suggestion').length,
       focus_step: state.panelStepId,
       can_park: Boolean($("panelBody").querySelector('#detailParkDialog, [data-detail-read="parked"] [data-revive]')),
       viewer: state.selfActor,

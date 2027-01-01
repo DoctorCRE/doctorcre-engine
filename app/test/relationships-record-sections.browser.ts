@@ -239,6 +239,9 @@ async function pageFor(
   return { page, errors, external };
 }
 
+/** Beside the plan the deal's record shows its headline until opened. */
+const openRecord = (page: Page) =>
+  summary(page).getByRole("button", { name: "Relationships", exact: true }).click({ timeout: 5_000 });
 const summary = (page: Page) => page.getByRole("region", { name: "Relationships", exact: true });
 
 test("all four record answers fit three widths in both themes", async (t) => {
@@ -258,6 +261,7 @@ test("all four record answers fit three widths in both themes", async (t) => {
           await page.goto(app.origin + paths[context]);
           const panel = summary(page);
           await expect(panel.getByText(data.headline, { exact: true })).toBeVisible({ timeout: 5_000 });
+          if (context === "deal" && width === 1440) await openRecord(page);
           await expect(panel.getByText(data.reason, { exact: true })).toBeVisible();
           await expect(panel.getByText(fact.text, { exact: true })).toBeVisible();
           await expect(panel.getByText("Review the next move", { exact: true })).toBeVisible();

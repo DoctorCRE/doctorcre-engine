@@ -287,7 +287,7 @@ test("Command Center binds the current deal and disposes its mount once", (t) =>
     inputs.map((input) => [input.today, input.deal.phase, input.can_save, input.focus_step]),
     [[day, "research", true, "step-demo"]],
   );
-  assert.deepEqual(inputs[0]?.proposal_titles, { demo: "Review sample offer" });
+  assert.deepEqual(inputs[0]?.suggestions, [{ id: "demo", title: "Review sample offer" }]);
   const controls = required(actions);
   assert.ok(controls.reviewCalls);
   assert.ok(controls.mailReview);

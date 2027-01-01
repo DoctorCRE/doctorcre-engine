@@ -6,6 +6,7 @@ import type {
   NextDealTimeline,
 } from "../../../shared/deals.ts";
 import { commissionCard, commissionSave, percentInput } from "./deal-commission.ts";
+import { type Fold, FoldButton } from "./deal-rail-fold.tsx";
 
 type Saved = NextDealTimeline["commission"];
 type OutsideShare = CommissionShareInput & { id: string };
@@ -31,12 +32,14 @@ export function DealCommission({
   parts,
   parties,
   save,
+  fold,
 }: {
   deal: string;
   saved: Saved;
   parts: NextDealTimeline["commission_split"];
   parties: readonly { party_id?: string; name?: string | null; actor?: string | null }[];
   save: SaveCommission | undefined;
+  fold: Fold;
 }) {
   const [draft, setDraft] = useState<Saved | undefined>();
   const [outside, setOutside] = useState<OutsideShare[]>();
@@ -95,9 +98,12 @@ export function DealCommission({
     setOutside(rows.map((row) => (row.id === id ? { ...row, ...change } : row)));
   }
   return (
-    <section className="dcc-panel dcc-commission" aria-labelledby="commission-heading">
+    <section className="dcc-panel dcc-fold dcc-commission" aria-labelledby="commission-heading">
       <div className="dcc-panel-head">
-        <h2 id="commission-heading">Commission</h2>
+        <h2 id="commission-heading">
+          <FoldButton fold={fold}>Commission</FoldButton>
+        </h2>
+        {!fold.open && <span className="dcc-caption">{card.basis}</span>}
         {save && (
           <button
             className="dcc-link"
@@ -107,12 +113,14 @@ export function DealCommission({
               setNotice("");
               setOutside(undefined);
               setDraft(draft === undefined ? saved : undefined);
+              if (!fold.open) fold.toggle();
             }}
           >
             {draft === undefined ? "Edit commission" : "Cancel"}
           </button>
         )}
       </div>
+      <div className="dcc-fold-body" hidden={!fold.open}>
       <p className="dcc-strong">{card.basis}</p>
       {card.feeRate && <p>{card.feeRate}</p>}
       {card.warning && <p>{card.warning}</p>}
@@ -233,6 +241,7 @@ export function DealCommission({
       <p role="status" className="dcc-caption">
         {notice}
       </p>
+      </div>
     </section>
   );
 }
