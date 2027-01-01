@@ -29,13 +29,6 @@ export async function portalWebsite(ctx: PortalRouteContext) {
 	const { db, deal, env } = ctx;
 	const website = await releasedWebsite(ctx);
 	if (!website) return portalNotFound();
-	if (
-		await objectExists(
-			env.DEAL_DOCUMENTS,
-			`website-bundles/${website.deal_id}/index.html`,
-		)
-	)
-		return redirectPortal(`${portalBase(ctx)}/deals/${deal}/website/`);
 
 	const [properties, viewer, presentation] = await Promise.all([
 		db
@@ -59,7 +52,7 @@ export async function portalWebsite(ctx: PortalRouteContext) {
 			.executeTakeFirst(),
 	]);
 	const release = website.release_id;
-	return Response.json({
+	const structured = Response.json({
 		deal_id: deal,
 		viewer,
 		release_id: release,
@@ -76,6 +69,13 @@ export async function portalWebsite(ctx: PortalRouteContext) {
 				: null,
 		})),
 	});
+	return async () =>
+		(await objectExists(
+			env.DEAL_DOCUMENTS,
+			`website-bundles/${website.deal_id}/index.html`,
+		))
+			? redirectPortal(`${portalBase(ctx)}/deals/${deal}/website/`)
+			: structured;
 }
 
 export const presentationMediaHref = (
@@ -175,16 +175,17 @@ export async function portalWebsiteFile(ctx: PortalRouteContext) {
 	if (!type || !bundlePath.test(path) || path.includes(".."))
 		return portalNotFound();
 	const website = await releasedWebsite(ctx);
-	const object =
-		website &&
-		(await ctx.env.DEAL_DOCUMENTS?.get(
+	if (!website) return portalNotFound();
+	return async () => {
+		const object = await ctx.env.DEAL_DOCUMENTS?.get(
 			`website-bundles/${website.deal_id}/${path}`,
-		));
-	return object
-		? new Response(object.body, {
-				headers: { ...bundleHeaders, "Content-Type": type },
-			})
-		: portalNotFound();
+		);
+		return object
+			? new Response(object.body, {
+					headers: { ...bundleHeaders, "Content-Type": type },
+				})
+			: portalNotFound();
+	};
 }
 
 export async function portalWebsiteStatus(ctx: PortalRouteContext) {

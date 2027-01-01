@@ -70,6 +70,8 @@ export type PortalRouteContext = PortalContext & {
 type PortalResult =
 	| Response
 	| PortalObject
+	/** Storage work that waits until the database transaction has ended. */
+	| (() => Promise<Response>)
 	| { response: Response; afterCommit: () => Promise<void> };
 type Handler = (
 	ctx: PortalRouteContext,
@@ -354,9 +356,16 @@ async function dispatch(context: PortalContext, siteverify?: typeof fetch) {
 	const response =
 		result instanceof Response
 			? result
-			: "response" in result
-				? result.response
-				: await streamPortalObject(request, result.bucket, result.key, result);
+			: typeof result === "function"
+				? await result()
+				: "response" in result
+					? result.response
+					: await streamPortalObject(
+							request,
+							result.bucket,
+							result.key,
+							result,
+						);
 	if ("endsSession" in route && response.ok) {
 		const signedOut = await signOut(
 			write,
