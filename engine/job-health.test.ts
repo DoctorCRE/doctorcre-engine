@@ -236,7 +236,8 @@ const heartbeat = (
 	caller = { job: "job_health", for_user: "dell" },
 ) => save(caller, "heartbeat", body);
 
-test("the Mac heartbeat door records a Mac job's run, its owner and commit, and refuses unsafe input", async () => {
+test("the Mac heartbeat door records a Mac job's run, its owner and commit, and refuses unsafe input", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: T });
 	await emptyLedger();
 	assert.deepEqual(
 		await heartbeat({
