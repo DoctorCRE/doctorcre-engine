@@ -28,9 +28,9 @@ before(async () => {
 			('${partnerA}', 'person', 'Example Partner A'), ('${partnerB}', 'person', 'Example Partner B');
 		insert into app_user (id, slug, is_account_partner) values ('${partnerA}', 'partner_a', true), ('${partnerB}', 'partner_b', true);
 		insert into party_email (party_id, address, label) values ('${partnerA}', 'partner@example.test', 'work');
-		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${partnerA}');
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${partnerA}'), ('${id(4)}', 'Other Deal', '${partnerB}');
 		create temporary table fixture_mail on commit drop as
-		select n, m, ('00000000-0000-4000-8000-' || lpad((1000 * m + n)::text, 12, '0'))::uuid as id,
+		select n, m, (case when n <= 80 then '${deal}' else '${id(4)}' end)::uuid as target, ('00000000-0000-4000-8000-' || lpad((1000 * m + n)::text, 12, '0'))::uuid as id,
 			(case when n <= 80 then '${partnerA}' else '${partnerB}' end)::uuid as owner
 		from (select generate_series(1, 80) as n union all select generate_series(101, 104)) threads
 		cross join generate_series(1, 2) m;
@@ -44,18 +44,19 @@ before(async () => {
 				'Plan ' || n || '/' || m, 'Please review the plan.'
 			from fixture_mail;
 		insert into email_mailbox (activity_id, user_id) select id, owner from fixture_mail;
-		insert into activity_about (activity_id, deal_id) select id, '${deal}' from fixture_mail;
+		insert into activity_about (activity_id, deal_id) select id, target from fixture_mail;
 		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, evidence, subject, body)
 			select id, id, owner, 'old_system', 'Please review the plan.', 'Sketch', 'I will check.'
 			from fixture_mail where m = 2 and n % 2 = 1;
 		insert into reply_draft (email_activity_id, owner_user_id, proposed_by_job, evidence, subject, body)
 			values ('${id(2002)}', '${partnerB}', 'old_system', 'Please review the plan.', 'Sketch', 'I will check.');
 		insert into proposal (id, kind, activity_id, activity_kind, deal_id, owner_party_id, proposed_by_job, what, evidence, created_at, due_on)
-			select id, 'next_step', id, 'email', '${deal}', owner, 'old_system', 'Check the plan', 'Please review the plan.',
+			select id, 'next_step', id, 'email', target, owner, 'old_system', 'Check the plan', 'Please review the plan.',
 				'2026-01-01'::date + n, '2026-01-01'::date + n
 			from fixture_mail where m = 1;
-		insert into proposal (kind, activity_id, activity_kind, deal_id, owner_party_id, proposed_by_job, what, evidence, created_at)
-			values ('next_step', '${id(1102)}', 'email', '${deal}', '${partnerB}', 'old_system', 'Check the plan', 'Please review the plan.', '2025-01-01');
+		insert into activity_about (activity_id, party_id) values ('${id(1102)}', '${partnerB}');
+		insert into proposal (kind, activity_id, activity_kind, party_id, owner_party_id, proposed_by_job, what, evidence, created_at)
+			values ('next_step', '${id(1102)}', 'email', '${partnerB}', '${partnerB}', 'old_system', 'Check the plan', 'Please review the plan.', '2025-01-01');
 		insert into party (id, kind, name) values
 			('${vendor}', 'person', 'Example Vendor'), ('${vendorStaff}', 'person', 'Example Staff'),
 			('${vendorCompany}', 'company', 'Example Vendor Co'), ('${formerStaff}', 'person', 'Example Former Staff'),

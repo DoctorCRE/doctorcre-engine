@@ -112,13 +112,15 @@ beforeEach(async () => {
 		select set_config('engine.user_id', '', true);
 		insert into activity (id, kind, happened_at) values ('${unstampedCall}', 'call', '2026-01-02T12:00Z');
 		insert into activity_about (activity_id, deal_id) values ('${unstampedCall}', '${deal}');
+		insert into activity_about (activity_id, party_id) values ('${id(11)}', '${partner}');
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, party_id, what, owner_party_id, created_at)
+			values ('${id(31)}', 'next_step', '${id(11)}', 'email', 'Please send the plan.', 'old_system', '${partner}', 'Check the plan', '${partner}', '2026-01-03');
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, created_at, due_on)
 			values ('${id(30)}', 'next_step', '${id(10)}', 'email', 'Please send the plan.', 'old_system', '${deal}', 'Send the plan', '${partner}', '2026-01-05', '2026-01-09'),
-				('${id(31)}', 'next_step', '${id(11)}', 'email', 'Please send the plan.', 'old_system', '${deal}', 'Check the plan', '${partner}', '2026-01-03', null),
 				('${id(32)}', 'next_step', '${id(12)}', 'email', 'Review is needed.', 'old_system', '${deal}', 'Check the drawing', null, '2026-01-04', null),
 				('${id(33)}', 'next_step', '${call}', 'call', 'Ask about the lease.', 'old_system', '${deal}', 'Check the lease', null, '2026-01-02', null),
 				('${id(34)}', 'next_step', '${call}', 'call', 'Send a budget.', 'old_system', '${deal}', 'Send a budget', '${partner}', '2026-01-03', null),
-				('${id(35)}', 'next_step', '${id(12)}', 'email', 'Please send details.', 'old_system', '${deal}', 'Send details', '${partner}', '2026-01-04', null),
+				('${id(35)}', 'next_step', '${id(12)}', 'email', 'Please send details.', 'old_system', '${suggestedDeal}', 'Send details', '${partner}', '2026-01-04', null),
 				('${id(36)}', 'next_step', '${meeting}', 'meeting', 'Please check the date.', 'old_system', '${deal}', 'Check the date', '${partner}', '2026-01-04', null),
 				('${id(37)}', 'next_step', '${unstampedCall}', 'call', 'Please check the floor plan.', 'old_system', '${deal}', 'Check the floor plan', null, '2026-01-04', null);
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, created_at)
@@ -1563,10 +1565,7 @@ test("Home shows the newest next step per person on a thread, and a partner's de
 		steps.map(({ proposal }) => proposal).sort();
 	assert.deepEqual(
 		await shown(),
-		[
-			sorted(newerSam, newerNamesake, leeStep, loi, tour),
-			sorted(laterSam),
-		].sort(),
+		[sorted(newerSam, newerNamesake, leeStep, tour), sorted(laterSam)].sort(),
 	);
 	for (const [clicked, decision] of [
 		[newerSam, { decision: "accept" }],
@@ -1605,14 +1604,15 @@ test("Home shows the newest next step per person on a thread, and a partner's de
 			settled(newerSam, "accepted", null, partner),
 			settled(olderNamesake, "dismissed", "Sam already has it.", partner),
 			settled(newerNamesake, "dismissed", "Sam already has it.", partner),
-			...[leeStep, loi, tour, laterSam].map((pending) =>
+			settled(loi, "withdrawn", null, null),
+			...[leeStep, tour, laterSam].map((pending) =>
 				settled(pending, "pending", null, null),
 			),
 		].sort((a, b) => a.id.localeCompare(b.id)),
 	);
 	assert.deepEqual(
 		await shown(),
-		[sorted(leeStep, loi, tour), sorted(laterSam)].sort(),
+		[sorted(leeStep, tour), sorted(laterSam)].sort(),
 	);
 	const linked = await linkedCard(`suggestion:${olderSam.proposal}`);
 	assert.equal(linked.status, 200);

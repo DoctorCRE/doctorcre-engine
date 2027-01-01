@@ -47,6 +47,7 @@ test("practice diagnostics count visible repairs and keep an unavailable source 
 	t.after(door.cleanup);
 	const read = (user: string) =>
 		door.request({ user }, path, { method: "GET" });
+	const meeting = randomUUID();
 	const [joe, dell, member, deal, mail, hiddenMail, revision, first] =
 		Array.from({ length: 8 }, () => randomUUID());
 	await door.db.query(`begin; set local engine.job = 'old_system';
@@ -61,13 +62,15 @@ test("practice diagnostics count visible repairs and keep an unavailable source 
 		insert into email (activity_id, message_id, sender, subject, body) values
 			('${mail}', 'example-joe', 'mail@example.test', 'Example mail', 'Example evidence');
 		insert into email_mailbox (activity_id, user_id) values ('${mail}', '${joe}');
+		insert into activity (id, kind, happened_at) values ('${meeting}', 'meeting', '2020-01-02');
+		insert into activity_about (activity_id, deal_id) values ('${meeting}', '${deal}');
 		insert into proposal (id, kind, activity_id, activity_kind, deal_id, owner_party_id,
 			what, evidence, proposed_by_job, created_at, due_on) values
-			('${first}', 'next_step', '${mail}', 'email', '${deal}', '${joe}',
+			('${first}', 'next_step', '${meeting}', 'meeting', '${deal}', '${joe}',
 				'Confirm sample drawings', 'Example evidence', 'mail_capture', '2020-02-02', '2020-02-20'),
-			(gen_random_uuid(), 'next_step', '${mail}', 'email', '${deal}', '${dell}',
+			(gen_random_uuid(), 'next_step', '${meeting}', 'meeting', '${deal}', '${dell}',
 				'Confirm sample drawings', 'Example evidence', 'mail_capture', '2020-02-03', '2020-02-21'),
-			(gen_random_uuid(), 'next_step', '${mail}', 'email', '${deal}', '${joe}',
+			(gen_random_uuid(), 'next_step', '${meeting}', 'meeting', '${deal}', '${joe}',
 				'Confirm sample drawings', 'Example evidence', 'mail_capture', '2020-02-04', '2020-02-22');
 		insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, created_at) values
 			('possible_new_deal', '${mail}', 'email', 'Example evidence', 'mail_capture', '2020-01-02');

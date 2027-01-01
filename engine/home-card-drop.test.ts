@@ -415,7 +415,7 @@ async function docStep(email: string, when: string, what: string) {
 	return id;
 }
 
-test("keeps Doc's distinct steps on one deal and email thread as separate decisions", async () => {
+test("replacing a suggestion leaves the same deal's other threads pending", async () => {
 	const { id: email } = await mail(randomUUID(), "");
 	const older = await docStep(
 		email,
@@ -428,11 +428,19 @@ test("keeps Doc's distinct steps on one deal and email thread as separate decisi
 		"Follow up on the plans",
 	);
 	const others = [
-		await docStep(email, "2026-01-03T10:00Z", "Send the signed LOI"),
-		await docStep(email, "2026-01-03T10:00Z", "Do not send the signed LOI"),
+		await docStep(
+			(await mail(randomUUID(), "")).id,
+			"2026-01-03T10:00Z",
+			"Send the signed LOI",
+		),
+		await docStep(
+			(await mail(randomUUID(), "")).id,
+			"2026-01-03T10:00Z",
+			"Do not send the signed LOI",
+		),
 	];
 	const shown = (await intent(followUp)).proposals.map(({ id }) => id);
-	assert.deepEqual(shown.sort(), [followUp, ...others].sort());
+	assert.deepEqual(shown, [followUp]);
 	const [status, result] = await save(
 		caller,
 		`proposals/${followUp}/decision`,
@@ -445,7 +453,7 @@ test("keeps Doc's distinct steps on one deal and email thread as separate decisi
 	assert.deepEqual(pending.sort(), others.sort());
 });
 
-test("keeps Doc's follow-ups to one person about different things separate and settles only true rewordings together", async () => {
+test("a fresh suggestion replaces even differently worded requests on one deal thread", async () => {
 	const { id: email } = await mail(randomUUID(), "");
 	const step = (what: string, when = "2026-01-03T10:00Z") =>
 		docStep(email, when, what);
@@ -458,23 +466,25 @@ test("keeps Doc's follow-ups to one person about different things separate and s
 		"Follow up with Casey on the plans",
 		"2026-01-05T10:00Z",
 	);
-	await step("Respond to Casey about the tour");
 	const others = [
+		await step("Respond to Casey about the tour"),
 		await step("Follow up with Casey for the signed LOI"),
 		await step("Reply to Casey on the tour", "2026-01-04T10:00Z"),
 		await step("Follow up with Dana on the plans"),
 	];
-	const shown = (await intent(plans)).proposals.map(({ id }) => id);
-	assert.deepEqual(shown.sort(), [plans, ...others].sort());
-	const [status, result] = await save(caller, `proposals/${plans}/decision`, {
+	const last = others.at(-1);
+	assert.ok(last);
+	assert.deepEqual(
+		(await intent(last)).proposals.map(({ id }) => id),
+		[last],
+	);
+	const [status, result] = await save(caller, `proposals/${last}/decision`, {
 		idempotency_key: randomUUID(),
 		decision: "dismiss",
 	});
 	assert.equal(status, 200, JSON.stringify(result));
-	const pending = (await statuses([...reworded, plans, ...others]))
-		.filter((row) => row.status === "pending")
-		.map(({ id }) => id);
-	assert.deepEqual(pending.sort(), others.sort());
+	for (const row of await statuses([...reworded, plans, ...others]))
+		assert.equal(row.status, row.id === last ? "dismissed" : "withdrawn");
 });
 
 test("drops Doc's repeated deal follow-ups on one email thread as one decision", async () => {
@@ -501,11 +511,10 @@ test("drops Doc's repeated deal follow-ups on one email thread as one decision",
 	assert.equal(status, 200, JSON.stringify(result));
 	assert.deepEqual(result.dropped, {
 		draft_id: null,
-		proposal_ids: [older, newer].sort(),
+		proposal_ids: [newer],
 	});
-	assert.ok(
-		(await statuses([older, newer])).every((row) => row.status === "dismissed"),
-	);
+	assert.equal((await statuses([older]))[0]?.status, "withdrawn");
+	assert.equal((await statuses([newer]))[0]?.status, "dismissed");
 });
 
 test("drops the projected filing remainder and leaves an exact private draft withdrawal intact", async () => {
