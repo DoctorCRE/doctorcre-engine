@@ -72,8 +72,8 @@ export async function quietDealsToQueue(tx: Tx, now: Date) {
 		.map((row) => row.deal_id);
 }
 
-function quietKey(row: { deal_id: string; activity_id: string }) {
-	return `deal_quiet:${row.deal_id}:${row.activity_id}`;
+function quietKey(row: { deal_id: string }) {
+	return `deal_quiet:${row.deal_id}`;
 }
 
 export async function quietFollowUps(tx: Tx, dealIds: string[], now: Date) {

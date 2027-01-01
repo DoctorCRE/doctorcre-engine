@@ -450,7 +450,7 @@ test("Doc work reads keep ordered owner results and isolate email context on a p
 				why_now: state === "ready" ? "Example reason" : null,
 				failure: state === "failed" ? "missing_facts" : null,
 				finished_at,
-				proposal_ids: result_ids,
+				proposal_ids: result_ids.slice(-1),
 				draft_ids: result_ids,
 			};
 		},
@@ -1046,15 +1046,15 @@ test("finish keeps valid proposals and pending drafts once, without saving steps
 	assert.equal(result.dropped.length, 6);
 	assert.deepEqual(await f.finish(claim_id, ready), result);
 	const { items } = await f.list();
-	assert.equal(items[0]?.proposal_ids.length, 3);
+	assert.equal(items[0]?.proposal_ids.length, 1);
 	assert.equal(items[0]?.draft_ids.length, 2);
 	assert.deepEqual((await f.list("dell")).items, []);
 	for (const table of ["proposal", "reply_draft"]) {
 		const rows = await f.db.query(
-			`select status,proposed_by_job from ${table} where doc_work_id=$1`,
+			`select status,proposed_by_job from ${table} where doc_work_id=$1 and status='pending'`,
 			[work_id],
 		);
-		assert.equal(rows.rowCount, table === "proposal" ? 3 : 2);
+		assert.equal(rows.rowCount, table === "proposal" ? 1 : 2);
 		assert.ok(
 			rows.rows.every(
 				(r) => r.status === "pending" && r.proposed_by_job === "doc_work",
@@ -3141,4 +3141,38 @@ test("a cold follow-up claim carries only the approved shared prose rules", asyn
 		claim.guidance.map(({ notes }) => notes),
 		["Write the main point directly."],
 	);
+});
+
+test("filing claims stay on their own deal when one email names two deals", async (t) => {
+	const f = await fixture(t);
+	const second = randomUUID();
+	await f.db.query(`set local engine.job='old_system';
+		insert into deal (id,name,owner_user_id) values ('${second}','Second site','${f.owner}');
+		insert into activity_about(activity_id,deal_id) values ('${f.mail}','${second}');
+		update activity_about set created_at=now()-interval '90 days' where activity_id <> '${f.mail}'`);
+	await nextTransaction(f.connectionString, "save", async (tx) => {
+		await stampNextSave(tx, { job: "doc_work" });
+		await sweepDocEvents(tx, new Date(), []);
+	});
+	assert.deepEqual(await f.mac("claim", {}, f.token, 200, dealFactsHeaders), {
+		claim: null,
+	});
+	const deals = [];
+	for (const _ of [1, 2]) {
+		const claim = docWorkClaimPayload.parse(
+			await f.mac("claim", {}, f.token, 200, {
+				...dealFactsHeaders,
+				"Doc-Work-Proposal-Context": "1",
+			}),
+		);
+		const { deal_id } = claim.context;
+		assert.ok(deal_id);
+		assert.equal(claim.context.latest_activity_target?.deal_id, deal_id);
+		deals.push(deal_id);
+		await f.finish(claim.claim_id, {
+			outcome: "nothing_to_do",
+			source_version: claim.event.source_version,
+		});
+	}
+	assert.deepEqual(deals.sort(), [f.deal, second].sort());
 });

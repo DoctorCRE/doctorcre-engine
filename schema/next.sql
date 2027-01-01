@@ -8762,7 +8762,8 @@ alter table proposal
 		(status = 'pending' and decided_by_user_id is null and decided_at is null)
 		or (status in ('accepted', 'dismissed') and decided_by_user_id is not null and decided_at is not null)
 		or (status = 'superseded' and decided_at is not null and kind in ('file_to_deal', 'possible_new_deal'))
-		or (status = 'withdrawn' and kind = 'workflow_step' and todo_key is not null
+		or (status = 'withdrawn' and ((kind = 'workflow_step' and todo_key is not null)
+			or (kind = 'next_step' and activity_kind = 'email' and deal_id is not null))
 			and decided_by_user_id is null and decided_at is not null)),
 	add constraint proposal_withdrawn_reason check (
 		(status = 'withdrawn') = (withdrawn_reason is not null) and (withdrawn_reason is null or withdrawn_reason ~ '\S')),
@@ -8773,8 +8774,14 @@ create or replace trigger decide_proposal before insert or update of status, fil
 	for each row when (new.status not in ('superseded', 'withdrawn') and new.filed_vendor_id is null) execute function decide_proposal();
 
 create function withdraw_workflow_suggestion() returns trigger
-language plpgsql as $$
+language plpgsql set search_path = pg_catalog, next, pg_temp as $$
 begin
+	if tg_op = 'UPDATE' and old.status = 'pending' and old.kind = 'next_step'
+		and (pg_trigger_depth() > 1 or current_user = (select pg_get_userbyid(relowner) from pg_class where oid = tg_relid)) then
+		new.decided_at := clock_timestamp();
+		new.withdrawn_reason := 'Replaced by a newer suggestion';
+		return new;
+	end if;
 	if tg_op <> 'UPDATE' or old.status <> 'pending' or old.kind <> 'workflow_step' or old.todo_key is null
 		or current_setting('engine.job', true) is distinct from 'workflow_suggestions'
 		or nullif(current_setting('engine.user_id', true), '') is not null then
@@ -15438,7 +15445,11 @@ begin
 		raise exception 'only a pending filing can be superseded'
 			using errcode = 'check_violation', constraint = 'proposal_final';
 	end if;
-	if tg_op = 'UPDATE' and pg_trigger_depth() = 2 and acting_job is null
+	if tg_op = 'UPDATE' and pg_trigger_depth() > 1 and acting_job in ('doc_work', 'mail_capture')
+		and new.kind = 'file_to_deal' and exists (select from activity_about f
+			where f.activity_id = new.activity_id and f.deal_id is not null) then
+		new.superseded_reason := 'Filed to deal';
+	elsif tg_op = 'UPDATE' and pg_trigger_depth() = 2 and acting_job is null
 		and current_setting('engine.attention_holder_settlement', true) is distinct from 'on'
 		and new.kind = 'file_to_deal' and not answered and old.proposed_by_job = 'mail_capture'
 		and old.ball_user_id = knowledge_partner() and proposal_partner_can_route(old, acting_user)
@@ -15478,6 +15489,10 @@ declare
 	actor uuid := knowledge_partner();
 begin
 	if pg_trigger_depth() > 1 and nullif(current_setting('engine.job', true), '') is null then return null; end if;
+	if current_setting('engine.job', true) in ('mail_capture', 'doc_work') then
+		actor := coalesce(nullif(current_setting('engine.user_id', true), '')::uuid,
+			(select owner_user_id from deal where id = new.deal_id));
+	end if;
 	if actor is not null and exists (
 		select from email e where e.activity_id = new.activity_id
 			and not exists (select from party_email pe join app_user u on u.id = pe.party_id
@@ -16260,7 +16275,7 @@ create table doc_event (
 	created_at timestamptz not null default now(),
 	occurrence_key text not null unique check (occurrence_key ~ '\S'),
 	kind text not null check (kind in (
-		'date_ahead', 'development_match', 'deal_no_next_step', 'deal_quiet', 'email_unanswered',
+		'date_ahead', 'development_match', 'deal_no_next_step', 'deal_quiet', 'email_unanswered', 'email_filed',
 		'signed_document_filed', 'call_finished', 'portal_upload', 'website_inquiry', 'collector_failed',
 		'weekly_practice_list', 'weekly_call', 'weekly_update', 'deal_note_added',
 		'outreach_followup_draft'
@@ -16344,7 +16359,7 @@ create index proposal_doc_work on proposal (doc_work_id) where doc_work_id is no
 create index reply_draft_doc_work on reply_draft (doc_work_id) where doc_work_id is not null;
 
 alter table doc_preference_signal add column job_kind text check (job_kind in (
-	'date_ahead', 'development_match', 'deal_no_next_step', 'deal_quiet', 'email_unanswered',
+	'date_ahead', 'development_match', 'deal_no_next_step', 'deal_quiet', 'email_unanswered', 'email_filed',
 	'signed_document_filed', 'call_finished', 'portal_upload', 'website_inquiry', 'collector_failed',
 	'weekly_practice_list', 'weekly_call', 'weekly_update', 'deal_note_added',
 	'outreach_followup_draft'
@@ -18268,3 +18283,39 @@ create trigger merge_referral_outcome after insert on merged_party
 
 grant select on referral_outcome to engine, engine_reader;
 grant insert, update (kind, happened_on), delete on referral_outcome to engine;
+
+create unique index if not exists proposal_one_pending_email_step on proposal (deal_id, activity_id)
+	where status = 'pending' and kind = 'next_step' and activity_kind = 'email' and deal_id is not null;
+
+create or replace function replace_pending_step() returns trigger
+language plpgsql set search_path = pg_catalog, next, pg_temp as $$
+declare
+	thread text;
+	prior uuid;
+begin
+	select conversation_id into thread from email where activity_id = new.activity_id;
+	perform pg_advisory_xact_lock(hashtextextended('step:' || new.deal_id || ':' || coalesce(thread, new.activity_id::text), 0));
+
+	-- A retry conflicts with the original payload even after a decision. Leave its successor alone.
+	if exists (select from proposal p where p.kind = new.kind and p.activity_id = new.activity_id
+		and p.deal_id = new.deal_id and (p.what, p.owner_party_id, p.due_on)
+			is not distinct from (new.what, new.owner_party_id, new.due_on)) then
+		return new;
+	end if;
+	select p.id into prior from proposal p join email e using (activity_id)
+	where p.deal_id = new.deal_id and p.status = 'pending' and p.kind = 'next_step' and p.activity_kind = 'email'
+		and (p.activity_id = new.activity_id or e.conversation_id = thread)
+	for update of p;
+	if prior is not null then
+		if exists (select from proposal p join activity a on a.id = p.activity_id
+			where p.id = prior and a.happened_at > (select happened_at from activity where id = new.activity_id)) then
+			return null;
+		end if;
+		update proposal set status = 'withdrawn' where id = prior;
+	end if;
+	return new;
+end $$;
+revoke execute on function replace_pending_step() from public;
+create or replace trigger replace_pending_step before insert on proposal
+	for each row when (new.kind = 'next_step' and new.activity_kind = 'email' and new.deal_id is not null)
+	execute function replace_pending_step();

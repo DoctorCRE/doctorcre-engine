@@ -906,6 +906,7 @@ test("the forward migration installs on the pinned schema, reruns, keeps rows an
 				"schema/fix-merge-party-territory-reviews.sql",
 			]);
 		}
+		await prior.db.query(await readSchema("fix-proposal-dedupe.sql"));
 		// This policy freezes production's knowledge_revision column order, which no migration reproduces.
 		const comparable = ({ catalog, functions }: SchemaState) => ({
 			catalog: catalog.filter(

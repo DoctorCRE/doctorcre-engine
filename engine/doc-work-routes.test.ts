@@ -96,11 +96,13 @@ async function fixture(t: TestContext) {
 		source = mail,
 		{
 			beforeFinish,
+			secondSource,
 			recordKind = "email",
 			why_now = "The reply is due.",
 			evidence = "Example evidence",
 		}: {
 			beforeFinish?: () => Promise<void>;
+			secondSource?: string;
 			recordKind?: "activity" | "email";
 			why_now?: string;
 			evidence?: string;
@@ -117,7 +119,7 @@ async function fixture(t: TestContext) {
 				why_now,
 				proposals: deals.map((deal_id, index) => ({
 					kind: "next_step",
-					activity_id: source,
+					activity_id: index === 1 && secondSource ? secondSource : source,
 					deal_id,
 					evidence,
 					what: `Review plan ${index + 1}`,
@@ -279,7 +281,9 @@ test("one tap applies every displayed proposal, leaves the draft pending, and re
 
 test("a failure saving the second proposal rolls back the first and leaves work ready", async (t) => {
 	const f = await fixture(t);
-	const id = await f.ready([f.deal, f.deal]);
+	const id = await f.ready([f.deal, f.deal], f.mail, {
+		secondSource: await f.addMail(),
+	});
 	const [item] = await f.list();
 	assert.ok(item);
 	const [status, refusal] = await f.save(partner, `${base}/${id}/approve`, {
@@ -676,7 +680,7 @@ test("ready Doc work claims only its own pending steps that the other partner ne
 		update proposal set due_on = '2020-01-01' where id = '${kept.id}';
 		set local engine.job = 'doc_work';
 		insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, doc_work_id, deal_id, what, owner_party_id, due_on)
-			values ('next_step', '${f.mail}', 'email', 'Example', 'doc_work', '${id}', '${f.deal}', 'Settled plan', '${f.owner}', '2019-01-01');
+			values ('next_step', '${await f.addMail()}', 'email', 'Example', 'doc_work', '${id}', '${f.deal}', 'Settled plan', '${f.owner}', '2019-01-01');
 		insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, doc_work_id, deal_id, to_phase)
 			values ('phase_move', '${f.mail}', 'email', 'Example', 'doc_work', '${id}', '${f.deal}', 'negotiation');
 		set local engine.job = '';
@@ -1201,6 +1205,7 @@ test("concurrent Doc suggestions leave one pending step on the newest email, inc
 		suggest(f.mail, "Late retry"),
 	]);
 	await suggest(newer, "Confirm terms");
+	await suggest(f.mail, "Stale request");
 	await suggest(newer, "Call");
 	const pending = async () =>
 		(
@@ -1211,7 +1216,7 @@ test("concurrent Doc suggestions leave one pending step on the newest email, inc
 	assert.deepEqual(await pending(), [
 		{ activity_id: newer, what: "Confirm terms" },
 	]);
-	await f.queue();
+	await f.queue("email_unanswered", newer);
 	const { context } = await f.claim();
 	assert.partialDeepStrictEqual(context, {
 		pending_proposals: [
@@ -1247,7 +1252,7 @@ test("proposal migration retires existing duplicates before indexing and matches
 			(await f.db.query("select what,status from next.proposal order by what"))
 				.rows,
 			[1, 2, 3, 4, 5].map((n) => ({
-				what: "Plan " + n,
+				what: `Plan ${n}`,
 				status: n === 5 ? "pending" : "withdrawn",
 			})),
 		);

@@ -345,7 +345,8 @@ test("unanswered mail needs one Central business day, a filing, a partner addres
 		);
 		return id;
 	};
-	const shared = await mail([one, two]);
+	const sharedThread = randomUUID();
+	await mail([one, two], owner, sharedThread);
 	const sole = await mail([two], other);
 	const fallback = await mail([two, one]);
 	await write(
@@ -379,7 +380,7 @@ test("unanswered mail needs one Central business day, a filing, a partner addres
 	assert.deepEqual(
 		Object.fromEntries(rows.map((r) => [r.occurrence_key, r.owner_user_id])),
 		{
-			["email_unanswered:" + shared]: owner,
+			[`email_unanswered:${sharedThread}:${deal}`]: owner,
 			["email_unanswered:" + sole]: other,
 			["email_unanswered:" + fallback]: owner,
 		},
@@ -1494,12 +1495,10 @@ test("new filings queue once per mailbox-visible email and deal, without replayi
 				"select occurrence_key,record_id,owner_user_id from doc_event where kind='email_filed' and job_id is not null order by occurrence_key",
 			)
 		).rows,
-		[deal, second]
-			.sort()
-			.map((id) => ({
-				occurrence_key: `email_filed:${mail}:${id}`,
-				record_id: mail,
-				owner_user_id: owner,
-			})),
+		[deal, second].sort().map((id) => ({
+			occurrence_key: `email_filed:${mail}:${id}`,
+			record_id: mail,
+			owner_user_id: owner,
+		})),
 	);
 });

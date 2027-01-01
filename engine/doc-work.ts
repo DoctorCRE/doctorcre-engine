@@ -18,6 +18,7 @@ import {
 	docWorkDealFactsContextHeader,
 	docWorkDealFactsContextVersion,
 	docWorkDraft,
+	docWorkFactsContext,
 	docWorkFailure,
 	docWorkFinishPayload,
 	docWorkList,
@@ -27,6 +28,7 @@ import {
 	docWorkPlaybookContextHeader,
 	docWorkPlaybookContextVersion,
 	docWorkProposal,
+	docWorkProposalContextHeader,
 	docWorkRetryRequest,
 	docWorkSignalMatchHeader,
 	docWorkSignalMatchVersion,
@@ -61,6 +63,7 @@ import {
 } from "./next-door.ts";
 import { ACTING_USER, saveNextChange, stampNextSave } from "./next-save.ts";
 import { isOpenOrdinaryStep } from "./ordinary-step.ts";
+import { dealNow, phaseMove } from "./proposals.ts";
 import { lockDraftConversation, replyEvidence } from "./reply-drafts.ts";
 import { SaveRefusal, type WriterEnv } from "./save.ts";
 import { replyableSender } from "./superseded-prompts.ts";
@@ -207,6 +210,7 @@ async function takeOldest(
 	owner: string,
 	supportsWeekly = false,
 	supportsOutreachFollowup = false,
+	supportsFilings = true,
 ) {
 	// SKIP LOCKED alone lets a competing poll take the second row.
 	await sql`select pg_advisory_xact_lock(hashtextextended('doc_work:'||${owner}::text,0))`.execute(
@@ -239,6 +243,7 @@ async function takeOldest(
 			where q.owner_user_id = ${owner} and q.state = 'queued' and q.attempts < 3
 				and e.kind <> 'weekly_update'
 				${supportsWeekly ? sql`` : sql`and e.kind <> 'weekly_call'`}
+				${supportsFilings ? sql`` : sql`and e.kind <> 'email_filed'`}
 				${supportsOutreachFollowup ? sql`` : sql`and e.kind <> 'outreach_followup_draft'`}
 			order by q.created_at, e.created_at, q.id limit 1 for update of q skip locked
 		), claimed as (
@@ -314,18 +319,19 @@ async function readClaimContext(
 	const {
 		rows: [row],
 	} = await sql<{ context: DocWorkClaimPayload["context"] }>`
-		with noted_deal as (
-			select split_part(occurrence_key, ':', 3)::uuid as deal_id from doc_event
-			where ${noteTriage} and id = ${event_id}
+		with event_deal as (
+			select split_part(occurrence_key, ':', -1) as deal_id from doc_event
+			where id = ${event_id} and (${noteTriage} or kind = 'email_filed'
+				or (kind = 'email_unanswered' and occurrence_key like 'email_unanswered:%:%'))
 		), source_activity as (
-			select (array_agg(link.deal_id order by coalesce(link.deal_id = (select deal_id from noted_deal), false) desc,
-					(d.owner_user_id = ${owner}) desc, link.deal_id)
+			select (array_agg(link.deal_id order by (d.owner_user_id = ${owner}) desc, link.deal_id)
 					filter (where link.deal_id is not null))[1] as deal_id,
 				case when count(link.party_id) = 1 then (array_agg(link.party_id) filter (where link.party_id is not null))[1] end as party_id,
 				case when count(link.property_id) = 1 then (array_agg(link.property_id) filter (where link.property_id is not null))[1] end as property_id
 			from activity a join activity_about link on link.activity_id = a.id
 			left join deal d on d.id = link.deal_id
 			where a.id = ${activityId} and ${ownedActivity(owner, sharedCall)}
+				and (not exists (select from event_deal) or link.deal_id is null or link.deal_id::text = (select deal_id from event_deal))
 		), source as (
 			select coalesce(direct.id, cd.deal_id, f.deal_id, u.deal_id, a.deal_id) as deal_id,
 				coalesce(p.id, i.party_id, c.promoted_party_id, request.party_id, lease.party_id, a.party_id) as party_id,
@@ -365,7 +371,7 @@ async function readClaimContext(
 			select a.id, a.kind, a.happened_at, a.summary, link.deal_id, link.party_id, link.property_id
 			from holding h cross join lateral (
 				select activity_id, deal_id, party_id, property_id from activity_about
-				where activity_id = ${activityId}
+				where activity_id = ${activityId} and (deal_id is null or deal_id = h.resolved_deal_id)
 				union all
 				select activity_id, deal_id, party_id, property_id from activity_about
 				where deal_id = h.resolved_deal_id and activity_id is distinct from ${activityId}::uuid
@@ -406,6 +412,25 @@ async function readClaimContext(
 			'note_activity_id', n.id, 'note_summary', n.summary, 'note_happened_at', n.happened_at,
 			'note_author_name', n.author_name, 'open_steps', steps.open_steps,
 			'open_playbook_steps', playbook.open_playbook_steps,
+			'pending_proposals', (
+				select jsonb_agg(to_jsonb(p)) from (
+					select kind, activity_id, what, to_phase, due_on from proposal p
+					where p.deal_id = h.resolved_deal_id and p.status = 'pending'
+						and proposal_partner_can_route(p, ${owner}::uuid)
+					order by p.created_at desc, p.id limit 10
+				) p
+			),
+			'handled_playbook_steps', (
+				select jsonb_agg(todo_key) from (
+					select todo_key from doc_handled_playbook_step
+					where deal_id = h.resolved_deal_id and owner_user_id = ${owner} and undone_at is null
+					order by handled_at desc, id limit 15
+				) handled
+			),
+			'handled_deal_facts', (
+				select jsonb_agg(distinct field_name order by field_name) from doc_handled_deal_fact fact
+				where deal_id = h.resolved_deal_id and owner_user_id = ${owner} and doc_handled_deal_fact_state(fact) = 'applied'
+			),
 			'missing_deal_facts', facts.missing_deal_facts, 'deal_fact_options', facts.deal_fact_options,
 			'document_excerpt', left(document.text, 4000), 'document_excerpt_truncated', length(document.text) > 4000,
 			'upcoming_critical_dates', dates.critical_dates, 'recent_activities', recent.activities
@@ -434,7 +459,7 @@ async function readClaimContext(
 						'due_diligence', 'closing', 'closed'], ws.phase) as phase_order
 				from workflow_steps_for_deal(h.resolved_deal_id) ws
 				left join deal_todo_progress p on (p.deal_id, p.todo_key) = (h.resolved_deal_id, ws.todo_key)
-				where h.deal_id is not null and h.resolved_deal_id is not null
+				where h.resolved_deal_id is not null and (${activityId}::uuid is null or h.deal_id is not null)
 					and p.completed_at is null and p.skip_reason is null
 				order by phase_order, ws.position, ws.todo_key limit 15
 			) s
@@ -459,7 +484,7 @@ async function readClaimContext(
 				) f (position, field, missing)
 				where f.missing
 			) missing
-			where h.deal_id is not null and d.id = h.resolved_deal_id and missing.facts is not null
+			where d.id = h.resolved_deal_id and (${activityId}::uuid is null or h.deal_id is not null) and missing.facts is not null
 		) facts on true
 		left join lateral (${documentExcerpt}) document on true
 		left join lateral (
@@ -549,6 +574,7 @@ export async function claimDocWork(
 	paused = false,
 	supportsWeekly = false,
 	supportsOutreachFollowup = false,
+	supportsFilings = true,
 ) {
 	if (runner === "backup") return { error: "runner_not_allowed" } as const;
 	const preferences = await readDocClaimPreferences(tx);
@@ -563,7 +589,13 @@ export async function claimDocWork(
 	)
 		return { error: "kind_paused" } as const;
 	let claim = await asJob(tx, () =>
-		takeOldest(tx, owner, supportsWeekly, supportsOutreachFollowup),
+		takeOldest(
+			tx,
+			owner,
+			supportsWeekly,
+			supportsOutreachFollowup,
+			supportsFilings,
+		),
 	);
 	let weeklySource: DocWorkClaimPayload["weekly_source"];
 	let outreachFollowup:
@@ -598,7 +630,13 @@ export async function claimDocWork(
 			}),
 		);
 		claim = await asJob(tx, () =>
-			takeOldest(tx, owner, supportsWeekly, supportsOutreachFollowup),
+			takeOldest(
+				tx,
+				owner,
+				supportsWeekly,
+				supportsOutreachFollowup,
+				supportsFilings,
+			),
 		);
 	}
 	if (!("claim_id" in claim)) return claim;
@@ -738,9 +776,8 @@ async function propose(
 ) {
 	const {
 		rows: [source],
-	} = await sql<{ kind: string; phase: string | null }>`
-		select a.kind, d.phase from activity a join activity_about link on link.activity_id = a.id
-		left join deal_state d on d.deal_id = link.deal_id
+	} = await sql<{ kind: string }>`
+		select a.kind from activity a join activity_about link on link.activity_id = a.id
 		where a.id = ${p.activity_id} and (
 			link.deal_id = ${p.deal_id ?? null} or link.party_id = ${p.party_id ?? null} or link.property_id = ${p.property_id ?? null}
 		) and ${ownedActivity(
@@ -754,6 +791,13 @@ async function propose(
 		limit 1
 	`.execute(tx);
 	if (!source) return false;
+	let from: string | null = null;
+	if (p.kind === "phase_move") {
+		if (!p.deal_id || !p.to_phase) return false;
+		const deal = await dealNow(tx, p.deal_id);
+		from = deal.phase;
+		if (phaseMove(from, deal.kind, p.evidence) !== p.to_phase) return false;
+	}
 	const row = await tx
 		.insertInto("proposal")
 		.values({
@@ -761,7 +805,7 @@ async function propose(
 			activity_kind: source.kind,
 			ball_user_id: owner,
 			owner_party_id: p.kind === "next_step" ? owner : null,
-			from_phase: p.kind === "phase_move" ? source.phase : null,
+			from_phase: from,
 			proposed_by_job: job,
 			doc_work_id: work,
 			changed_at: sql<string>`now()`,
@@ -812,6 +856,8 @@ async function dealInEventContext(
 	claim: LiveClaim,
 	dealId: string,
 ) {
+	if (claim.kind === "email_filed")
+		return (await claimDeal(tx, owner, claim)) === dealId;
 	const sharedCall = sql`${claim.kind === "call_finished"} and a.id = ${claim.record_id}::uuid`;
 	const {
 		rows: [direct],
@@ -1263,6 +1309,7 @@ export async function listWork(tx: Tx, includeWeekly = false) {
 		), proposals as (
 			select p.doc_work_id, array_agg(p.id order by p.id) as ids
 			from proposal p join work w on w.id = p.doc_work_id and w.owner_user_id = p.ball_user_id
+			where p.status = 'pending'
 			group by p.doc_work_id
 		), drafts as (
 			select d.doc_work_id, array_agg(d.id order by d.id) as ids
@@ -1393,6 +1440,7 @@ const finishRequest = z
 const v1Context = z.object(docWorkV1Context.shape);
 const v2Context = z.object(docWorkV2Context.shape);
 const playbookContext = z.object(docWorkPlaybookContext.shape);
+const factsContext = z.object(docWorkFactsContext.shape);
 
 export const docWorkLinkRoutes = new Hono<WriterEnv>()
 	.onError((error, c) => {
@@ -1414,6 +1462,8 @@ export const docWorkLinkRoutes = new Hono<WriterEnv>()
 			playbookRequested &&
 			c.req.header(docWorkDealFactsContextHeader) ===
 				docWorkDealFactsContextVersion;
+		const proposalsRequested =
+			fullContext && c.req.header(docWorkProposalContextHeader) === "1";
 		return authorizeDocLink(
 			c,
 			docWorkClaimRequest,
@@ -1425,6 +1475,7 @@ export const docWorkLinkRoutes = new Hono<WriterEnv>()
 					r.paused,
 					withContext && r.supports.includes("weekly_call"),
 					v2ContextRequested && r.supports.includes("outreach_followup_draft"),
+					proposalsRequested,
 				);
 				if (!("claim_id" in claim)) return claim;
 				// Older installed links use strict claim schemas.
@@ -1436,7 +1487,9 @@ export const docWorkLinkRoutes = new Hono<WriterEnv>()
 								({ match: _match, ...signal }) => signal,
 							),
 						};
-				if (fullContext) return known;
+				if (proposalsRequested) return known;
+				if (fullContext)
+					return { ...known, context: factsContext.parse(claim.context) };
 				if (playbookRequested)
 					return { ...known, context: playbookContext.parse(claim.context) };
 				if (v2ContextRequested)

@@ -307,8 +307,12 @@ const threadSubject = (column: string) =>
 	sql`regexp_replace(lower(btrim(regexp_replace(${sql.ref(column)}, '[[:space:]]+', ' ', 'g'))), '^(?:(?:re|fw|fwd) *: *)+', '')`;
 
 const unanswered = sql`
-	select 'email_unanswered:' || e.activity_id, 'email_unanswered', holder.owner_user_id,
-		'activity', e.activity_id, null
+	select occurrence_key, 'email_unanswered', owner_user_id, 'activity', activity_id, null
+	from (
+	select distinct on (occurrence_key)
+		'email_unanswered:' || case when holder.deal_id is null then e.activity_id::text
+			else coalesce(e.conversation_id, e.activity_id::text) || ':' || holder.deal_id end as occurrence_key,
+		holder.owner_user_id, e.activity_id, a.happened_at
 	from email e join activity a on a.id = e.activity_id cross join clock
 	cross join lateral (
 		select array_agg(distinct u.id) as partners from email_recipient r
@@ -320,12 +324,12 @@ const unanswered = sql`
 		select coalesce(d.owner_user_id, case when cardinality(audience.partners) = 1 then audience.partners[1] end,
 			c.owner_user_id) as owner_user_id, ab.deal_id, ab.party_id
 		from activity_about ab left join deal d on d.id = ab.deal_id left join client c on c.party_id = ab.party_id
-		where ab.activity_id = e.activity_id and (d.id is not null or c.party_id is not null)
-		order by d.id, c.party_id limit 1
+		where ab.activity_id = e.activity_id and (d.id is not null or c.party_id is not null and not exists (
+			select from activity_about direct where direct.activity_id = e.activity_id and direct.deal_id is not null
+		))
 	) holder
 	join email_mailbox m on m.activity_id = e.activity_id and m.user_id = holder.owner_user_id
-	where a.happened_at < clock.one_day
-		and a.happened_at >= (clock.today - 14)::timestamp at time zone 'America/Chicago'
+	where a.happened_at >= (clock.today - 14)::timestamp at time zone 'America/Chicago'
 		and holder.owner_user_id = any(audience.partners)
 		and not ${partnerAddress("e.sender")} and not ${autoReply("e")}
 		and not exists (
@@ -342,6 +346,8 @@ const unanswered = sql`
 				and (e.conversation_id is not null
 					or nullif(${threadSubject("e.subject")}, '') = ${threadSubject("reply.subject")})
 		)
+	order by occurrence_key, a.happened_at desc, e.activity_id desc
+	) latest cross join clock where happened_at < clock.one_day
 `;
 
 async function developmentPairs(tx: Tx) {
@@ -428,6 +434,14 @@ export async function sweepDocEvents(
 				or cd.kind = 'option_notice' and cd.due_on - clock.today in (180, 90))
 			union all ${unanswered}
 			union all
+			select 'email_filed:' || e.activity_id || ':' || d.id, 'email_filed', d.owner_user_id, 'activity', e.activity_id, null
+			from activity_about ab join deal d on d.id = ab.deal_id
+			join email e on e.activity_id = ab.activity_id
+			join email_mailbox m on m.activity_id = ab.activity_id and m.user_id = d.owner_user_id
+			cross join local_day
+			where ab.created_at between local_day.instant - interval '1 day' and local_day.instant
+				and not ${autoReply("e")}
+			union all
 			select 'signed_document_filed:' || f.id, 'signed_document_filed', d.owner_user_id, 'document', f.id, null
 			from document f join deal d on d.id = f.deal_id
 			where f.kind = 'signed_representation_agreement' or f.id = any(${signed}::uuid[])
@@ -466,7 +480,7 @@ export async function sweepDocEvents(
 				select c.party_id, c.owner_user_id, 'party' where state.cohort = 'closed_won'
 			) target(id, owner_user_id, record_kind)
 			union all
-			select distinct 'deal_quiet:' || d.id || ':' || q.activity_id, 'deal_quiet', d.owner_user_id,
+			select distinct 'deal_quiet:' || d.id, 'deal_quiet', d.owner_user_id,
 				'deal', d.id, null::timestamptz
 			from jsonb_to_recordset(${JSON.stringify(quiet)}::jsonb) q(deal_id uuid, activity_id uuid)
 			join deal d on d.id = q.deal_id join activity a on a.id = q.activity_id

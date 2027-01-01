@@ -8,6 +8,7 @@ export const docEventLabels = {
 	development_match: "Development match",
 	deal_no_next_step: "Missing next step",
 	deal_quiet: "Quiet deal",
+	email_filed: "Filed deal email",
 	email_unanswered: "Unanswered email",
 	signed_document_filed: "Signed document",
 	call_finished: "Finished call",

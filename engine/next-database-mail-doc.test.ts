@@ -1630,7 +1630,9 @@ test("the direct deal filing migration installs the settlement, keeps saved requ
 	const migration =
 		(await readSchema("settle-direct-deal-filing.sql")) +
 		"\n" +
-		(await readSchema("add-doc-deal-decisions.sql"));
+		(await readSchema("add-doc-deal-decisions.sql")) +
+		"\n" +
+		(await readSchema("fix-proposal-dedupe.sql"));
 	for (const run of [1, 2]) {
 		await legacy.db.query(migration);
 		assert.deepEqual(await settlement(), fresh, `migration run ${run}`);
@@ -1792,6 +1794,7 @@ test("Doc loop upgrades the existing schema and preserves rows on replay", async
 			"add-doc-acts-deal-facts.sql",
 			"add-doc-work-failure-detail.sql",
 			"enforce-doc-work-failure-code.sql",
+			"fix-proposal-dedupe.sql",
 		])
 			await promisify(execFile)("psql", [
 				"-X",

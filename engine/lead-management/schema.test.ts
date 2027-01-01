@@ -1315,7 +1315,10 @@ test("the outreach follow-up Doc migration adds personalized_at, grants update c
 				));
 			commit;
 		`);
-		const migration = await readSchema("add-outreach-followup-doc.sql");
+		const migration =
+			(await readSchema("add-outreach-followup-doc.sql")) +
+			"\n" +
+			(await readSchema("fix-proposal-dedupe.sql"));
 		await prior.db.query(migration);
 		const once = (await prior.db.query(shape)).rows;
 		await prior.db.query(migration);
