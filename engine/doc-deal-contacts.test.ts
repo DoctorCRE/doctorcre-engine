@@ -36,7 +36,7 @@ before(async () => {
 	await asOldSystem(`
 		insert into role (slug, label) values ('listing_agent', 'Listing agent'), ('attorney', 'Attorney'),
 			('client_contact', 'Client contact'), ('client', 'Client'), ('property_owner', 'Landlord side'),
-			('landlord_rep', 'Landlord rep') on conflict do nothing;
+			('landlord_rep', 'Landlord rep'), ('lender', 'Lender'), ('developer', 'Developer') on conflict do nothing;
 		insert into party (id, kind, name) values ('${alex}', 'person', 'Alex Example'), ('${blair}', 'person', 'Blair Example');
 		insert into app_user (id, slug, is_account_partner) values ('${alex}', 'alex', true), ('${blair}', 'blair', true);
 		insert into party_email (party_id, address, label) values
@@ -50,6 +50,7 @@ type Mail = {
 	to?: string[];
 	cc?: string[];
 	body?: string;
+	subject?: string;
 	owners?: string[];
 	deal?: string;
 };
@@ -67,6 +68,7 @@ async function file({
 	to = ["alex@firm.example"],
 	cc = [],
 	body = `Good morning,\n\n${says}\n\n${signature}`,
+	subject = "Offer",
 	owners = [alex],
 	deal,
 }: Mail = {}) {
@@ -79,8 +81,8 @@ async function file({
 		);
 		await db.query(
 			`insert into email (activity_id, message_id, conversation_id, sender, sender_name, subject, body, authored, history)
-		values ($1::uuid, $1::text || '@mail.example', $2, $3, $4, 'Offer', $5, $5, '')`,
-			[mail, `thread ${filed}`, sender, sender_name, body],
+		values ($1::uuid, $1::text || '@mail.example', $2, $3, $4, $6, $5, $5, '')`,
+			[mail, `thread ${filed}`, sender, sender_name, body, subject],
 		);
 		await db.query(
 			`insert into email_recipient (activity_id, position, address, kind)
@@ -235,7 +237,9 @@ test("a filed email that proves an unknown listing agent creates, links and expl
 		roles: [
 			"attorney",
 			"client_contact",
+			"developer",
 			"landlord_rep",
+			"lender",
 			"listing_agent",
 			"property_owner",
 		],
@@ -652,6 +656,29 @@ for (const [why, other, people, firms] of [
 			firms,
 		);
 	});
+
+test("a second sender who claims the role, and another deal named first, leave the filing for review", async () => {
+	const first = await file();
+	await file({
+		deal: first.deal,
+		sender: "sam.poe@brokerage.example",
+		sender_name: "Sam Poe",
+		body: "I am the sole listing agent for the property.\n\nSam Poe",
+	});
+	assert.partialDeepStrictEqual(await handle(first), refused);
+
+	const elsewhere = await addDeal();
+	await asOldSystem(`with site as (insert into property (address) values ('742 Fable Road') returning id)
+		insert into deal_property (deal_id, property_id) select '${elsewhere}', id from site`);
+	for (const mail of [
+		{ body: `Regarding 742 Fable Road.\n\n${says}\n\n${signature}` },
+		{ subject: "742 Fable Road" },
+	]) {
+		const filed = await file(mail);
+		assert.partialDeepStrictEqual(await handle(filed), refused);
+		assert.deepEqual(await linksOn(filed.deal), []);
+	}
+});
 
 test("two roles proposed for one person leave both for review", async () => {
 	const legal = "I am the attorney for the seller.";

@@ -12,6 +12,7 @@ export type EvidenceMail = {
 	activity_id: string;
 	sender: string;
 	sender_name: string | null;
+	subject: string;
 	/** What its sender wrote, which may still carry quoted history. */
 	written: string;
 	/** A partner sent it to this one outside person. */
@@ -144,6 +145,11 @@ function signatureLines(text: string, name: NameParts) {
 	return lines.slice(start, gap < 0 ? undefined : gap);
 }
 
+// A line that talks is not a title or a firm, and the number under it may be anyone's.
+const talks = /[.!?:]\s|:$|\b(?:call|reach|dial|text|contact|directly|at)\b/i;
+const numbers =
+	/(\+?\d[\d\s().-]*\d)(?:\s*(?:x|ext\.?|extension)[\s.:]*(\d{1,6})\b)?/gi;
+
 /** Phone, company and title, read until the first line that is none of them, since what follows may be someone else's. */
 function signatureFields(
 	{ phone, company, title }: DocWorkDealContact,
@@ -159,14 +165,24 @@ function signatureFields(
 		const [job, firm] = [given(title), given(company)];
 		const line = phoneNumber(given(phone) ?? "");
 		const fits = (piece: string) => {
+			if (/\d{3}\D{0,3}\d{4}/.test(piece)) {
+				const rest = piece.replace(numbers, "").replace(phoneLabel, "");
+				if (/\p{L}/u.test(rest)) return false;
+				for (const [, number = "", extension = null] of piece.matchAll(numbers))
+					if (
+						line &&
+						phoneInBody(number, line.number) &&
+						extension === line.extension
+					)
+						read.phone = line;
+				return true;
+			}
+			if (talks.test(piece)) return false;
 			if (piece === job) read.title = piece;
 			else if (piece === firm) read.company = piece;
-			else if (/\d{3}\D{0,3}\d{4}/.test(piece)) {
-				if (piece.replace(phoneLabel, "").search(/\p{L}/u) >= 0) return false;
-				if (line && phoneInBody(piece, line.number)) read.phone = line;
-			} else
+			else
 				return (
-					signs(piece, name) ||
+					(!piece.includes(",") && sameName(piece, name)) ||
 					credential.test(piece) ||
 					/^\S+@\S+$|^(?:https?:\/\/|www\.)\S+$/i.test(piece)
 				);
@@ -220,12 +236,35 @@ const qualified =
 	/\b(?:not|never|no longer|cannot|if|unless|whether|once|until|when|would|could|might|should|maybe|perhaps|possibly|probably|potential(?:ly)?|assum\w+|suppos\w+|provided|pending|subject to|in case|in the event|interview\w*|compet\w+|pitch\w*|candidate|considering|former\w*|previous\w*|prior|past|used to|other|another|different|elsewhere|separate|second|neighbou?r\w*|adjacent|next door|nearby|beside|across|except|instead|rather|apart from|ruled out|passed on|closed|last (?:week|month|year)|earlier|unrelated|similar|wrong|believe|think|guess|said|says|wrote|writes|told|claim\w*|according|pretend|imagine|hypothetical\w*)\b|n't\b|["?]/i;
 const disputed =
 	/\b(?:not|never|no longer|cannot|former\w*|previous\w*|used to|was|were|resigned|replaced|stepp\w+ (?:down|aside))\b|n't\b/i;
+const negated = /\b(?:not|never|no longer|no|cannot|without)\b|n't\b/i;
 const ruledOut =
-	/\b(?:rul(?:e|ed|ing) out|pass(?:ed|ing)? on|off the (?:table|list|market)|no longer|withdr(?:ew|awn)|dropped|eliminated|fell through|decided against|rejected|terminated|cancell?ed|moved on|out of the running|sold|leased to|already leased|closed (?:last|in|on)|not (?:moving forward|proceeding|pursuing|interested|considering|available|an option|a fit))\b/i;
-const relayed =
-	/(?<!\bi )\b(?:said|says|told|wrote|writes)\b|\b(?:forwarded|forwarding|pasted|pasting|quot(?:ed|ing)|(?:message|note|e-?mail|reply|response|word) from|according to|on behalf of)\b/i;
+	/\b(?:rul(?:e|ed|ing) out|pass(?:ed|ing)? on|off (?:the|our|my|your) (?:table|list|market)|no longer|withdr(?:ew|awn)|dropped|eliminated|removed|excluded|scrapped|fell through|decided against|rejected|terminated|cancell?ed|moved on|out of the running|sold|leased to|already leased|closed (?:last|in|on)|not (?:moving forward|proceeding|pursuing|interested|considering|available|an option|a fit))\b/i;
+const pointsBack =
+	/\b(?:that|this) (?:one|site|property|building|space|suite|location|address|place)\b/i;
+const gone =
+	/\b(?:that|this|it|one|site|property|building|space|suite|location|address|place)(?: is|'s| was) (?:out|dead|gone|done|unavailable|off)\b/i;
+// Words about someone else's words, on either side of the claim. "Your note" and "I said" are ordinary.
+const relayed = new RegExp(
+	[
+		"(?<!\\b(?:i|we|you)(?: have| just| already)? )\\b(?:said|says|told|wrote|writes|replied|replies|answered|responded|responds|stated|states|explained|confirmed|advised|relayed|passed along)\\b",
+		"\\b(?:forwarded|forwarding|pasted|pasting|quot(?:ed|ing)|according to|on behalf of|heard (?:back )?from|as follows|the following|(?:see|is|are|his|her|their|[\\p{L}'-]+'s \\w+) below)\\b",
+		"\\b(?:message|note|e-?mail|reply|response|answer|word) from\\b",
+		"\\b(?:the|this|that|his|her|their|\\p{L}+'s) (?:\\p{L}+(?:'s)? ){0,2}(?:message|note|e-?mail|reply|response|answer|statement|comment|position|remarks|words)\\b(?! (?:blast|address|list)\\b)",
+		"\\bto say\\b",
+	].join("|"),
+	"iu",
+);
+// A role that waits on something, or a made-up one. An ordinary "if you have questions" is neither.
+const tentative =
+	/\b(?:subject to|pending|contingent|conditional(?:ly)?|tentative(?:ly)?|awaiting|waiting (?:on|for)|yet|unless|provided that|assuming|if (?:i|we|they|it|my|our|the|approved|selected|hired|engaged|signed|appointed|confirmed)|once (?:i|we|they|it|my|our|the|approved|signed)|to be (?:approved|confirmed|signed|finalized)|suppose|imagine|hypothetical(?:ly)?|for example|template)\b/i;
+const roleTopic =
+	/\b(?:appoint\w*|engage(?:d|ment)|assignment|role|listing|represent\w*|agreement|agency|retain\w*|hired?|agent|broker|attorney|counsel|lender|landlord|owner|developer)\b/i;
+const mandate =
+	/\b(?:appointment|engagement|assignment|listing|representation|agreement|agency)\b/i;
+const lapsed =
+	/\b(?:expired?|lost|ended|over|lapsed|terminated|cancell?ed|withdrawn|resigned)\b/i;
 const retracted =
-	/\b(?:not (?:true|correct|accurate)|incorrect|mistaken|by mistake|misspoke|kidding|disregard|scratch that|correction)\b/i;
+	/\b(?:not (?:true|correct|accurate)|incorrect|mistaken|by mistake|misspoke|kidding|disregard|scratch that|correction|wrong (?:one|deal|person|building|property|address|site))\b/i;
 const helperTitle =
 	"(?<!\\b(?:my|our|your) )\\b(?:assistant|paralegal|secretary|coordinator|intern)\\b";
 
@@ -248,6 +287,10 @@ const objects: Record<DealContactRole, string> = {
 // What may follow the place, so "the property next door" and "the purchase of a second clinic" do not pass as this one.
 const ends = `(?=$|[.;!)]|,(?! (?:which|that|the one|where|located|near|at|on|in)\\b)| (?:and|so|today|now|this (?:week|month|spring|summer|fall|winter|year))\\b)`;
 const onThis = `(?: (?:for|on|in) ${thisOne}(?:${transaction}|${party}))?`;
+const elsewhere = new RegExp(
+	`\\b(?:other|another|different|second|separate|neighbou?ring|adjacent) (?:\\p{L}+ )?(?:one|deal|address|location|${premises})\\b|\\bnext door\\b|\\bacross the (?:street|road)\\b|\\bdown the (?:street|road)\\b`,
+	"iu",
+);
 const otherSide = /\b(?:landlord|seller|lessor|owner|listing|leasing)\b/i;
 
 const greeting =
@@ -304,13 +347,8 @@ function roleStated(reading: Reading, mail: EvidenceMail, sentence: string) {
 	return;
 }
 
-const streetsIn = (
-	text: string,
-	deals: EvidenceDeal["open_deals"],
-): (string | null)[] =>
-	rankFilingChoices({ text: "", subject: text, deals, vendors: [], leads: [] })
-		.filter(({ kind }) => kind === "deal")
-		.map(({ id }) => id);
+const placesIn = (text: string, deals: EvidenceDeal["open_deals"]) =>
+	rankFilingChoices({ text: "", subject: text, deals, vendors: [], leads: [] });
 
 /** The open deal, and which of its sites a text names. */
 function dealSites({ deal_id, open_deals }: EvidenceDeal) {
@@ -324,7 +362,10 @@ function dealSites({ deal_id, open_deals }: EvidenceDeal) {
 	}));
 	return {
 		count: sites.length,
-		named: (text: string) => streetsIn(text, sites),
+		named: (text: string) =>
+			placesIn(text, sites).flatMap(({ kind, id }) =>
+				kind === "deal" ? [id] : [],
+			),
 		names: [
 			deal.name,
 			deal.client_name,
@@ -334,22 +375,17 @@ function dealSites({ deal_id, open_deals }: EvidenceDeal) {
 }
 type Sites = NonNullable<ReturnType<typeof dealSites>>;
 
-function aboutThisDeal(
+/** Whether the sentence names this deal's place, only says "the property", or means somewhere else. */
+function placeOf(
 	role: DealContactRole,
 	sentence: string,
 	{ rest, placed }: { rest: string; placed: boolean },
 	{ deal_id, shared_source, open_deals }: EvidenceDeal,
 	sites: Sites,
-) {
-	const mentioned = rankFilingChoices({
-		text: "",
-		subject: sentence,
-		deals: open_deals,
-		vendors: [],
-		leads: [],
-	});
-	if (mentioned.some(({ id }) => id !== deal_id)) return false;
-	if (role === "client_contact" && otherSide.test(sentence)) return false;
+): "named" | "general" | undefined {
+	const mentioned = placesIn(sentence, open_deals);
+	if (mentioned.some(({ id }) => id !== deal_id)) return;
+	if (role === "client_contact" && otherSide.test(sentence)) return;
 	const place = `,? (?:for|of|on|at|with) `;
 	const object = `${thisOne}${kindOf}${objects[role]}`;
 	const site = new RegExp(
@@ -362,62 +398,137 @@ function aboutThisDeal(
 		(/^\d/.test(site) ||
 			sites.names.some((name) => site.toLowerCase().startsWith(name)));
 	const onSite = siteRoles.includes(role) && sites.count > 1;
-	if (onSite && !(named && sites.named(sentence).length)) return false;
-	if (named) return true;
-	return (
-		!shared_source &&
+	if (onSite && !(named && sites.named(sentence).length)) return;
+	if (named) return "named";
+	return !shared_source &&
 		new RegExp(
 			`^${placed ? "" : `${place}${object}`}${onThis}${ends}`,
 			"iu",
 		).test(rest)
+		? "general"
+		: undefined;
+}
+
+/** "The property" is only this deal's while nothing in the thread is about another place. */
+function aboutElsewhere(
+	message: string[],
+	mails: EvidenceMail[],
+	{ deal_id, open_deals }: EvidenceDeal,
+) {
+	const outside = (text: string) =>
+		placesIn(text, open_deals).filter(({ id }) => id !== deal_id);
+	return (
+		message.some((text) => elsewhere.test(text) || outside(text).length) ||
+		mails.some(
+			({ subject, written }) =>
+				outside(flat(subject)).length ||
+				// An office address in a signature is a new place, but never another open deal.
+				paragraphs(written).some((text) =>
+					outside(text).some(({ kind }) => kind === "deal"),
+				),
+		)
 	);
 }
 
-/** A passage that sets aside the site the role names, or the deal when neither names a site. */
-function setAside(sentence: string, mails: EvidenceMail[], sites: Sites) {
-	const claimed = sites.named(sentence);
-	const general = new RegExp(
-		`\\b${thisOne}${kindOf}(?:${premises}|${transaction})\\b`,
-		"iu",
+/** A sentence that sets a place aside counts against this one unless it names a different one. */
+function setAside(
+	claimed: (string | null)[],
+	mails: EvidenceMail[],
+	{ deal_id, open_deals }: EvidenceDeal,
+	sites: Sites,
+) {
+	return mails.some(({ subject, written }) =>
+		[flat(subject), ...sentences(written)].some((text) => {
+			const places = sites.named(text);
+			const ours =
+				claimed.length > 0 && places.some((place) => claimed.includes(place));
+			if (ours)
+				return negated.test(text) || ruledOut.test(text) || gone.test(text);
+			if (places.length && claimed.length) return false;
+			if (placesIn(text, open_deals).some(({ id }) => id !== deal_id))
+				return false;
+			return (
+				ruledOut.test(text) ||
+				gone.test(text) ||
+				(pointsBack.test(text) && negated.test(text))
+			);
+		}),
 	);
-	return mails
-		.flatMap(({ written }) => paragraphs(written))
-		.some((paragraph) =>
-			paragraph.split(sentenceEnd).some((text) => {
-				if (!ruledOut.test(text)) return false;
-				const own = sites.named(text);
-				const places = own.length ? own : sites.named(paragraph);
-				return places.length && claimed.length
-					? places.some((place) => claimed.includes(place))
-					: places.length > 0 || general.test(text);
-			}),
+}
+
+const properName = "(\\p{Lu}[\\p{L}'-]+ (?:\\p{Lu}\\.? )?\\p{Lu}[\\p{L}'-]+)";
+/** Whether someone other than this person is put in the role, by name, by their own "I" or by their signature. */
+function heldByAnother(
+	{ role, name, email }: Reading,
+	mail: EvidenceMail,
+	claimed: (string | null)[],
+	sites: Sites,
+) {
+	if (!siteRoles.includes(role)) return false;
+	// A listing broker and the landlord's broker are the same seat seen from two sides.
+	const seats: DealContactRole[] =
+		role === "listing_agent" || role === "landlord_rep"
+			? ["listing_agent", "landlord_rep"]
+			: [role];
+	const otherSite = (text: string) => {
+		const places = sites.named(text);
+		return (
+			claimed.length > 0 &&
+			places.length > 0 &&
+			!places.some((place) => claimed.includes(place))
 		);
+	};
+	return seats.some((seat) => {
+		const noun = `(?i:${roleNouns[seat]})${wholeRole}`;
+		const holder = new RegExp(
+			`${properName}${being}${between}${noun}|${noun}(?:,| is| will be|:) ${properName}`,
+			"u",
+		);
+		const act = roleActs[seat];
+		const claims = new RegExp(
+			`\\b(?:i|we|(?:our|my) \\p{L}+)(?:${being}${between}${roleNouns[seat]}${wholeRole}${act ? `|(?:${being}| )${act}` : ""})`,
+			"iu",
+		);
+		const titled = new RegExp(`^${between}${roleNouns[seat]}$`, "iu");
+		const text = sentences(mail.written).filter((line) => !otherSite(line));
+		return (
+			text.some((sentence) => {
+				const [, before, after] = holder.exec(sentence) ?? [];
+				const other = before ?? after;
+				return other && !sameName(other, name);
+			}) ||
+			(mail.sender !== email &&
+				(text.some((sentence) => claims.test(sentence)) ||
+					mail.written
+						.split("\n")
+						.some((line) => pieces(flat(line)).some((p) => titled.test(p)))))
+		);
+	});
 }
 
-/** Another sentence in the thread that denies the role, gives it to someone else or gives this person a second one. */
+/** Anything in the thread that denies the role, gives it to someone else or gives this person a second one. */
 function contradicted(
 	reading: Reading,
 	mails: EvidenceMail[],
+	claimed: (string | null)[],
 	deal: EvidenceDeal,
 	sites: Sites,
 ) {
 	const { role, name } = reading;
 	const noun = new RegExp(`\\b${roleNouns[role]}${wholeRole}`, "iu");
 	const named = new RegExp(`(?<![\\p{L}'-])${fullName(name)}`, "iu");
-	const holder = siteRoles.includes(role)
-		? new RegExp(
-				`(\\p{Lu}[\\p{L}'-]+ (?:\\p{Lu}\\.? )?\\p{Lu}[\\p{L}'-]+)${being}${between}${roleNouns[role]}\\b|${roleNouns[role]}(?:,| is| will be|:) (\\p{Lu}[\\p{L}'-]+ (?:\\p{Lu}\\.? )?\\p{Lu}[\\p{L}'-]+)`,
-				"u",
-			)
-		: undefined;
 	return mails.some((mail) => {
+		if (heldByAnother(reading, mail, claimed, sites)) return true;
 		const speaker = speaks(reading, mail);
 		const theirs = speaker && new RegExp(`\\b${speaker}\\b`, "iu");
 		return sentences(mail.written).some((sentence) => {
 			if (speaker && retracted.test(sentence)) return true;
-			const [, before, after] = holder?.exec(sentence) ?? [];
-			const other = before ?? after;
-			if (other && !sameName(other, name)) return true;
+			if (tentative.test(sentence) && roleTopic.test(sentence)) return true;
+			if (
+				mandate.test(sentence) &&
+				(lapsed.test(sentence) || negated.test(sentence))
+			)
+				return true;
 			if (
 				noun.test(sentence) &&
 				disputed.test(sentence) &&
@@ -427,42 +538,60 @@ function contradicted(
 			return dealContactRoles.some((second) => {
 				if (second === role) return false;
 				const stated = roleStated({ ...reading, role: second }, mail, sentence);
-				return stated && aboutThisDeal(second, sentence, stated, deal, sites);
+				return stated && placeOf(second, sentence, stated, deal, sites);
 			});
 		});
 	});
 }
 
-/** Someone else's words or sign-off around a first-person claim, where the header alone would credit the sender. */
-function spokenByAnother(sentence: string, text: string, name: NameParts) {
+/** The sender's lines on each side of the claim, up to the person's own signature. */
+function around(sentence: string, text: string, name: NameParts) {
 	const at = new RegExp(escaped(sentence).replace(/ /g, "\\s+"), "u").exec(
 		text,
 	);
-	if (!at) return true;
-	const before = text.slice(0, at.index).trimEnd();
-	const after = text
-		.slice(at.index + at[0].length)
-		.split("\n")
-		.flatMap((line) => flat(line).split(sentenceEnd))
-		.filter(Boolean);
+	if (!at) return;
+	const split = (part: string) => part.split("\n").map(flat).filter(Boolean);
+	const after = split(text.slice(at.index + at[0].length));
 	const typed = new RegExp(`^${fullName(name)}\\b`, "iu");
 	const signed = after.findIndex(
 		(line) => signs(line, name) || typed.test(line),
 	);
-	const message = signed < 0 ? after : after.slice(0, signed);
+	return {
+		before: split(text.slice(0, at.index)),
+		after: signed < 0 ? after : after.slice(0, signed),
+	};
+}
+type Around = NonNullable<ReturnType<typeof around>>;
+
+const salutation = /^(?:hi|hello|hey|dear|good)\b/i;
+const thanks =
+	/\bthank(?:s| you)(?: so much| again)? for (?:the|your) (?:\p{L}+ )?(?:message|note|e-?mail|reply|response)(?=[.,!])/giu;
+/** Someone else's words or sign-off around a claim, where the header alone would credit the sender. */
+function spokenByAnother({ before, after }: Around, name: NameParts) {
 	const signsOff = (line: string) =>
 		!closing.test(line) &&
 		line.toLowerCase() !== name.first &&
 		/^(?:\p{Lu}[\p{L}'-]+|\p{Lu}[\p{L}'-]+ \p{Lu}[^.!?]*)$/u.test(line);
 	return (
-		before.endsWith(":") ||
-		relayed.test([before, ...message].join("\n")) ||
-		message.some((typedLine) => {
-			const line = typedLine.replace(/^[^\p{L}\p{N}]+/u, "");
-			const [first = "", ...others] = pieces(line);
-			// "Regards, Sam" signs for Sam, whatever word it opens with.
-			return closing.test(first) ? others.some(signsOff) : signsOff(line);
-		})
+		before.at(-1)?.endsWith(":") ||
+		// Lines are joined, since mail wraps a sentence wherever it likes.
+		relayed.test(before.join(" ").replace(thanks, "")) ||
+		relayed.test(after.join(" ").replace(thanks, "")) ||
+		before.some(
+			(line) =>
+				!salutation.test(line) &&
+				!line.endsWith(",") &&
+				!sameName(line, name) &&
+				signsOff(line),
+		) ||
+		after
+			.flatMap((line) => line.split(sentenceEnd))
+			.some((typedLine) => {
+				const line = typedLine.replace(/^[^\p{L}\p{N}]+/u, "");
+				const [first = "", ...others] = pieces(line);
+				// "Regards, Sam" signs for Sam, whatever word it opens with.
+				return closing.test(first) ? others.some(signsOff) : signsOff(line);
+			})
 	);
 }
 
@@ -508,13 +637,19 @@ export function provenContact(
 	if (role !== "client_contact" && titled(helperTitle)) return;
 	const reading = { role, name, email, helper: titled("\\bassociate\\b") };
 	const stated = roleStated(reading, roleMail, sentence);
+	const place = stated && placeOf(role, sentence, stated, deal, sites);
+	const context = around(sentence, roleMail.written, name);
+	if (!place || !context) return;
+	const message = [context.before, context.after].map((lines) =>
+		lines.join(" "),
+	);
+	const claimed = sites.named(sentence);
 	if (
-		!stated ||
-		!aboutThisDeal(role, sentence, stated, deal, sites) ||
-		(roleMail.sender === email &&
-			spokenByAnother(sentence, roleMail.written, name)) ||
-		setAside(sentence, mails, sites) ||
-		contradicted(reading, mails, deal, sites)
+		message.some((text) => tentative.test(text)) ||
+		(roleMail.sender === email && spokenByAnother(context, name)) ||
+		(place === "general" && aboutElsewhere(message, mails, deal)) ||
+		setAside(claimed, mails, deal, sites) ||
+		contradicted(reading, mails, claimed, deal, sites)
 	)
 		return;
 	return signatureFields(contact, own, name);

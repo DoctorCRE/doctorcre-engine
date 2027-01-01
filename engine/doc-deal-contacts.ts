@@ -55,7 +55,7 @@ async function filedThread(
 		), ours as (
 			select pe.address, pe.label from party_email pe join app_user u on u.id = pe.party_id
 		)
-		select e.activity_id, e.sender::text, e.sender_name, coalesce(e.authored, e.body) as written,
+		select e.activity_id, e.sender::text, e.sender_name, e.subject, coalesce(e.authored, e.body) as written,
 			e.activity_id = source.activity_id as source, sent.by_us as sent,
 			(select count(*)::int from activity_about other where other.activity_id = e.activity_id and other.deal_id is not null) as filed_deals,
 			coalesce((
@@ -112,7 +112,7 @@ export async function readDealContactReview(
 		}));
 	if (!candidates.length) return;
 	const { rows } = await sql<{ slug: DealContactRole }>`
-		select slug from role where slug = any(${[...dealContactRoles]}::text[]) order by slug limit 6
+		select slug from role where slug = any(${[...dealContactRoles]}::text[]) order by slug limit ${dealContactRoles.length}
 	`.execute(tx);
 	return rows.length
 		? {

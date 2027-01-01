@@ -35,6 +35,7 @@ type Case = {
 	name?: string;
 	identity?: string;
 	signed?: string;
+	subject?: string;
 	mail?: Partial<EvidenceMail>;
 	on?: Partial<EvidenceDeal>;
 	fields?: object;
@@ -48,6 +49,7 @@ function prove({
 	name = "Jane Roe",
 	identity = name,
 	signed = signature,
+	subject = "Offer",
 	mail,
 	on,
 	fields,
@@ -72,6 +74,7 @@ function prove({
 				activity_id: source,
 				sender,
 				sender_name: "Jane Roe",
+				subject,
 				written: `Good morning,\n\n${says}\n\n${signed}`,
 				sole_recipient: null,
 				...mail,
@@ -189,6 +192,8 @@ for (const [why, role, says] of [
 		"If I am the listing agent for this property, I will call you.",
 		"I am the listing agent for the property if the owner signs.",
 		"I am the listing agent for the property, unless the owner objects.",
+		"I am the listing agent for the property, or perhaps its broker.",
+		"I am the listing agent for the property, supposedly.",
 		"Once approved, I am the listing agent for the property.",
 		"Am I right that I am the listing agent for the property?",
 		"Sam said I am the listing agent for the property.",
@@ -299,6 +304,14 @@ test("words that are not the sender's own do not speak for them", () => {
 		`${claim}\nSam`,
 		`${claim}\n\n- Sam Poe`,
 		`${claim}\nRegards, Sam Poe`,
+		`Here is the broker's response. ${claim}`,
+		`The broker replied this morning.\n\n${claim}`,
+		`See his answer below.\n\n${claim}`,
+		`The broker had this to say. ${claim}`,
+		`I heard back from Sam.\n\n${claim}`,
+		`Sam Poe\n${claim}`,
+		`Sam, at nine today:\n\n${claim}`,
+		`${claim}\n\nThat was the broker's answer.`,
 	])
 		assert.equal(prove({ says, proof: claim }), undefined, says);
 	for (const says of [
@@ -308,8 +321,47 @@ test("words that are not the sender's own do not speak for them", () => {
 		`${claim}\n\nThanks, Jane`,
 		`${claim}\n\nThanks Alex,`,
 		`As I said on the phone, we are ready. ${claim}`,
+		`Thanks for your note. ${claim} I will send you an email with the brochure. Let me know if you have questions.`,
+		`Hi Alex\n\n${claim}`,
+		`Alex Example,\n\n${claim}`,
+		`Jane Roe\n\n${claim}`,
+		`Thanks for the note. ${claim}`,
 	])
 		assert.ok(prove({ says, proof: claim }), says);
+});
+
+test("a role that is still tentative is left for review", () => {
+	const claim = "I am the listing agent for the property.";
+	for (const says of [
+		`${claim} This appointment is subject to approval.`,
+		`${claim}\n\nThis appointment is subject to approval.`,
+		`The listing agreement is awaiting signature.\n\n${claim}`,
+		`${claim} Nothing is signed yet.`,
+		`${claim} That holds only if the owner approves.`,
+		`Suppose the following. ${claim}`,
+		`Imagine this. ${claim}`,
+		`${claim} Our agreement has not been signed.`,
+		`${claim} The listing expired last month.`,
+	])
+		assert.equal(prove({ says, proof: claim }), undefined, says);
+	const later = (written: string) => ({
+		activity_id: reply,
+		sender,
+		sender_name: "Jane Roe",
+		subject: "Offer",
+		written,
+		sole_recipient: null,
+	});
+	assert.equal(
+		prove({
+			says: claim,
+			thread: [later("My appointment is pending approval.")],
+		}),
+		undefined,
+	);
+	assert.ok(
+		prove({ says: claim, thread: [later("The price is subject to change.")] }),
+	);
 });
 
 test("anything else in the thread that disputes the role leaves it for review", () => {
@@ -318,6 +370,7 @@ test("anything else in the thread that disputes the role leaves it for review", 
 		activity_id: reply,
 		sender: sender_name === "Jane Roe" ? sender : "sam.poe@brokerage.example",
 		sender_name,
+		subject: "Offer",
 		written,
 		sole_recipient: null,
 	});
@@ -331,15 +384,84 @@ test("anything else in the thread that disputes the role leaves it for review", 
 		from("The lease on this property closed last year."),
 		from("Please disregard my last note."),
 		from("The listing agent is Sam Poe.", "Sam Poe"),
+		from("The Listing Agent is Sam Poe.", "Sam Poe"),
+		from("I am the sole listing agent for the property.", "Sam Poe"),
+		from("Hello, we are marketing the property.", "Sam Poe"),
+		from("Our firm is the exclusive listing broker.", "Sam Poe"),
+		from("I am the landlord's broker for the property.", "Sam Poe"),
+		from("See you there.\n\nSam Poe\nListing Agent", "Sam Poe"),
 	])
 		assert.equal(prove({ says, thread: [mail] }), undefined, mail.written);
-	assert.ok(prove({ says, thread: [from("I can meet on Tuesday.")] }));
+	for (const mail of [
+		from("I can meet on Tuesday."),
+		from("Are you the listing agent for the property?", "Sam Poe"),
+		from("Who is the listing agent for the property?", "Sam Poe"),
+		from("I am the attorney for the buyer.", "Sam Poe"),
+	])
+		assert.ok(prove({ says, thread: [mail] }), mail.written);
+	// Each side has its own attorney, so a second one is no conflict, but a denial is.
+	const legal = { role: "attorney", says: "I am the attorney for the seller." };
+	assert.ok(
+		prove({
+			...legal,
+			thread: [from("I am the attorney for the buyer.", "Sam Poe")],
+		}),
+	);
+	assert.equal(
+		prove({
+			...legal,
+			thread: [from("I was the attorney for the seller.")],
+		}),
+		undefined,
+	);
 	assert.ok(
 		prove({
 			says,
 			thread: [from("My assistant will call you.\n\nJane Roe\nPrincipal")],
 		}),
 	);
+});
+
+test("general words do not count once the thread is about another place", () => {
+	const says = "I am the listing agent for the property.";
+	const named = "I am the listing agent for 100 Example Way.";
+	const thread = (subject: string, written: string) => [
+		{
+			activity_id: reply,
+			sender: "partner@firm.example",
+			sender_name: null,
+			subject,
+			written,
+			sole_recipient: sender,
+		},
+	];
+	for (const about of [
+		`Regarding 742 Fable Road. ${says}`,
+		`Regarding 742 Fable Road.\n\n${says}`,
+		`${says}\n\nThat is 742 Fable Road.`,
+		`Regarding 300 Nowhere Lane.\n\n${says}`,
+		`This is for Sundew Orthodontics.\n\n${says}`,
+		`${says} I mean the building next door.`,
+		`${says} Sorry, wrong building.`,
+		`You asked about the other building.\n\n${says}`,
+	])
+		assert.equal(prove({ says: about, proof: says }), undefined, about);
+	for (const subject of ["742 Fable Road", "RE: 300 Nowhere Lane"])
+		assert.equal(prove({ says, subject }), undefined, subject);
+	assert.equal(
+		prove({ says, thread: thread("Offer", "Regarding 742 Fable Road.") }),
+		undefined,
+	);
+	assert.equal(
+		prove({ says, thread: thread("742 Fable Road", "Hello.") }),
+		undefined,
+	);
+	assert.ok(
+		prove({ says: `${named}\n\nI also know 742 Fable Road.`, proof: named }),
+	);
+	assert.ok(prove({ says, subject: "RE: 100 Example Way" }));
+	// An office address in the signature is not the place the mail is about.
+	assert.ok(prove({ says, signed: `${signature}\n55 Office Plaza Drive` }));
 });
 
 test("the deal is open, and a deal with two sites needs the one still in play", () => {
@@ -377,6 +499,11 @@ test("the deal is open, and a deal with two sites needs the one still in play", 
 		"200 Sample Street is ruled out.",
 		"We decided against 200 Sample Street.",
 		"You asked about 200 Sample Street. That one is off the table.",
+		"That one is off the table.",
+		"Thanks for asking.\n\nThat one is off the table.",
+		"That one is out.",
+		"We are not touring 200 Sample Street.",
+		"That site does not work for us.",
 	])
 		assert.equal(
 			prove({ says: `${named}\n\n${ruledOut}`, proof: named, on }),
@@ -389,6 +516,31 @@ test("the deal is open, and a deal with two sites needs the one still in play", 
 			proof: named,
 			on,
 		}),
+	);
+	const sam = (written: string) => [
+		{
+			activity_id: reply,
+			sender: "sam.poe@brokerage.example",
+			sender_name: "Sam Poe",
+			subject: "Offer",
+			written,
+			sole_recipient: null,
+		},
+	];
+	assert.ok(
+		prove({
+			says: named,
+			on,
+			thread: sam("I am the listing agent for 100 Example Way."),
+		}),
+	);
+	assert.equal(
+		prove({
+			says: named,
+			on,
+			thread: sam("I am the listing agent for 200 Sample Street."),
+		}),
+		undefined,
 	);
 });
 
@@ -426,6 +578,7 @@ test("a partner's own email proves its one recipient only by full name and addre
 					activity_id: reply,
 					sender,
 					sender_name: "Roe, Jane",
+					subject: "Offer",
 					written: signature,
 					sole_recipient: null,
 				},
@@ -504,6 +657,9 @@ test("only the person's own signature adds a phone, company or title", () => {
 		`${says}\n\nJane Roe\nSam Poe\nOther Holdings\n(202) 555-0199\n\n${sellers}`,
 		`${says}\n\nJane Roe\n\n(202) 555-0199\n\n${sellers}`,
 		`(202) 555-0199\n\nJane Roe here. ${says}\n\n${sellers}`,
+		`${says}\n\n${sellers}\n\nJane Roe, listing agent. Reach the seller directly at\n(202) 555-0199`,
+		`${says}\n\n${sellers}\n\nJane Roe, call the seller at\n(202) 555-0199`,
+		`${says}\n\n${sellers}\n\nJane Roe, for the seller\n(202) 555-0199`,
 	])
 		assert.deepEqual(
 			prove({ says, mail: { written: mail }, fields: theirs }),
@@ -523,10 +679,41 @@ test("only the person's own signature adds a phone, company or title", () => {
 			title: "Senior Vice President",
 		},
 	);
+	const line = (value: string, signed: string, quote = "555-0143") =>
+		prove({
+			says,
+			signed: `Jane Roe\n${signed}`,
+			fields: { phone: field(value, quote) },
+		})?.phone;
+	const number = "+12025550143";
+	assert.equal(line("202-555-0143 x99", "(202) 555-0143"), null);
+	assert.equal(line("202-555-0143 x99", "(202) 555-0143 x12"), null);
+	assert.equal(line("202-555-0143", "(202) 555-0143 x12"), null);
+	assert.equal(
+		line("202-555-0143 x12", "(202) 555-0143 M (202) 555-0199 x12"),
+		null,
+	);
+	for (const shown of ["(202) 555-0143 x12", "Office: 202.555.0143 ext. 12"])
+		assert.deepEqual(
+			line("202-555-0143 x12", shown, "0143"),
+			{ number, extension: "12" },
+			shown,
+		);
+	// A title that is really a sentence does not vouch for the number after it.
+	const prose = "Reach the seller directly at";
+	assert.deepEqual(
+		prove({
+			says,
+			signed: `Jane Roe\n${prose}\n(202) 555-0199`,
+			fields: { title: field(prose), phone: field("(202) 555-0199") },
+		}),
+		none,
+	);
 	const colleague = {
 		activity_id: reply,
 		sender: "partner@firm.example",
 		sender_name: null,
+		subject: "Offer",
 		written: "Example Realty",
 		sole_recipient: null,
 	};
