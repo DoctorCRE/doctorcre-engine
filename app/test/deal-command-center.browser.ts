@@ -1202,7 +1202,7 @@ test("Overview shows the overdue lead once and retains a different overdue issue
   await expect(page.getByText(/Waiting on Joe.*Review the example counter/)).toHaveCount(0);
   await expect(page.locator('.dcc-step[data-state="active"]')).toContainText(prospectStep);
   await expect(page.locator('.dcc-step[data-state="active"]')).toContainText("Overdue");
-  await expect(page.getByRole("group", { name: "Needs attention" })).toHaveText(unrelatedProspectIssue);
+  await expect(page.getByRole("region", { name: "Needs attention" })).toHaveText(unrelatedProspectIssue);
 });
 
 test("Overview uses a friendly label for a key date that needs review", async (t) => {
@@ -1309,7 +1309,7 @@ for (const [width, height] of [
       assert.deepEqual(fit.columns, [0, 0], "neither column needs to scroll");
       assert.deepEqual(fit.outside, [], "every panel, step, card and action is on screen");
 
-      const attention = page.getByRole("group", { name: "Needs attention" });
+      const attention = page.getByRole("region", { name: "Needs attention" });
       const bar = await attention.boundingBox();
       assert.ok(bar && bar.height <= 36, `the attention bar is one line, not ${bar?.height}px`);
       await expect(attention.getByRole("button", { name: /Example survey was due Nov 30/ })).toHaveCount(0);
@@ -1335,7 +1335,7 @@ test("a dense deal reads down a phone with a one-line attention bar and no sidew
   for (const theme of ["dark", "light"] as const) {
     const { page, errors } = await openDeal(t, browser, denseDeal, { width: 390, height: 844, theme, touch: true });
     await page.screenshot({ path: `${shots}/dense-390-${theme}.png`, fullPage: true });
-    const bar = await page.getByRole("group", { name: "Needs attention" }).boundingBox();
+    const bar = await page.getByRole("region", { name: "Needs attention" }).boundingBox();
     assert.ok(bar && bar.height <= 48, `one touch row, not ${bar?.height}px`);
     assert.equal((await overflow(page)).horizontal, 0);
     await expect(page.getByRole("region", { name: "Touchpoints" }).getByRole("listitem").first()).toBeVisible();
@@ -2325,7 +2325,7 @@ test("Where we stand lists extra steps and keeps distinct issues in Negotiating"
   const stand = page.getByRole("region", { name: "Where we stand" });
   await expect(stand.locator(".dcc-lines dt").first()).toHaveText("Next steps");
   assert.ok((await stand.locator(".dcc-lines dd").first().locator("li").count()) > 1);
-  const attention = stand.getByRole("group", { name: "Needs attention" });
+  const attention = stand.getByRole("region", { name: "Needs attention" });
   await expect(attention).toContainText("Build-out scope needs the contractor's sign-off");
   await attention.getByRole("button", { name: "2 to review" }).click();
   await expect(page.getByRole("dialog", { name: "To review" }).getByRole("listitem")).toHaveText([
@@ -2866,7 +2866,7 @@ test("Overview opens the exact unanswered email, reply draft and proposals", { t
   assert.ok(sent);
   assert.partialDeepStrictEqual(sent[1], { body: "Here is the revised example reply.", version: 2 });
   await page.keyboard.press("Escape");
-  const attention = page.getByRole("group", { name: "Needs attention" });
+  const attention = page.getByRole("region", { name: "Needs attention" });
   await attention.getByRole("button", { name: "Ball with Joe · Check the example zoning letter" }).click();
   await expect(page.getByRole("heading", { name: "Check the example zoning letter" })).toBeFocused();
   await page.keyboard.press("Escape");

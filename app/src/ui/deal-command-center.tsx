@@ -353,8 +353,7 @@ function Attention({
   };
   return (
     <>
-      {/* biome-ignore lint/a11y/useSemanticElements: a fieldset is for form fields, and these are links into the deal. */}
-      <div className="dcc-attention" role="group" aria-label="Needs attention">
+      <section className="dcc-attention" aria-label="Needs attention">
         {lead && row(lead)}
         {items.length > (lead ? 1 : 0) && (
           <button
@@ -367,7 +366,7 @@ function Attention({
             <Icon name="chevron" />
           </button>
         )}
-      </div>
+      </section>
       <dialog ref={sheet} className="dcc-drawer dcc-attention-sheet" aria-labelledby={heading}>
         <header className="dcc-drawer-head">
           <h2 id={heading}>To review</h2>
