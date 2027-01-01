@@ -151,26 +151,19 @@ function signatureFields(
 	name: NameParts,
 ): ProvenContact {
 	const read: ProvenContact = { phone: null, company: null, title: null };
-	const wanted = phone && phoneNumber(phone.value);
 	for (const { activity_id, written } of mails) {
 		const given = (field: DocWorkDealContact["phone"]) =>
-			field?.activity_id === activity_id &&
-			holds(written, field.quote) &&
-			holds(field.quote, field.value)
+			field?.activity_id === activity_id && holds(written, field.quote)
 				? flat(field.value)
 				: undefined;
 		const [job, firm] = [given(title), given(company)];
+		const line = phoneNumber(given(phone) ?? "");
 		const fits = (piece: string) => {
 			if (piece === job) read.title = piece;
 			else if (piece === firm) read.company = piece;
 			else if (/\d{3}\D{0,3}\d{4}/.test(piece)) {
 				if (piece.replace(phoneLabel, "").search(/\p{L}/u) >= 0) return false;
-				if (
-					wanted &&
-					phone?.activity_id === activity_id &&
-					phoneInBody(piece, wanted.number)
-				)
-					read.phone = wanted;
+				if (line && phoneInBody(piece, line.number)) read.phone = line;
 			} else
 				return (
 					signs(piece, name) ||
@@ -180,7 +173,7 @@ function signatureFields(
 			return true;
 		};
 		signatureLines(written, name).every(
-			(line) => fits(line) || pieces(line).every(fits),
+			(text) => fits(text) || pieces(text).every(fits),
 		);
 	}
 	return read;

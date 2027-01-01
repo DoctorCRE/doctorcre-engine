@@ -155,6 +155,11 @@ for (const [why, role, says] of [
 		"I am the contact for the landlord of our office.",
 	],
 	[
+		"the landlord of the client by name",
+		"client_contact",
+		"I am the contact for Meadowlark Dental's landlord.",
+	],
+	[
 		"a contact with no client named",
 		"client_contact",
 		"I am the contact for the building.",
@@ -183,6 +188,7 @@ for (const [why, role, says] of [
 	...[
 		"If I am the listing agent for this property, I will call you.",
 		"I am the listing agent for the property if the owner signs.",
+		"I am the listing agent for the property, unless the owner objects.",
 		"Once approved, I am the listing agent for the property.",
 		"Am I right that I am the listing agent for the property?",
 		"Sam said I am the listing agent for the property.",
@@ -281,6 +287,8 @@ test("words that are not the sender's own do not speak for them", () => {
 		`Jane Roe here.\n\nForwarded message:\n\n${claim}`,
 		`See this.\nFwd: Offer\n${claim}`,
 		`See this.\nFrom: Sam Poe\n${claim}`,
+		`See this.\n\nFrom: Sam Poe\n\n${claim}`,
+		`“Hello there. ${claim} Call me.”`,
 		`Sam wrote, "${claim}"`,
 		`Sam wrote: “Hello there. ${claim} Call me.”`,
 		`'Hello there. ${claim} Call me.'`,
@@ -431,6 +439,19 @@ test('an assistant\'s "we" does not make them the agent', () => {
 	const signed = "Jane Roe, Sales Assistant";
 	assert.ok(prove({ says }));
 	assert.equal(prove({ says, signed, identity: signed }), undefined);
+	const associate = "Jane Roe, Associate";
+	for (const shared of [
+		says,
+		"I am listing the property this week.",
+		"We are the listing agent for the property.",
+	])
+		assert.equal(prove({ says: shared, signed: associate }), undefined, shared);
+	assert.ok(
+		prove({
+			says: "I am the listing agent for the property.",
+			signed: associate,
+		}),
+	);
 });
 
 test("only the person's own signature adds a phone, company or title", () => {
@@ -480,7 +501,9 @@ test("only the person's own signature adds a phone, company or title", () => {
 		`${says}\n\n${sellers}\n\n${signature}`,
 		`${says}\n\n${signature}\n\n${sellers}`,
 		`${says}\n\n${signature}\n${sellers}`,
-		`${says}\n\nJane Roe\nSam Poe\nOther Holdings\n(202) 555-0199`,
+		`${says}\n\nJane Roe\nSam Poe\nOther Holdings\n(202) 555-0199\n\n${sellers}`,
+		`${says}\n\nJane Roe\n\n(202) 555-0199\n\n${sellers}`,
+		`(202) 555-0199\n\nJane Roe here. ${says}\n\n${sellers}`,
 	])
 		assert.deepEqual(
 			prove({ says, mail: { written: mail }, fields: theirs }),

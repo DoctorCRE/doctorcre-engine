@@ -563,22 +563,31 @@ test("a filing that is being moved is settled before anyone is added", async () 
 	assert.deepEqual(await holderOf(), []);
 });
 
-test("a holder a partner is correcting is not linked", async () => {
-	const known = randomUUID();
-	await asOldSystem(`insert into party (id, kind, name) values ('${known}', 'person', 'Jane Roe');
+for (const [why, held] of [
+	["renaming", "update party set name = 'Sam Poe' where id = $id"],
+	[
+		"correcting",
+		"update party set name = 'Sam Poe' where id = $id; delete from party_email where party_id = $id",
+	],
+	["re-addressing", "delete from party_email where party_id = $id"],
+] as const)
+	test(`a holder a partner is ${why} is not linked`, async () => {
+		const known = randomUUID();
+		await asOldSystem(`insert into party (id, kind, name) values ('${known}', 'person', 'Jane Roe');
 		insert into party_email (party_id, address, label, is_primary) values ('${known}', '${broker}', 'work', true)`);
-	const filed = await file();
-	const claimed = await claim(filed);
-	const [result] = await against(
-		partner,
-		`select from party where id = '${known}' for update;
-		update party set name = 'Sam Poe' where id = '${known}';
-		delete from party_email where party_id = '${known}'`,
-		() => finish(claimed, [contactFrom(filed)]),
-	);
-	assert.partialDeepStrictEqual(result, refused);
-	assert.deepEqual(await linksOn(filed.deal), []);
-});
+		const filed = await file();
+		const claimed = await claim(filed);
+		const [result] = await against(
+			partner,
+			`select from party where id = $id for update; ${held}`.replaceAll(
+				"$id",
+				`'${known}'`,
+			),
+			() => finish(claimed, [contactFrom(filed)]),
+		);
+		assert.partialDeepStrictEqual(result, refused);
+		assert.deepEqual(await linksOn(filed.deal), []);
+	});
 
 for (const [why, other, people, firms] of [
 	[
