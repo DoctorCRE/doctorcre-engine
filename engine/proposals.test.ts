@@ -1204,15 +1204,18 @@ test("filing accepts the suggested deal, requires a correction reason, and never
 });
 
 test("lead suggestions require activity linkage, and dismissed suggestions stay dismissed", async () => {
+	const lead = randomUUID();
+	await oldSystem(`insert into party (id, kind, name) values ('${lead}', 'person', 'Example Prospect');
+		insert into activity_about (activity_id, party_id) values ('${EMAIL}', '${lead}');`);
 	const [, p] = await propose({
 		kind: "new_lead",
-		party_id: CLIENT,
+		party_id: lead,
 		how_found: "inbound",
 	});
 	assert.equal((await decide(p.proposal_id, {}))[0], 200);
 	const [, move] = await propose({
 		kind: "lead_stage_move",
-		party_id: CLIENT,
+		party_id: lead,
 		from_stage: "new",
 		to_stage: "qualified",
 		strength: "strong",
@@ -1222,7 +1225,7 @@ test("lead suggestions require activity linkage, and dismissed suggestions stay 
 		(
 			await db.query(
 				"select stage from party_role where party_id=$1 and role='lead'",
-				[CLIENT],
+				[lead],
 			)
 		).rows[0].stage,
 		"qualified",

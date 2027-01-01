@@ -38,7 +38,7 @@ before(async () => {
 		insert into role (slug, label) values
 			('lead', 'Lead'), ('client', 'Client'), ('client_contact', 'Client contact') on conflict do nothing;
 		insert into stage (role, slug, label) values
-			('lead', 'new', 'New'), ('lead', 'opportunity', 'Opportunity') on conflict do nothing;
+			('lead', 'new', 'New'), ('lead', 'opportunity', 'Opportunity'), ('lead', 'archived', 'Archived') on conflict do nothing;
 		insert into phase values ('research', 'Research') on conflict do nothing;
 		insert into how_found values ('referral', 'Referral') on conflict do nothing;
 		insert into party (id, kind, name, how_found) values
@@ -369,7 +369,7 @@ async function convertedDeal(t: TestContext) {
 		insert into phase values ('research','Research'),('closed','Closed');
 		insert into deal_kind values ('lease','Lease');
 		insert into role(slug,label) values ('lead','Lead'),('client','Client'),('client_contact','Client contact'),('vendor','Vendor');
-		insert into stage(role,slug,label) values ('lead','opportunity','Opportunity'),('lead','new','New');
+		insert into stage(role,slug,label) values ('lead','opportunity','Opportunity'),('lead','new','New'),('lead','archived','Archived');
 		insert into market(id,name) values ('${market}','Example Inlet');
 		insert into party(id,kind,name,how_found) values
 			('${lead}','person','Example Lead','referral'),('${neighbor}','person','Example Neighbor','referral');

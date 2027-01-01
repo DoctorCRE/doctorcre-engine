@@ -1934,7 +1934,7 @@ const asLeadOrClient = async (party: string) =>
 		)
 	).rows;
 
-test("a lead becomes a client when a deal is opened for them, and keeps its stage, owner and how it was found", () =>
+test("opening a deal archives the lead and keeps its owner and how it was found", () =>
 	rolledBack(async () => {
 		await db.query(`insert into deal (id, name, owner_user_id) values ('${id(662)}', 'Example Lead Deal', '${TEAMMATE}');
 			insert into deal_party values ('${id(662)}', '${LEAD}', 'client');
@@ -1944,7 +1944,7 @@ test("a lead becomes a client when a deal is opened for them, and keeps its stag
 				how_found: "public_records",
 				roles: [
 					["client", null, null],
-					["lead", "nurture", TEAMMATE],
+					["lead", "archived", TEAMMATE],
 				],
 				deals: [id(662)],
 			},
@@ -1978,7 +1978,7 @@ test("a merge keeps the survivor's lead owner and how it was found, filled from 
 				how_found: "public_records",
 				roles: [
 					["client", null, null],
-					["lead", "new", TEAMMATE],
+					["lead", "archived", TEAMMATE],
 				],
 				deals: [LENDER_DEAL],
 			},

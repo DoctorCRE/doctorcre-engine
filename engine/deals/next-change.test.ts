@@ -30,6 +30,7 @@ before(async () => {
 		insert into how_found values ('referral', 'Referral');
 		insert into role values ('client', 'Client'), ('client_contact', 'Client contact'), ('lead', 'Lead');
 		insert into stage (role, slug, label) values
+			('lead', 'archived', 'Archived'),
 			('lead', 'opportunity', 'Opportunity'), ('lead', 'qualified', 'Qualified'), ('lead', 'new', 'New');
 		insert into party (id, kind, name, how_found) values ('${CLIENT}', 'company', 'Example Clinic', 'referral');
 		insert into party_role (party_id, role) values ('${CLIENT}', 'client');
@@ -1532,7 +1533,7 @@ test("a qualified conversion keeps attribution, ends queued outreach and cannot 
 	assert.deepEqual(
 		(
 			await db.query(
-				`select p.how_found, r.estimated_lease_on::text, d.owner_user_id,
+				`select p.how_found, r.stage, r.changed_by_user_id, r.estimated_lease_on::text, d.owner_user_id,
 		e.status, s.status as delivery from party p join party_role r on r.party_id=p.id and r.role='lead'
 		join deal_party dp on dp.party_id=p.id join deal d on d.id=dp.deal_id
 		join lead_sequence_enrollment e on e.party_id=p.id join lead_outreach_send s on s.enrollment_id=e.id
@@ -1543,6 +1544,8 @@ test("a qualified conversion keeps attribution, ends queued outreach and cannot 
 		[
 			{
 				how_found: "referral",
+				stage: "archived",
+				changed_by_user_id: ALEX,
 				estimated_lease_on: "2029-06-01",
 				owner_user_id: BLAIR,
 				status: "stopped_manual",
