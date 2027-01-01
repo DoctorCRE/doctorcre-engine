@@ -314,6 +314,7 @@ function bareAlias(line: string, aliases: ReadonlySet<string>) {
 	const building = name.replace(buildingSuffix, "");
 	return (
 		aliases.has(name) ||
+		aliases.has(dealAlias(line)) ||
 		aliases.has(building) ||
 		aliases.has(building.replace(/ leasing$/, ""))
 	);
