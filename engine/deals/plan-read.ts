@@ -229,12 +229,25 @@ export const stepsOf = (db: Transaction<DB>, deal: Expression<string>) =>
 		.orderBy("s.created_at")
 		.orderBy("s.id");
 
+export const healthcareDealsSql = sql<{ deal_id: string }>`(
+	select client.deal_id from deal_party client
+	join client_vertical cv on cv.party_id = client.party_id
+	join practice_type pt on pt.label = cv.vertical
+	where client.role = 'client' and pt.healthcare)`;
+
+export const savedWorkflowPlanOf = (deal: Expression<string>) =>
+	sql<Omit<WorkflowPlan, "healthcare"> | null>`workflow_plan_for_deal(${deal})`;
+
+export const withHealthcare = (
+	workflow: Expression<Omit<WorkflowPlan, "healthcare"> | null>,
+	deal: Expression<string>,
+	healthcareDeals: Expression<{ deal_id: string }> = healthcareDealsSql,
+) =>
+	sql<WorkflowPlan | null>`(${workflow} || jsonb_build_object('healthcare',
+		exists (select from ${healthcareDeals} healthcare where healthcare.deal_id = ${deal})))`;
+
 export const workflowPlanOf = (deal: Expression<string>) =>
-	sql<WorkflowPlan | null>`(workflow_plan_for_deal(${deal}) || jsonb_build_object('healthcare', exists (
-		select from deal_party client
-		join client_vertical cv on cv.party_id = client.party_id
-		join practice_type pt on pt.label = cv.vertical
-		where client.deal_id = ${deal} and client.role = 'client' and pt.healthcare)))`;
+	withHealthcare(savedWorkflowPlanOf(deal), deal);
 
 export const workflowForRead = (deal: Expression<string>) =>
 	sql<{

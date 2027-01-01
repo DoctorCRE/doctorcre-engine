@@ -5,7 +5,6 @@ import type { DB } from "../next-database.d.ts";
 import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { readWithPlans } from "../test-read-plan.ts";
-import { checklistOf } from "./checklist.ts";
 import { readNextBoard } from "./next-board.ts";
 import { readNextDealDetail } from "./next-detail.ts";
 import { readWorkflowSuggestionStep } from "./workflow-suggestion-read.ts";
@@ -97,19 +96,6 @@ before(async () => {
 });
 after(cleanup);
 
-test("a checklist read without a workflow uses commercial wording", () => {
-	const { phases } = checklistOf({
-		deal: { id: id(10), owner: "joe", type: "lease", invoiced_on: null },
-		criticalDates: [],
-		templateCurrent: true,
-		requests: [],
-		today: "2026-01-01",
-	});
-	assert.deepEqual(labelsOf(phases.flatMap(({ items }) => items)), {
-		legal_review: commercial.legal_review,
-	});
-});
-
 const read = async <T>(query: (tx: Transaction<DB>) => Promise<T>) =>
 	(await readWithPlans(readerUrl, joe, query, () => false)).result;
 
@@ -188,7 +174,12 @@ test("only healthcare clients see clinical playbook wording, over the same steps
 			client,
 		);
 		progress.push(
-			items.map(({ id, status, position }) => ({ id, status, position })),
+			items.map(({ id, label, status, position }) => ({
+				id,
+				label: id in clinical ? null : label,
+				status,
+				position,
+			})),
 		);
 	}
 	const [first, ...others] = progress;

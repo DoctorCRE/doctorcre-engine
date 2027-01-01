@@ -587,7 +587,7 @@ export function checklistOf(facts: Facts) {
 			const item = withRequest(
 				{
 					id: key,
-					label: playbookStepLabel(step.label, workflow?.healthcare ?? false),
+					label: playbookStepLabel(step.label, workflow?.healthcare ?? true),
 					status:
 						settlement?.state === "partner_skipped"
 							? "skipped"

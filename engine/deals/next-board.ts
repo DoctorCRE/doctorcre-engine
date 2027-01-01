@@ -45,10 +45,12 @@ import {
 	boardTimeline,
 	chicagoDay,
 	hasForecastDate,
+	healthcareDealsSql,
 	planFactsOf,
 	planForRead,
+	savedWorkflowPlanOf,
 	signedAgreementsByDealSql,
-	workflowPlanOf,
+	withHealthcare,
 } from "./plan-read.ts";
 import { CLOSED_PHASES, ENDED_PHASES, notEndedPhase } from "./shared.ts";
 
@@ -1385,7 +1387,7 @@ const boardTypicalLengthsSql = sql<{ profile_kind: string }>`(
 
 const boardBatchedPlanFacts = (includeSteps: boolean) => sql`json_build_object(
 	'today', ${chicagoDay(sql`now()`)},
-	'workflow', wf.workflow,
+	'workflow', ${withHealthcare(sql.ref("wf.workflow"), sql.ref("board.id"), sql.table("board_healthcare_deals"))},
 	'step_evidence', coalesce(signed_agreements.items, '[]'::jsonb) || (
 		select coalesce(jsonb_agg(to_jsonb(e) order by e.todo_key, e.occurred_on nulls last, e.source_kind, e.source_id), '[]'::jsonb)
 		from deal_step_evidence(board.id) e
@@ -1551,6 +1553,10 @@ export function boardReadQuery(
 			(cte) => cte("board_typical_lengths").materialized(),
 			() => boardTypicalLengthsSql,
 		)
+		.with(
+			(cte) => cte("board_healthcare_deals").materialized(),
+			() => healthcareDealsSql,
+		)
 		.selectNoFrom((eb) => {
 			const visible = eb.selectFrom("board").selectAll("board").where(inScope);
 			const open = visible
@@ -1624,7 +1630,7 @@ export function boardReadQuery(
 				)
 				.leftJoinLateral(
 					sql<{ workflow: PlanFactsRow["workflow"] }>`(
-						select case when ${openPlanNeeded} then ${workflowPlanOf(sql.ref("board.id"))} end as workflow
+						select case when ${openPlanNeeded} then ${savedWorkflowPlanOf(sql.ref("board.id"))} end as workflow
 						${keepWorkflowResult}
 					)`.as("wf"),
 					(join) => join.onTrue(),
@@ -1705,7 +1711,7 @@ export function boardReadQuery(
 				)
 				.leftJoinLateral(
 					sql<{ workflow: PlanFactsRow["workflow"] }>`(
-						select ${workflowPlanOf(sql.ref("board.id"))} as workflow
+						select ${savedWorkflowPlanOf(sql.ref("board.id"))} as workflow
 						${keepWorkflowResult}
 					)`.as("wf"),
 					(join) => join.onTrue(),
