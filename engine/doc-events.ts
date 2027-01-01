@@ -44,6 +44,10 @@ type DocEvent = {
 };
 export const DAILY_DOC_WORK_CAP = 20;
 export const DAILY_OUTREACH_FOLLOWUP_CAP = 20;
+export const DAILY_EMAIL_FILED_CAP = 20;
+
+const dailyAllowance = sql`case when kind in ('outreach_followup_draft', 'email_filed')
+	then kind else 'general' end`;
 
 const INTERACTIVE_EVENT_KINDS: readonly DocEvent["kind"][] = [
 	"deal_note_added",
@@ -195,7 +199,7 @@ export async function recordDocEvents(
 				and (r.scope, r.match_value) = (subject.scope, subject.value)
 			where i.kind = any(${Object.keys(docExclusionWorkKinds)}::text[])
 		), candidates as (
-			select i.*, case
+			select i.*, ${dailyAllowance} as allowance, case
 				when row_number() over (partition by i.occurrence_key order by position) > 1
 					or exists (select * from doc_event where occurrence_key = i.occurrence_key) then 'already_recorded'
 				when i.setting = 'switched_off' then 'switched_off'
@@ -214,7 +218,7 @@ export async function recordDocEvents(
 			from inputs i
 		), daily_used as (
 			select e.owner_user_id,
-				e.kind = 'outreach_followup_draft' as is_followup,
+				${dailyAllowance} as allowance,
 				count(*)::int as queued_today
 			from doc_event e cross join day_bounds b
 			where e.owner_user_id in (select distinct owner_user_id from candidates)
@@ -236,11 +240,12 @@ export async function recordDocEvents(
 							then 1 else 0
 						end
 					) over (
-						partition by c.owner_user_id, c.kind = 'outreach_followup_draft'
+						partition by c.owner_user_id, c.allowance
 						order by c.position
 						rows between unbounded preceding and current row
 					) > case
-						when c.kind = 'outreach_followup_draft' then ${DAILY_OUTREACH_FOLLOWUP_CAP}::int
+						when c.allowance = 'outreach_followup_draft' then ${DAILY_OUTREACH_FOLLOWUP_CAP}::int
+						when c.allowance = 'email_filed' then ${DAILY_EMAIL_FILED_CAP}::int
 						else ${DAILY_DOC_WORK_CAP}::int
 					end
 				then 'daily_cap_reached'
@@ -248,7 +253,7 @@ export async function recordDocEvents(
 			from candidates c
 			left join daily_used u
 				on u.owner_user_id = c.owner_user_id
-				and u.is_followup = (c.kind = 'outreach_followup_draft')
+				and u.allowance = c.allowance
 		), recorded as (
 			-- An excluded occurrence is recorded without work so each one counts once against its rule.
 			insert into doc_event (occurrence_key, kind, owner_user_id, record_kind, record_id,
@@ -316,7 +321,7 @@ const missingSteps = sql`
 		)
 `;
 
-const threadSubject = (column: string) =>
+export const threadSubject = (column: string) =>
 	sql`regexp_replace(lower(btrim(regexp_replace(${sql.ref(column)}, '[[:space:]]+', ' ', 'g'))), '^(?:(?:re|fw|fwd) *: *)+', '')`;
 
 // The last partner reply separates unanswered bursts. Keep the deal last for the claim.
