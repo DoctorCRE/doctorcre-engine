@@ -909,6 +909,7 @@ test("the forward migration installs on the pinned schema, reruns, keeps rows an
 			]);
 		}
 		await applyProposalDedupe(prior.db);
+		await prior.db.query(await readSchema("graduate-client-leads.sql"));
 		// This policy freezes production's knowledge_revision column order, which no migration reproduces.
 		const comparable = ({ catalog, functions }: SchemaState) => ({
 			catalog: catalog.filter(
