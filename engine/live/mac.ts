@@ -64,10 +64,11 @@ export async function liveMacReadiness(
 	linkId: string,
 ) {
 	const response = await readLiveMac(binding, linkId);
-	const ready = response?.headers.get(macHeaders.ready);
+	if (!response) return null;
+	const ready = response.headers.get(macHeaders.ready);
 	return {
 		readiness: docReadiness.safeParse(
-			response?.headers.get(macHeaders.readiness),
+			response.headers.get(macHeaders.readiness),
 		).data,
 		ready:
 			ready == null

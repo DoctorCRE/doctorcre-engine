@@ -254,16 +254,25 @@ export async function issueDocLink(
 	return { credential };
 }
 
-// A Mac that stopped checking in cannot still be ready. Its last sign-in or plan problem stays visible.
-function withoutStaleReady<T extends DocCatalog[number]>(report: T): T {
-	const last = (value: DocLinkReadiness | null) =>
-		value === "ready" ? null : value;
+// A saved ready needs the open socket's support. A saved sign-in or plan problem stays visible.
+function withoutStaleReady<T extends DocCatalog[number]>(
+	report: T,
+	ready: DocLiveReady = [],
+): T {
+	const last = (value: DocLinkReadiness | null, work: DocLiveReady[number]) =>
+		value === "ready" && !ready.includes(work) ? null : value;
 	return {
 		...report,
-		readiness: last(report.readiness),
-		mail_readiness: last(report.mail_readiness),
+		readiness: last(report.readiness, report.provider),
+		mail_readiness: last(report.mail_readiness, "mail"),
 	};
 }
+
+const liveReadinessCodes = {
+	ready: "doc_ready",
+	signed_out: "doc_signed_out",
+	plan_limited: "doc_plan_limit",
+} satisfies Record<DocLinkReadiness, DocReadinessCode>;
 
 export async function docLinkPresence(
 	tx: Transaction<DB>,
@@ -283,14 +292,24 @@ export async function docLinkPresence(
 					.where("owner_user_id", "=", owner)
 					.executeTakeFirst()
 			: undefined;
+	const live =
+		binding &&
+		current &&
+		(await liveMacReadiness(binding, current.credential_hash));
+	const liveStatus = live?.ready?.some((work) => work !== "mail")
+		? "ready"
+		: (live?.readiness ?? "ready");
 	const online =
-		recent_claim ||
-		(current && (await docLinkOnline(binding, current.credential_hash, false)));
-	const status =
-		link.status === "mac_off" && settings && online ? "ready" : link.status;
+		link.status === "mac_off" && settings && (recent_claim || live)
+			? liveStatus
+			: undefined;
+	const status = online ?? link.status;
 	const connected = status !== "not_set_up" && status !== "mac_off";
 	const catalog = await readDocCatalog(tx, owner);
-	const providers = connected ? catalog : catalog.map(withoutStaleReady);
+	const providers =
+		connected && !live
+			? catalog
+			: catalog.map((report) => withoutStaleReady(report, live?.ready));
 	const publicReason = settings ? reportedDocLinkReason(reason) : reason;
 	const folderLink =
 		settings &&
@@ -303,7 +322,7 @@ export async function docLinkPresence(
 	return {
 		...link,
 		status,
-		readiness_code: status === "ready" ? "doc_ready" : link.readiness_code,
+		readiness_code: online ? liveReadinessCodes[online] : link.readiness_code,
 		...(publicReason && { reason: publicReason }),
 		connected,
 		...(settings &&

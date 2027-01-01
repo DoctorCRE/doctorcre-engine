@@ -207,38 +207,40 @@ export async function failJudgment(
 		await fileWithoutJudgment(tx, failed);
 		// The next claim in this poll needs the partner's access.
 		await sql`select set_config('engine.job', '', true)`.execute(tx);
-	} else if (failed) await recordFailedAttempt(tx, failed);
+	} else if (failed) await recordFailedRun(tx, failed, "judgment_failed");
 	return failed;
 }
 
-// The job table has no attempt count, so the run ledger holds one row for each failed attempt.
+// The job table has no attempt count, so the run ledger holds one row for each failed attempt or refused claim.
 export const judgmentRun = (id: RawBuilder<unknown>) =>
 	sql<string>`'doc_judgment.' || ${id}`;
 const MAX_ATTEMPTS = 3;
 const FIRST_RETRY_MINUTES = 15;
 
-async function recordFailedAttempt(
+export async function recordFailedRun(
 	tx: Transaction<DB>,
 	job: { id: string; owner_user_id: string },
+	failure: "judgment_failed" | "judgment_refused",
 ) {
 	await sql`select set_config('engine.job', 'job_health', true)`.execute(tx);
 	await sql`
 		insert into job_run (job_name, source, owner_user_id, started_at, finished_at, outcome, failure_kind)
 		values (${judgmentRun(sql`${job.id}::text`)}, 'mac_job', ${job.owner_user_id},
-			statement_timestamp(), statement_timestamp(), 'failed', 'judgment_failed')
+			statement_timestamp(), statement_timestamp(), 'failed', ${failure})
 		on conflict do nothing
 	`.execute(tx);
 	await sql`select set_config('engine.job', '', true)`.execute(tx);
 }
 
-// Retries wait 15 minutes, then an hour. A job with no recorded attempt could never run, so it stays failed.
+// Retries wait 15 minutes, then an hour. A refused claim could never run, so that job stays failed.
 async function requeueFailedJudgments(tx: Transaction<DB>, owner: string) {
 	const requeued = await completeJudgment(tx, "queued", null)
 		.where("owner_user_id", "=", owner)
 		.where("state", "=", "failed")
 		.where(sql<boolean>`exists (
 			select from job_run r where r.job_name = ${judgmentRun(sql`doc_judgment_job.id`)}
-			having count(*) < ${MAX_ATTEMPTS} and max(r.finished_at) <= statement_timestamp()
+			having bool_and(r.failure_kind = 'judgment_failed')
+				and count(*) < ${MAX_ATTEMPTS} and max(r.finished_at) <= statement_timestamp()
 				- ${FIRST_RETRY_MINUTES} * interval '1 minute' * power(4, count(*) - 1)
 		)`)
 		.returning("id")

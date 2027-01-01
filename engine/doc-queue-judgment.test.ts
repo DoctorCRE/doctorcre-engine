@@ -942,6 +942,42 @@ test("a judgment that could never run and a filing already handed to the partner
 	assert.deepEqual(await jobState(handedOver), ["failed"]);
 });
 
+test("a retried introduction whose only person was renamed stays failed", async () => {
+	const activity = await seedEmail(207, {
+		body: "I'm introducing Sam Example to Example Vendor One.",
+	});
+	await asJob("mail_capture", JOE, [
+		["select queue_introduction($1)", [activity]],
+	]);
+	const claimIntroduction = () =>
+		docLinkOwnerTransaction(connectionString, JOE, (tx) =>
+			claimDocWork(tx, JOE, "mac_with_introduction"),
+		);
+	const work = await claimIntroduction();
+	assert.ok(work?.kind === "introduction");
+	await docLinkOwnerTransaction(connectionString, JOE, (tx) =>
+		saveDocJudgment(tx, JOE, work.claim_id, { kind: "failed" }),
+	);
+	const rename = (name: string) =>
+		asJob("old_system", "", [
+			["update party set name = $2 where id = $1", [SAM, name]],
+		]);
+	await rename("Renamed Example");
+	try {
+		await ageFailures(15);
+		await retry();
+		assert.deepEqual(await jobState(activity), ["queued"]);
+		assert.equal(await claimIntroduction(), null);
+		for (const minutes of [0, 60, 24 * 60]) {
+			await ageFailures(minutes);
+			await retry();
+			assert.deepEqual(await jobState(activity), ["failed"]);
+		}
+	} finally {
+		await rename("Sam Example");
+	}
+});
+
 test("a requeued judgment wakes the partner's Mac", async () => {
 	const activity = await seedEmail(204);
 	await asJob("mail_capture", JOE, [

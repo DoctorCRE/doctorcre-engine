@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import { type CompiledQuery, PostgresDriver } from "kysely";
 import { runDocLink } from "../scripts/doc-link.ts";
 import { backends } from "../scripts/doc-link-backends.ts";
+import { docLinkOwnerTransaction, docLinkPresence } from "./doc-link.ts";
 import { claimDocLink, completeDocLink } from "./doc-link-routes.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import { readDocRecord } from "./doc-reads.ts";
@@ -629,6 +630,91 @@ for (const kind of ["fallback chat", "mail"] as const) {
 		);
 		await tick(env);
 		assert.equal(model.mock.callCount(), 0);
+	});
+}
+
+for (const { readiness, ready, status, readiness_code, kept } of [
+	{
+		readiness: "signed_out",
+		ready: [],
+		status: "signed_out",
+		readiness_code: "doc_signed_out",
+		kept: { claude: null, codex: null, mail: null },
+	},
+	{
+		readiness: "plan_limited",
+		ready: ["mail"],
+		status: "plan_limited",
+		readiness_code: "doc_plan_limit",
+		kept: { claude: null, codex: null, mail: "ready" },
+	},
+	{
+		readiness: "signed_out",
+		ready: ["codex"],
+		status: "ready",
+		readiness_code: "doc_ready",
+		kept: { claude: null, codex: "ready", mail: null },
+	},
+]) {
+	test(`an open ${readiness} socket ready for ${ready.join() || "nothing"} limits a stale ready report`, async (t) => {
+		const credential = await issue(owner);
+		const report = await mac.request(
+			"/api/engine/doc/link/claim",
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${credential}`,
+					"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
+				},
+				body: JSON.stringify({
+					providers: ["claude", "codex"].map((provider) => ({
+						provider,
+						readiness: "ready",
+						mail_readiness: "ready",
+						resets_at: null,
+						models: [],
+					})),
+				}),
+			},
+			backupEnv,
+		);
+		assert.equal(report.status, 204);
+		await db.query(
+			"update doc_link set last_seen_at = clock_timestamp() - interval '31 seconds' where owner_user_id = $1",
+			[owner],
+		);
+		const channel = channelTest(t);
+		const LIVE_CHANNEL = { getByName: () => ({ fetch: channel.fetch }) };
+		const linkId = createHash("sha256").update(credential).digest("hex");
+		await connectLiveMac(LIVE_CHANNEL, owner, linkId);
+		const [, socket] = channel.lastPair();
+		assert.ok(socket);
+		await channel.message(
+			socket,
+			JSON.stringify({ type: "readiness", readiness, ready }),
+		);
+		const presence = await docLinkOwnerTransaction(
+			connectionString,
+			owner,
+			(tx) => docLinkPresence(tx, owner, { liveChannel: LIVE_CHANNEL }),
+		);
+		assert.partialDeepStrictEqual(presence, {
+			connected: true,
+			status,
+			readiness_code,
+			providers: [
+				{
+					provider: "claude",
+					readiness: kept.claude,
+					mail_readiness: kept.mail,
+				},
+				{
+					provider: "codex",
+					readiness: kept.codex,
+					mail_readiness: kept.mail,
+				},
+			],
+		});
 	});
 }
 
