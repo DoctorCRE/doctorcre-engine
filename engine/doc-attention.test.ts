@@ -7,8 +7,8 @@ import { readRankedHome } from "./doc-rank.ts";
 import { nextPartnerRead } from "./next-connection.ts";
 import {
 	claim,
-	client,
 	cleanup,
+	client,
 	connectionString,
 	db,
 	deal,
