@@ -26,6 +26,7 @@ import { directory } from "./clients/routes.ts";
 import { commissionSplits } from "./commission-splits.ts";
 import { accessDoor, type CompareEnv, compareDoor } from "./compare-door.ts";
 import { connection } from "./connection.ts";
+import { dataInvariantsJobs } from "./data-invariants.ts";
 import { dealClosing } from "./deal-closing.ts";
 import { dealField } from "./deal-field.ts";
 import { dealUpdate } from "./deal-update.ts";
@@ -552,6 +553,7 @@ app.use(
 );
 app.route("/jobs", jobLive);
 app.route("/jobs", jobHealthJobs);
+app.route("/jobs", dataInvariantsJobs);
 app.route("/jobs", territoryRadarJobs);
 app.route("/jobs", leadManagementJobs);
 app.route("/jobs", cadence);

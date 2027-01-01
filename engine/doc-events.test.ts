@@ -6,6 +6,7 @@ import { fileDealVersion } from "./attachments.ts";
 import { sweepDealAttentionAlerts } from "./deals/attention-alerts.ts";
 import {
 	DAILY_DOC_WORK_CAP,
+	DAILY_EMAIL_FILED_CAP,
 	type DocEventSetting,
 	dealNoteEvent,
 	recordDocEvents,
@@ -1450,7 +1451,52 @@ test("deal_no_next_step keeps cross-kind precedence ahead of signed documents wh
 	);
 });
 
-test("filed mail takes only the remaining daily slots after other work", async (t) => {
+test("twenty morning filings leave room for a late signed document but not a 21st filing", async (t) => {
+	const { owner, other, writerUrl } = await fixture(t);
+	const mail = (partner = owner) => {
+		const id = randomUUID();
+		return {
+			owner_user_id: partner,
+			kind: "email_filed" as const,
+			record_kind: "activity" as const,
+			record_id: id,
+			occurrence_key: `email_filed:${id}`,
+			source_version: "1",
+			expires_at: null,
+		};
+	};
+	const document = randomUUID();
+	const signed = {
+		owner_user_id: owner,
+		record_id: document,
+		source_version: "1",
+		expires_at: null,
+		kind: "signed_document_filed" as const,
+		record_kind: "document" as const,
+		occurrence_key: `signed_document_filed:${document}`,
+	};
+	const record = (at: string, events: Parameters<typeof recordDocEvents>[1]) =>
+		nextTransaction(writerUrl, "save", async (tx) => {
+			await sql`set local engine.job = 'doc_work'`.execute(tx);
+			return (await recordDocEvents(tx, events, new Date(at))).map(
+				(r) => r.result,
+			);
+		});
+	assert.deepEqual(
+		await record(
+			"2026-03-09T14:00Z",
+			Array.from({ length: 20 }, () => mail()),
+		),
+		Array(20).fill("queued"),
+	);
+	assert.deepEqual(
+		await record("2026-03-10T04:59Z", [signed, mail(), mail(other)]),
+		["queued", "daily_cap_reached", "queued"],
+	);
+	assert.deepEqual(await record("2026-03-10T05:00Z", [mail()]), ["queued"]);
+});
+
+test("a mixed sweep can queue twenty filings alongside other work", async (t) => {
 	const { db, owner, sweep, write, deal: signedDeal } = await fixture(t);
 	const deal = await quietDeal(db, owner);
 	const upload = randomUUID();
@@ -1486,7 +1532,10 @@ test("filed mail takes only the remaining daily slots after other work", async (
 		`select kind from doc_event where owner_user_id=$1 and job_id is not null`,
 		[owner],
 	);
-	assert.equal(rows.length, DAILY_DOC_WORK_CAP);
+	assert.equal(
+		rows.filter((row) => row.kind === "email_filed").length,
+		DAILY_EMAIL_FILED_CAP,
+	);
 	assert.deepEqual(
 		rows
 			.map((r) => r.kind)
