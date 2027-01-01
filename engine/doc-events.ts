@@ -8,6 +8,7 @@ import { currentDateSource } from "./deals/date-review.ts";
 import { selectDateCriticalDates } from "./deals/date-warnings.ts";
 import { leaseCandidateOf, leaseReadingsOf } from "./deals/lease-candidate.ts";
 import { docRunCeilings } from "./doc-run-ceilings.ts";
+import { type QuietSource, quietEvents } from "./follow-up-queue.ts";
 import { outreachFollowupDraftEvents } from "./lead-management/outreach-followup.ts";
 import { responseOwners } from "./marketing/inquiries/policy.ts";
 import type { DB } from "./next-database.d.ts";
@@ -199,7 +200,8 @@ export async function recordDocEvents(
 					or exists (select * from doc_event where occurrence_key = i.occurrence_key) then 'already_recorded'
 				when i.setting = 'switched_off' then 'switched_off'
 				when i.expires_at <= ${now.toISOString()}::timestamptz then 'moment_passed'
-				when exists (
+				-- New quiet spells share the deal version even when the mail changed.
+				when i.kind <> 'deal_quiet' and exists (
 					select from doc_event e join rejected w on w.event_id = e.id
 					where (e.owner_user_id, e.record_kind, e.record_id, e.kind, e.source_version) =
 						(i.owner_user_id, i.record_kind, i.record_id, i.kind, i.source_version)
@@ -256,7 +258,18 @@ export async function recordDocEvents(
 				case when final_refusal is null and setting is distinct from 'kind_paused' then gen_random_uuid() end
 			from capped where final_refusal is null or final_refusal = 'excluded' order by occurrence_key
 			on conflict (occurrence_key) do nothing
-			returning id, occurrence_key, job_id, owner_user_id, expires_at
+			returning id, occurrence_key, job_id, owner_user_id, expires_at, kind, record_id
+		), replaced as (
+			update doc_work w set state = 'expired', claim_id = null, claim_until = null
+			from recorded fresh join doc_event prior on prior.kind = fresh.kind
+			where fresh.job_id is not null and w.event_id = prior.id and w.state in ('queued', 'working', 'ready')
+				and ((fresh.kind = 'deal_quiet' and prior.record_id = fresh.record_id)
+					or (fresh.kind = 'email_unanswered'
+						and split_part(prior.occurrence_key, ':', -1) = split_part(fresh.occurrence_key, ':', -1)
+						and exists (
+							select from email before_mail join email after_mail using (conversation_id)
+							where before_mail.activity_id = prior.record_id and after_mail.activity_id = fresh.record_id
+						)))
 		), hits as (
 			update doc_exclusion_rule r set hit_count = r.hit_count + h.hits, last_matched_at = ${now.toISOString()}
 			from (
@@ -306,12 +319,14 @@ const missingSteps = sql`
 const threadSubject = (column: string) =>
 	sql`regexp_replace(lower(btrim(regexp_replace(${sql.ref(column)}, '[[:space:]]+', ' ', 'g'))), '^(?:(?:re|fw|fwd) *: *)+', '')`;
 
+// The last partner reply separates unanswered bursts. Keep the deal last for the claim.
 const unanswered = sql`
 	select occurrence_key, 'email_unanswered', owner_user_id, 'activity', activity_id, null
 	from (
 	select distinct on (occurrence_key)
 		'email_unanswered:' || case when holder.deal_id is null then e.activity_id::text
-			else coalesce(e.conversation_id, e.activity_id::text) || ':' || holder.deal_id end as occurrence_key,
+			else concat_ws(':', coalesce(e.conversation_id, e.activity_id::text),
+				case when e.conversation_id is not null then answered.id end, holder.deal_id) end as occurrence_key,
 		holder.owner_user_id, e.activity_id, a.happened_at
 	from email e join activity a on a.id = e.activity_id cross join clock
 	cross join lateral (
@@ -329,23 +344,25 @@ const unanswered = sql`
 		))
 	) holder
 	join email_mailbox m on m.activity_id = e.activity_id and m.user_id = holder.owner_user_id
+	left join lateral (
+		select ra.id, ra.happened_at from (
+			select activity_id from email where conversation_id = e.conversation_id
+			union all
+			select r.activity_id from email_recipient r join activity_about ab using (activity_id)
+			where e.conversation_id is null and r.address = e.sender and r.kind = 'to'
+				and (ab.deal_id = holder.deal_id or ab.party_id = holder.party_id)
+		) thread
+		join email reply using (activity_id) join activity ra on ra.id = reply.activity_id
+		join email_mailbox rm on rm.activity_id = reply.activity_id and rm.user_id = m.user_id
+		where ${partnerAddress("reply.sender")} and not ${autoReply("reply")}
+			and (e.conversation_id is not null
+				or nullif(${threadSubject("e.subject")}, '') = ${threadSubject("reply.subject")})
+		order by ra.happened_at desc, ra.id desc limit 1
+	) answered on true
 	where a.happened_at >= (clock.today - 14)::timestamp at time zone 'America/Chicago'
 		and holder.owner_user_id = any(audience.partners)
 		and not ${partnerAddress("e.sender")} and not ${autoReply("e")}
-		and not exists (
-			select from (
-				select activity_id from email where conversation_id = e.conversation_id
-				union all
-				select r.activity_id from email_recipient r join activity_about ab using (activity_id)
-				where e.conversation_id is null and r.address = e.sender and r.kind = 'to'
-					and (ab.deal_id = holder.deal_id or ab.party_id = holder.party_id)
-			) thread
-			join email reply using (activity_id) join activity ra on ra.id = reply.activity_id
-			join email_mailbox rm on rm.activity_id = reply.activity_id and rm.user_id = m.user_id
-			where ra.happened_at > a.happened_at and ${partnerAddress("reply.sender")} and not ${autoReply("reply")}
-				and (e.conversation_id is not null
-					or nullif(${threadSubject("e.subject")}, '') = ${threadSubject("reply.subject")})
-		)
+		and (answered.id is null or answered.happened_at <= a.happened_at)
 	order by occurrence_key, a.happened_at desc, e.activity_id desc
 	) latest cross join clock where happened_at < clock.one_day
 `;
@@ -395,7 +412,6 @@ async function signedPdfIds(tx: Tx) {
 		.map(({ document_id }) => document_id);
 }
 
-type QuietSource = { deal_id: string; activity_id: string };
 export async function sweepDocEvents(
 	tx: Tx,
 	now: Date,
@@ -480,13 +496,8 @@ export async function sweepDocEvents(
 				select c.party_id, c.owner_user_id, 'party' where state.cohort = 'closed_won'
 			) target(id, owner_user_id, record_kind)
 			union all
-			select distinct 'deal_quiet:' || d.id, 'deal_quiet', d.owner_user_id,
-				'deal', d.id, null::timestamptz
-			from jsonb_to_recordset(${JSON.stringify(quiet)}::jsonb) q(deal_id uuid, activity_id uuid)
-			join deal d on d.id = q.deal_id join activity a on a.id = q.activity_id
-			where a.kind <> 'email' or exists (
-				select from email_mailbox where activity_id = a.id and user_id = d.owner_user_id
-			)
+			select occurrence_key, 'deal_quiet', owner_user_id, 'deal', deal_id, null::timestamptz
+			from (${quietEvents(quiet)}) quiet
 			union all ${outreachFollowupDraftEvents}
 		), candidates as (
 			select sources.*, record_id::text as fallback_version, null::int as phase_rank from sources
@@ -513,7 +524,7 @@ export async function sweepDocEvents(
 			coalesce(${docEventChangeId(sql.ref("s.record_kind"), sql.ref("s.record_id"))}, s.fallback_version) as source_version
 		from candidates s join app_user u on u.id = s.owner_user_id and u.is_account_partner
 		where s.kind = 'deal_quiet' or not exists (select from doc_event e where e.occurrence_key = s.occurrence_key)
-		order by case
+		order by s.kind = 'email_filed', case
 			when s.kind = 'deal_no_next_step'
 				then 'deal_no_next_step:' || lpad(s.phase_rank::text, 2, '0') || ':' || s.occurrence_key
 			else s.occurrence_key

@@ -55,25 +55,37 @@ function unqueuedSources(tx: Tx, now: Date) {
 		);
 }
 
+export type QuietSource = { deal_id: string; activity_id: string };
+
+// All activity already present when the reminder was raised belongs to that quiet spell.
+export const quietEvents = (sources: QuietSource[]) => sql`
+	select distinct on (d.id) d.id as deal_id, d.owner_user_id,
+		case when prior.detected_at is null then 'deal_quiet:' || d.id
+			when a.happened_at > prior.detected_at then 'deal_quiet:' || d.id || ':' || a.id
+			else prior.occurrence_key end as occurrence_key
+	from jsonb_to_recordset(${JSON.stringify(sources)}::jsonb) q(deal_id uuid, activity_id uuid)
+	join deal d on d.id = q.deal_id join activity a on a.id = q.activity_id
+	left join lateral (
+		select occurrence_key, detected_at from doc_event
+		where kind = 'deal_quiet' and record_id = d.id
+		order by detected_at desc limit 1
+	) prior on true
+	where a.kind <> 'email' or exists (
+		select from email_mailbox where activity_id = a.id and user_id = d.owner_user_id
+	)
+	order by d.id, a.happened_at desc, a.id desc
+`;
+
 export async function quietDealsToQueue(tx: Tx, now: Date) {
 	const pending = await unqueuedSources(tx, now).execute();
 	if (!pending.length) return [];
 	await sql`set local engine.job='doc_work'`.execute(tx);
-	const existing = await tx
-		.selectFrom("doc_event")
-		.select("occurrence_key")
-		.where(sql<boolean>`occurrence_key = any(${pending.map(quietKey)}::text[])`)
-		.limit(pending.length)
-		.execute();
+	const { rows } = await sql<{ deal_id: string }>`
+		select q.deal_id from (${quietEvents(pending)}) q
+		where not exists (select from doc_event e where e.occurrence_key = q.occurrence_key)
+	`.execute(tx);
 	await sql`set local engine.job='attention_alerts'`.execute(tx);
-	const recorded = new Set(existing.map((row) => row.occurrence_key));
-	return pending
-		.filter((row) => !recorded.has(quietKey(row)))
-		.map((row) => row.deal_id);
-}
-
-function quietKey(row: { deal_id: string }) {
-	return `deal_quiet:${row.deal_id}`;
+	return rows.map((row) => row.deal_id);
 }
 
 export async function quietFollowUps(tx: Tx, dealIds: string[], now: Date) {
@@ -119,11 +131,14 @@ export async function retireQuietDrafts(
 ) {
 	const settled = new Set(
 		outcomes
-			.filter(({ result }) => isSettledOutcome(result))
-			.map(({ occurrence_key }) => occurrence_key),
+			.filter(
+				({ result, occurrence_key }) =>
+					occurrence_key.startsWith("deal_quiet:") && isSettledOutcome(result),
+			)
+			.map(({ occurrence_key }) => occurrence_key.split(":")[1]),
 	);
 	const ids = drafts
-		.filter((draft) => settled.has(quietKey(draft)))
+		.filter((draft) => settled.has(draft.deal_id))
 		.map((draft) => draft.id);
 	if (!ids.length) return;
 	await sql`set local engine.job = 'follow_up_draft'`.execute(tx);
