@@ -698,7 +698,7 @@ for (const migrated of [false, true]) {
 	);
 }
 
-test("quiet inbound sources queue once per owner and source independently of the board warning", async (t) => {
+test("quiet inbound sources queue once per deal independently of the board warning", async (t) => {
 	const { db, joeId, dellId, sweep } = await setupFixture(t);
 	for (const [owner, other] of [
 		[joeId, dellId],
@@ -707,7 +707,7 @@ test("quiet inbound sources queue once per owner and source independently of the
 		const deal = await quietDeal(db, owner);
 		const thread = randomUUID();
 		await quietEmail(db, deal, owner, thread, { age: 15 });
-		const newest = await quietEmail(db, deal, owner, thread, { age: 14 });
+		await quietEmail(db, deal, owner, thread, { age: 14 });
 		await quietEmail(db, deal, other, randomUUID());
 		await db.query(
 			"with stamp as (select set_config('engine.job', 'old_system', true)) insert into party_email (party_id, address, label, is_primary) select $1, $2, 'work', true from stamp",
@@ -716,7 +716,7 @@ test("quiet inbound sources queue once per owner and source independently of the
 		await quietEmail(db, deal, owner, randomUUID(), {
 			sender: `${owner}@example.test`,
 		});
-		const answered = await quietEmail(db, deal, owner, null, { age: 20 });
+		await quietEmail(db, deal, owner, null, { age: 20 });
 		await quietEmail(db, deal, owner, "An unrelated thread", {
 			age: 19,
 			sender: `${owner}@example.test`,
@@ -724,23 +724,22 @@ test("quiet inbound sources queue once per owner and source independently of the
 		const queued = async () =>
 			(
 				await db.query(
-					`select split_part(e.occurrence_key, ':', 3) as activity_id
+					`select e.occurrence_key
           from doc_event e join doc_work w on w.id = e.job_id and w.event_id = e.id
-          where e.kind = 'deal_quiet' and e.owner_user_id = $1 order by activity_id`,
+          where e.kind = 'deal_quiet' and e.owner_user_id = $1`,
 					[owner],
 				)
-			).rows.map(({ activity_id }) => activity_id);
+			).rows.map(({ occurrence_key }) => occurrence_key);
 		for (const [status] of await Promise.all([sweep(), sweep()]))
 			assert.equal(status, 200);
-		assert.deepEqual(await queued(), [newest]);
-		assert.ok(!(await queued()).includes(answered));
-		const exact = await quietEmail(db, deal, owner, null);
+		assert.deepEqual(await queued(), [`deal_quiet:${deal}`]);
+		await quietEmail(db, deal, owner, null);
 		assert.deepEqual((await sweep())[1], {
 			alerted: 0,
 			unchanged: owner === joeId ? 1 : 2,
 			cleared: 0,
 		});
-		assert.deepEqual(await queued(), [newest, exact].sort());
+		assert.deepEqual(await queued(), [`deal_quiet:${deal}`]);
 	}
 });
 
@@ -777,7 +776,7 @@ test("quiet follow-ups convert queued jobs once and never enqueue outside work",
 	const { db, joeId, sweep } = await setupFixture(t);
 	const deal = await quietDeal(db, joeId);
 	const old = await quietEmail(db, deal, joeId, "Legacy");
-	const fresh = await quietEmail(db, deal, joeId, "Fresh");
+	await quietEmail(db, deal, joeId, "Fresh");
 	await db.query(
 		`insert into doc_judgment_job(owner_user_id,activity_id,idempotency_key,kind,follow_up_deal_id)
  values ($1,$2,gen_random_uuid(),'follow_up_draft',$3)`,
@@ -793,7 +792,7 @@ test("quiet follow-ups convert queued jobs once and never enqueue outside work",
 				[deal, joeId],
 			)
 		).rows.map((r) => r.occurrence_key),
-		[old, fresh].map((id) => "deal_quiet:" + deal + ":" + id).sort(),
+		[`deal_quiet:${deal}`],
 	);
 	assert.deepEqual(
 		(
@@ -872,7 +871,7 @@ test("a switched-off quiet follow-up stays queued until Doc can record it", asyn
 			await db.query(`select occurrence_key from doc_event e
 		join doc_work w on w.id = e.job_id and w.event_id = e.id where e.kind = 'deal_quiet'`)
 		).rows,
-		[{ occurrence_key: `deal_quiet:${deal}:${activity}` }],
+		[{ occurrence_key: `deal_quiet:${deal}` }],
 	);
 });
 
@@ -915,9 +914,7 @@ test("a paused broker thread stays deferred until the owner resumes it without a
 		[joeId],
 	);
 	assert.equal((await sweep())[0], 200);
-	assert.deepEqual(await events(), [
-		{ occurrence_key: `deal_quiet:${deal}:${mail}` },
-	]);
+	assert.deepEqual(await events(), [{ occurrence_key: `deal_quiet:${deal}` }]);
 });
 
 test("a daily-capped quiet follow-up stays queued until the next Central day", async (t) => {
@@ -973,6 +970,6 @@ test("a daily-capped quiet follow-up stays queued until the next Central day", a
 				"select occurrence_key from doc_event where kind = 'deal_quiet'",
 			)
 		).rows,
-		[{ occurrence_key: `deal_quiet:${deal}:${activity}` }],
+		[{ occurrence_key: `deal_quiet:${deal}` }],
 	);
 });

@@ -1448,3 +1448,58 @@ test("deal_no_next_step keeps cross-kind precedence ahead of signed documents wh
 		"late-stage closing deal should beat early-stage pending deals under daily cap",
 	);
 });
+
+test("parallel sweeps queue just the newest unanswered message per deal conversation", async (t) => {
+	const { db, detect, deal, owner, write } = await fixture(t);
+	const to = ["one@example.test"];
+	const thread = randomUUID();
+	const second = await quietDeal(db, owner);
+	const older = await quietEmail(db, deal, owner, thread, { age: 5, to });
+	const latest = await quietEmail(db, deal, owner, thread, { age: 4, to });
+	await write(
+		`insert into activity_about(activity_id,deal_id) values ('${older}','${second}')`,
+	);
+	const now = new Date().toISOString();
+	await Promise.all([detect(now), detect(now)]);
+	const unanswered = async () =>
+		(
+			await db.query(
+				"select occurrence_key, record_id from doc_event where kind='email_unanswered' order by occurrence_key",
+			)
+		).rows;
+	const expected = [deal, second].sort().map((id) => ({
+		occurrence_key: `email_unanswered:${thread}:${id}`,
+		record_id: id === deal ? latest : older,
+	}));
+	assert.deepEqual(await unanswered(), expected);
+	await quietEmail(db, deal, owner, thread, { age: 3, to });
+	await detect(new Date().toISOString());
+	assert.deepEqual(await unanswered(), expected);
+});
+
+test("new filings queue once per mailbox-visible email and deal, without replaying historical links", async (t) => {
+	const { db, detect, deal, owner, other, write } = await fixture(t);
+	const second = await quietDeal(db, owner);
+	const mail = await quietEmail(db, deal, owner, randomUUID(), { age: 0 });
+	await quietEmail(db, deal, other, randomUUID(), { age: 0 });
+	const old = await quietEmail(db, deal, owner, randomUUID());
+	await write(`update activity_about set created_at=now()-interval '90 days' where activity_id='${old}';
+	insert into activity_about(activity_id,deal_id) values ('${mail}','${second}')`);
+	const at = new Date().toISOString();
+	await Promise.all([detect(at), detect(at)]);
+	await detect(at);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select occurrence_key,record_id,owner_user_id from doc_event where kind='email_filed' and job_id is not null order by occurrence_key",
+			)
+		).rows,
+		[deal, second]
+			.sort()
+			.map((id) => ({
+				occurrence_key: `email_filed:${mail}:${id}`,
+				record_id: mail,
+				owner_user_id: owner,
+			})),
+	);
+});

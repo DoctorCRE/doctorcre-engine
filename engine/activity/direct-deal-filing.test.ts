@@ -699,3 +699,16 @@ test("losing a filing alternative rolls back the party link, decision and receip
 	assert.equal(status, 200, JSON.stringify(result));
 	assert.equal(result.replayed, undefined);
 });
+
+test("an automatic deal link settles both the earlier deal alternatives and the new deal question", async () => {
+	const mail = await email("automatic-link");
+	await proposed(mail, deal);
+	await proposed(mail, otherDeal);
+	await proposed(mail);
+	await db.query(`begin; set local engine.job='mail_capture'; set local engine.user_id='${partnerA}';
+		insert into activity_about(activity_id, deal_id) values ('${mail}', '${deal}'); commit`);
+	assert.deepEqual(
+		(await filings(mail)).map((row) => row.status),
+		["superseded", "superseded", "superseded"],
+	);
+});
