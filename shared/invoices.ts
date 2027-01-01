@@ -57,7 +57,7 @@ export type BillingReview = {
 		| "email_date"
 		| "sender"
 	> & {
-		status: "candidate" | "unmatched";
+		status: "candidate" | "unmatched" | "recorded";
 		deal_id: string | null;
 		payment_id: string | null;
 	})[];

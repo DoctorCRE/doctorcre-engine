@@ -162,17 +162,18 @@ test("receipt review stays private, groups copies and withdraws the invoice link
 	assert.deepEqual(after.billing_review?.earned, before.billing_review?.earned);
 });
 
-test("captured invoice emails link only to the owner's resolved installments and leave billing untouched", async () => {
+test("invoice review distinguishes recorded invoices from candidates and unmatched emails", async () => {
 	const otherDeal = randomUUID();
 	const otherPayment = randomUUID();
 	await db.query(`begin; set engine.job = 'old_system';
 		insert into invoice_mailbox (address) values ('${sender}');
 		insert into deal (id, name, kind, owner_user_id) values ('${otherDeal}', 'Example Other Deal', 'purchase', '${other}');
 		insert into deal_party (deal_id, party_id, role) values ('${otherDeal}', '${client}', 'client');
+		insert into deal_property (deal_id, property_id) values ('${imported}', '${property}');
 		insert into deal_phase_change (deal_id, phase, happened_at) values ('${otherDeal}', 'closed', '2020-03-04T12:00:00Z');
 		insert into commission_tier (user_id, from_deal, partner_user_id, closing_share) values ('${other}', 1, '${owner}', 0.8);
 		insert into commission (deal_id, gross) values ('${otherDeal}', 300);
-		insert into commission_payment (id, deal_id, amount) values ('${otherPayment}', '${otherDeal}', 300);
+		insert into commission_payment (id, deal_id, amount) values ('${otherPayment}', '${otherDeal}', 200);
 		commit;`);
 	const before = await tracker();
 	async function captureInvoice(
@@ -206,14 +207,19 @@ test("captured invoice emails link only to the owner's resolved installments and
 	}
 	const unresolved = await captureInvoice(
 		"Example Unknown Deal",
-		"2020-03-16",
+		"2020-03-18",
 		undefined,
 		"200 Example Ave",
 	);
 	const covered = await captureInvoice(
 		"Example Purchase",
-		"2020-03-15",
+		"2020-03-10",
 		"Example Dental",
+	);
+	const laterEmail = await captureInvoice(
+		"example  purchase",
+		"2020-03-16",
+		"example dental",
 	);
 	const otherCapture = await captureInvoice(
 		"Example Other Deal",
@@ -222,25 +228,42 @@ test("captured invoice emails link only to the owner's resolved installments and
 	);
 	const importedCapture = await captureInvoice(
 		"Example Imported",
+		"2020-03-15",
+		undefined,
+		"100 example  ave",
+	);
+	const beforeImport = await captureInvoice(
+		"Example Imported",
 		"2020-03-13",
 		"Example Dental",
 	);
+	const wrongProperty = await captureInvoice(
+		"Example Imported",
+		"2020-03-17",
+		undefined,
+		"200 Example Ave",
+	);
 	const unmatched = { status: "unmatched", deal_id: null, payment_id: null };
+	const recorded = { status: "recorded", payment_id: null };
 	const result = await tracker();
 	assert.deepEqual(result.billing_review?.invoice_emails, [
 		{ ...unresolved, ...unmatched },
-		{ ...covered, status: "candidate", deal_id: purchase, payment_id: payment },
-		{ ...importedCapture, ...unmatched },
+		{ ...wrongProperty, ...unmatched },
+		{ ...laterEmail, ...recorded, deal_id: purchase },
+		{ ...importedCapture, ...recorded, deal_id: imported },
+		{ ...beforeImport, ...unmatched },
+		{ ...covered, ...recorded, deal_id: purchase },
 	]);
 	assert.deepEqual((await tracker("jo")).billing_review?.invoice_emails, [
 		{ ...unresolved, ...unmatched },
+		{ ...wrongProperty, ...unmatched },
 		{
 			...otherCapture,
 			status: "candidate",
 			deal_id: otherDeal,
 			payment_id: otherPayment,
 		},
-		{ ...importedCapture, ...unmatched },
+		{ ...beforeImport, ...unmatched },
 	]);
 	assert.deepEqual(result.entries, before.entries);
 	assert.deepEqual(
@@ -259,6 +282,21 @@ test("captured invoice emails link only to the owner's resolved installments and
 	assert.equal(applied, 200);
 	assert.deepEqual((await tracker("jo")).billing_review?.invoice_emails, [
 		{ ...unresolved, ...unmatched },
-		{ ...importedCapture, ...unmatched },
+		{ ...wrongProperty, ...unmatched },
+		{ ...beforeImport, ...unmatched },
+	]);
+	await db.query(`begin; set engine.job = 'old_system';
+		insert into commission_payment (deal_id, amount) values ('${otherDeal}', 20), ('${otherDeal}', 30);
+		commit;`);
+	const ambiguous = await captureInvoice(
+		"Example Other Deal",
+		"2020-03-19",
+		"Example Dental",
+	);
+	assert.deepEqual((await tracker("jo")).billing_review?.invoice_emails, [
+		{ ...ambiguous, ...unmatched },
+		{ ...unresolved, ...unmatched },
+		{ ...wrongProperty, ...unmatched },
+		{ ...beforeImport, ...unmatched },
 	]);
 });

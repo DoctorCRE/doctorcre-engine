@@ -50,11 +50,34 @@ async function earnedWork(db: Transaction<DB>) {
 async function capturedInvoiceEmails(db: Transaction<DB>) {
 	const { rows } = await sql<InvoiceEmail>`
 		select i.id as invoice_id, i.deal_name, i.client_name, i.property_address,
-			i.email_date::text, i.sender, m.deal_id, m.payment_id,
-			case when m.payment_id is null then 'unmatched' else 'candidate' end as status
+			i.email_date::text, i.sender, coalesce(m.deal_id, recorded.deal_id) as deal_id,
+			case when billed.payment_id is null then m.payment_id end as payment_id,
+			case when billed.payment_id is not null or recorded.deal_id is not null then 'recorded'
+				when m.payment_id is not null then 'candidate' else 'unmatched' end as status
 		from invoice_email i left join lateral invoice_email_target(i) m on true
+		left join deal_invoice billed on billed.payment_id = m.payment_id
+		left join lateral (
+			select matched.deal_id from (
+				select (array_agg(d.id))[1] as deal_id from deal d
+				where m.deal_id is null and invoice_name(d.name) = invoice_name(i.deal_name)
+					and (i.client_name is not null or i.property_address is not null)
+					and (i.client_name is null or exists (
+						select from deal_party dp join party p on p.id = dp.party_id
+						where dp.deal_id = d.id and dp.role = 'client' and invoice_name(p.name) = invoice_name(i.client_name)
+					))
+					and (i.property_address is null or exists (
+						select from deal_property dp join property p on p.id = dp.property_id
+						where dp.deal_id = d.id and invoice_name(p.address) = invoice_name(i.property_address)
+					))
+					and exists (select from invoice_mailbox where address = i.sender)
+					and i.occurred_at <= clock_timestamp() and i.email_date <= current_date
+				having count(*) = 1
+			) matched
+			where exists (select from deal_invoice di where di.deal_id = matched.deal_id and di.invoiced_on <= i.email_date)
+				and not exists (select from commission_payment p where p.deal_id = matched.deal_id and p.invoiced_on is null)
+		) recorded on true
 		where i.status = 'captured' and not exists (
-			select from deal d where d.id = any(array[i.deal_id, m.deal_id])
+			select from deal d where d.id = any(array[i.deal_id, m.deal_id, recorded.deal_id])
 				and d.owner_user_id is distinct from knowledge_partner()
 		)
 		order by i.email_date desc, i.occurred_at desc, i.id

@@ -10,6 +10,11 @@ const reasons = {
   unmatched: "No single matching installment",
   candidate: "Check the invoice and receipt",
 };
+const invoiceEmailReasons = {
+  candidate: "Check the invoice email",
+  unmatched: reasons.unmatched,
+  recorded: "Invoice already recorded",
+};
 const text = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 const amount = (value: unknown) => typeof value === "string" && /^\d{1,12}\.\d{2}$/.test(value) && Number(value) > 0;
 const day = (value: unknown) =>
@@ -83,22 +88,21 @@ function invoiceEmailItems(doc: Document, emails: BillingReview["invoice_emails"
   return emails
     .filter(
       (item: InvoiceEmail) =>
-        item &&
-        text(item.deal_name) &&
-        day(item.email_date) &&
-        (item.status === "candidate" || item.status === "unmatched"),
+        item && text(item.deal_name) && day(item.email_date) && Object.hasOwn(invoiceEmailReasons, item.status),
     )
     .map((item: InvoiceEmail) => {
-      const candidate = item.status === "candidate";
       const description = [
         item.client_name,
         item.property_address,
         `Email dated ${item.email_date}`,
-        candidate ? "Check the invoice email" : reasons.unmatched,
+        invoiceEmailReasons[item.status],
       ]
         .filter(text)
         .join(" · ");
-      const href = candidate && text(item.deal_id) ? `/deals?deal=${encodeURIComponent(item.deal_id)}` : undefined;
+      const href =
+        item.status !== "unmatched" && text(item.deal_id)
+          ? `/deals?deal=${encodeURIComponent(item.deal_id)}`
+          : undefined;
       return billingItem(doc, item.deal_name, description, href);
     });
 }

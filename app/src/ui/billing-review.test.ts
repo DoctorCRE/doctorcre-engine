@@ -92,11 +92,21 @@ test("a stale amount or malformed review cannot offer an invoice match", () => {
   assert.equal(el.hidden, true);
 });
 
-test("invoice emails count toward billing review and only a candidate links to a deal", () => {
+test("invoice email review links candidates and recorded invoices and explains unmatched emails", () => {
   const el = host();
   const data = sample();
   const proof = { invoice_id: "example-email", sender: "billing@example.test", email_date: "2020-04-01" };
   const invoice_emails = [
+    {
+      ...proof,
+      invoice_id: "recorded-example-email",
+      deal_name: "Example Relocation",
+      client_name: null,
+      property_address: null,
+      status: "recorded",
+      deal_id: "recorded-example-deal",
+      payment_id: null,
+    },
     {
       ...proof,
       deal_name: "<b>Example Expansion</b>",
@@ -120,11 +130,12 @@ test("invoice emails count toward billing review and only a candidate links to a
   const snapshot = { ...data, billing_review: { earned: [], receipts: [], invoice_emails: [...invoice_emails] } };
   renderBillingReview(el, snapshot);
   assert.equal(el.hidden, false);
-  assert.match(el.querySelector("summary")?.textContent ?? "", /Your billing review \(2\)/);
+  assert.match(el.querySelector("summary")?.textContent ?? "", /Your billing review \(3\)/);
   assert.equal(el.querySelector("h3")?.textContent, "Invoice emails to review");
   assert.deepEqual(
     Array.from(el.querySelectorAll("li"), (row) => [row.textContent, row.querySelector("a")?.getAttribute("href")]),
     [
+      ["Example Relocation · Email dated 2020-04-01 · Invoice already recorded", "/deals?deal=recorded-example-deal"],
       [
         "<b>Example Expansion</b> · Example Dental · 100 Example Ave · Email dated 2020-04-01 · Check the invoice email",
         "/deals?deal=example%2Fdeal",

@@ -192,7 +192,7 @@
 
 ### Lead management Batch 2
 
-**Verify enrolled mailboxes before first outreach.** Use the paid mailbox check for enrolled recipients and local checks for the broader reservoir.
+**Accept local mail-server checks for outreach by default (2026-12-13, #4463).** `allow_mx_only` defaults to `true`, so a `local-mx` result of `mx_ok` can qualify. Set `allow_mx_only` to `false` to require paid verification.
 
 **Start with one sending mailbox.** Keep Joe's Studio outbox active for the first week. Both partners can prepare batches and hold recipients. Dell can enable his own Studio outbox after the first week.
 
