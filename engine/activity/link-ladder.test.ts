@@ -25,7 +25,7 @@ const deals = ambiguity_deals.map((deal) => ({
 }));
 const conversation = {
 	item: conversation_item,
-	conversation: conversation_rows,
+	conversation: conversation_rows.slice(0, 1),
 	deals: [],
 	decisions: [],
 	reviewed_deal_id: null,
@@ -95,23 +95,23 @@ test("links.reviewed_conflict", () => {
 	);
 });
 
-test("conversation uses the preceding 180 days from the acting mailbox", () => {
+test("conversation uses either partner's messages within 180 days in either direction", () => {
 	const [parent, foreign] = conversation_rows;
 	assert.ok(parent && foreign);
-	for (const occurred_on of ["2026-06-03", "2026-11-30"]) {
+	for (const occurred_on of ["2026-06-03", "2026-11-30", "2026-12-01"]) {
 		assert.deepEqual(
 			linkLadder({
 				...conversation,
-				conversation: [{ ...parent, occurred_on }, foreign],
+				conversation: [{ ...parent, mailbox: foreign.mailbox, occurred_on }],
 			}),
 			{ outcome: "linked", rule: "conversation", deal_id: cedar.deal_id },
 		);
 	}
-	for (const occurred_on of ["2026-06-02", "2026-12-01"]) {
+	for (const occurred_on of ["2026-06-02", "2027-06-01"]) {
 		assert.deepEqual(
 			linkLadder({
 				...conversation,
-				conversation: [{ ...parent, occurred_on }, foreign],
+				conversation: [{ ...parent, mailbox: foreign.mailbox, occurred_on }],
 			}),
 			{ outcome: "review", reason: "no_match" },
 		);
@@ -716,4 +716,33 @@ test("a shared work domain keeps competing practices in review", () => {
 		outcome: "review",
 		reason: "several_deals",
 	});
+});
+
+test("filename streets and shortened trust names identify the same deal", () => {
+	const deal = {
+		deal_id: "ridge",
+		name: "Oakridge Bank Trust",
+		client_name: "Fable Bank & Trust",
+		properties: [{ address: "999 Oak Ridge Ln", name: null }],
+	};
+	for (const subject of [
+		"Fully Executed LOI - 999-Oak-Ridge-Ln_Non-Binding-LOI.pdf",
+		"PSA Draft 999-Oak-Ridge-Lane",
+		"LOI_999_Oak_Ridge_Ln.pdf",
+		"Oakridge Bank LOI Draft",
+		"Fable Bank proposal",
+	]) {
+		const choices = rankFilingChoices({
+			deals: [deal],
+			leads: [],
+			vendors: [],
+			text: "",
+			subject,
+		});
+		assert.deepEqual(
+			choices.map((c) => c.id),
+			["ridge"],
+			subject,
+		);
+	}
 });

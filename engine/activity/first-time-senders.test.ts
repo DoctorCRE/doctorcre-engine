@@ -141,7 +141,7 @@ test("the other partner cannot read a partner's first-time senders", async () =>
 	assert.equal(refused, 404);
 });
 
-test("the daily line counts what was recorded in today's Central day", async () => {
+test("unreviewed senders remain visible across Central midnight", async () => {
 	const [, before] = await senders(dell);
 	const fresh = before.count as number;
 	const today = await deliver({
@@ -167,19 +167,19 @@ test("the daily line counts what was recorded in today's Central day", async () 
 	const shown = (after.items as { message_id: string }[]).map(
 		(row) => row.message_id,
 	);
-	assert.equal(after.count, fresh + 2);
+	assert.equal(after.count, fresh + 3);
 	assert.ok(shown.includes(today.message_id));
 	assert.ok(shown.includes(early.message_id));
-	assert.ok(!shown.includes(late.message_id));
+	assert.ok(shown.includes(late.message_id));
 	const { rows } = await db.query<{ day: string }>(
 		"select (now() at time zone 'America/Chicago')::date::text as day",
 	);
 	assert.equal(after.day, rows[0]?.day);
 });
 
-test("a day with no new senders reads a zero count and no items", async () => {
+test("senders age out after seven Central days", async () => {
 	await db.query(
-		`update first_time_sender_email set recorded_at = recorded_at - interval '2 days'
+		`update first_time_sender_email set recorded_at = recorded_at - interval '7 days'
 		where mailbox_user_id = '${second}'`,
 	);
 	const [, feed] = await senders(dell);
@@ -296,6 +296,10 @@ for (const [name, mail] of [
 	],
 	["a hosted mail filter notice", { sender: "notice@example.mimecast.com" }],
 	["a quarantine notice", { sender: "quarantine@example.test" }],
+	["a system digest", { sender: "salesforceadmin@example.test" }],
+	["a campaign", { sender: "emails@pro.example.test" }],
+	["a listing blast", { sender: "eblasts@example.test" }],
+	["a search alert", { sender: "updates@search.example.test" }],
 	["a spam digest", { sender: "digest@example.test" }],
 	[
 		"mail that does not address the partner",

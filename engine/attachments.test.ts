@@ -1712,6 +1712,16 @@ test("mail capture files an attachment sent as other under the kind its name say
 		{ kind: "other", version: 1, supersedes_id: null },
 	]);
 	assert.notEqual(image.document_id, sameName.document_id);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into document_kind values ('signed_representation_agreement','Signed representation agreement');
+		update email set subject='Executed representation agreement' where activity_id='${activity}'; commit`);
+	const signed = await fileByMail("signed scan", "Scan.pdf");
+	assert.equal(
+		(await stored(signed.document_id))[0].kind,
+		"signed_representation_agreement",
+	);
+	const missing = await fileByMail("no catalog entry", "Floor_plan.pdf");
+	assert.equal((await stored(missing.document_id))[0].kind, "other");
 });
 
 test("partners can list a deal's documents with App parity and fetch deal-scoped original bytes", async (t) => {

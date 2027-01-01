@@ -1926,7 +1926,7 @@ test("a job names itself and a partner the engine knows", async () => {
 
 const otherMailbox = { ...MAIL_CAPTURE, "Engine-For-User": "dell" };
 
-test("a conversation link requires an earlier message from the acting mailbox", async () => {
+test("a conversation link is shared across partner mailboxes", async () => {
 	const conversation_id = "mailbox-scoped-thread";
 	const parent = await viaJob(
 		mail(
@@ -1947,11 +1947,8 @@ test("a conversation link requires an earlier message from the acting mailbox", 
 		rule: "conversation",
 	});
 	assert.deepEqual(same.body.about, [{ deal_id: DEAL }, { party_id: CASEY }]);
-	assert.deepEqual(foreign.body.link, {
-		outcome: "review",
-		reason: "no_match",
-	});
-	assert.deepEqual(foreign.body.about, [{ party_id: CASEY }]);
+	assert.deepEqual(foreign.body.link, same.body.link);
+	assert.deepEqual(foreign.body.about, same.body.about);
 });
 
 test("a reviewed deal defeats a conflicting job link and leaves partner saves available", async () => {

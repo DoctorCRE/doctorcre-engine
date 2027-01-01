@@ -1394,7 +1394,7 @@ async function claimFiling(owner: string, activity: string) {
 	};
 }
 
-test("mail sent by either partner still queues filing but asks neither partner", async () => {
+test("unfiled mail sent by either partner shows its filing question to the assigned partner", async () => {
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
 		insert into party_email (party_id, address, label) values
 			('${partnerA}', 'first-partner@example.test', 'work'), ('${partnerB}', 'second-partner@example.test', 'work');
@@ -1433,8 +1433,8 @@ test("mail sent by either partner still queues filing but asks neither partner",
 		]);
 	}
 	assert.deepEqual(shown, [
-		[0, 0],
-		[0, 0],
+		[1, 0],
+		[1, 0],
 		[1, 0],
 	]);
 });
@@ -2149,5 +2149,99 @@ test("field notes need their own unambiguous active deal evidence and respect Al
 		await db.query(
 			"update doc_action_policy set locked_choice=null where action_kind='filing'",
 		);
+	}
+});
+
+test("a new site starts a filing review and the other mailbox retains the entire external reply", async () => {
+	const thread = randomUUID();
+	const address = "originator@team.example.test";
+	await db.query(`begin; set local engine.job='old_system';
+		insert into party_email(party_id,address,label) values ('${partnerA}','${address}','work'); commit`);
+	const outbound = mail(randomUUID(), thread);
+	outbound.email.sender = address;
+	outbound.email.recipients = [{ address: "unknown@outside.test", kind: "to" }];
+	outbound.email.subject = "Offer on 777 Fable Ridge Lane";
+	const sent = await captureForJudgment(outbound);
+	const reply = mail(randomUUID(), thread);
+	reply.email.sender = "unknown@outside.test";
+	reply.email.body = "The full reply. ".repeat(50);
+	reply.email.recipients = [{ address, kind: "to" }];
+	const received = await store(reply, secondMailbox);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select body,conversation_id from email where activity_id=$1",
+				[received.activity_id],
+			)
+		).rows,
+		[{ body: reply.email.body, conversation_id: thread }],
+	);
+	assert.equal(
+		(
+			await db.query(
+				"select from first_time_sender_email where message_id=$1",
+				[reply.email.message_id],
+			)
+		).rowCount,
+		0,
+	);
+	assert.equal((await cards(...(await filingProposals(sent)))).length, 1);
+});
+
+test("a ranked deal and a new street reach judgment without any previous deal filing", async () => {
+	const message = mail(randomUUID(), randomUUID());
+	message.email.subject = "Example Client Deal at 123 Novel Ridge Road";
+	const activity = await captureForJudgment(message);
+	assert.deepEqual(
+		(
+			await db.query(
+				`select d.deal_id from doc_judgment_job j join doc_judgment_destination d on d.job_id=j.id
+		where j.activity_id=$1 and j.kind='email_filing'`,
+				[activity],
+			)
+		).rows,
+		[{ deal_id: clientDeal }],
+	);
+});
+
+test("a second mailbox copy can inherit a later sibling's filing without changing the original email", async () => {
+	const thread = randomUUID();
+	const message = mail(randomUUID(), thread, [], true);
+	const first = await store(message);
+	await store(mail(randomUUID(), thread, [{ deal_id: deal }]));
+	const copy = await store(
+		{ ...message, idempotency_key: randomUUID() },
+		secondMailbox,
+	);
+	assert.equal(copy.activity_id, first.activity_id);
+	assert.deepEqual(copy.about, [{ deal_id: deal }, { party_id: contact }]);
+});
+
+test("automated senders and bulk headers cannot file on a matching thread", async () => {
+	const thread = randomUUID();
+	await store(mail(randomUUID(), thread, [{ deal_id: deal }]));
+	for (const sender of [
+		"salesforceadmin@example.test",
+		"emails@pro.example.test",
+		"quarantine@ess.example.test",
+		"listing@hello.example.test",
+		"sender@notifications.example.test",
+	]) {
+		const message = mail(randomUUID(), thread);
+		message.email.sender = sender;
+		const [status] = await save(capture, "activities", message);
+		assert.equal(status, 422, sender);
+	}
+	for (const headers of [
+		{ "List-Unsubscribe": "<https://example.test/off>" },
+		{ precedence: "bulk" },
+	]) {
+		const message = mail(randomUUID(), thread);
+		const [status, receipt] = await save(capture, "activities", {
+			...message,
+			email: { ...message.email, headers },
+		});
+		assert.equal(status, 201);
+		assert.deepEqual(receipt.about, [{ party_id: contact }]);
 	}
 });
