@@ -15,7 +15,7 @@ import type { listReadyDocWork } from "./doc-work-decisions.ts";
 import { bindHomeCommand } from "./home-doc-notes.ts";
 import { nextTransaction } from "./next-connection.ts";
 import { stampNextSave } from "./next-save.ts";
-import { readSchema } from "./test-copy.ts";
+import { applyProposalDedupe, readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 import worker from "./worker.ts";
 
@@ -96,11 +96,13 @@ async function fixture(t: TestContext) {
 		source = mail,
 		{
 			beforeFinish,
+			secondSource,
 			recordKind = "email",
 			why_now = "The reply is due.",
 			evidence = "Example evidence",
 		}: {
 			beforeFinish?: () => Promise<void>;
+			secondSource?: string;
 			recordKind?: "activity" | "email";
 			why_now?: string;
 			evidence?: string;
@@ -117,7 +119,7 @@ async function fixture(t: TestContext) {
 				why_now,
 				proposals: deals.map((deal_id, index) => ({
 					kind: "next_step",
-					activity_id: source,
+					activity_id: index === 1 && secondSource ? secondSource : source,
 					deal_id,
 					evidence,
 					what: `Review plan ${index + 1}`,
@@ -279,7 +281,9 @@ test("one tap applies every displayed proposal, leaves the draft pending, and re
 
 test("a failure saving the second proposal rolls back the first and leaves work ready", async (t) => {
 	const f = await fixture(t);
-	const id = await f.ready([f.deal, f.deal]);
+	const id = await f.ready([f.deal, f.deal], f.mail, {
+		secondSource: await f.addMail(),
+	});
 	const [item] = await f.list();
 	assert.ok(item);
 	const [status, refusal] = await f.save(partner, `${base}/${id}/approve`, {
@@ -676,7 +680,7 @@ test("ready Doc work claims only its own pending steps that the other partner ne
 		update proposal set due_on = '2020-01-01' where id = '${kept.id}';
 		set local engine.job = 'doc_work';
 		insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, doc_work_id, deal_id, what, owner_party_id, due_on)
-			values ('next_step', '${f.mail}', 'email', 'Example', 'doc_work', '${id}', '${f.deal}', 'Settled plan', '${f.owner}', '2019-01-01');
+			values ('next_step', '${await f.addMail()}', 'email', 'Example', 'doc_work', '${id}', '${f.deal}', 'Settled plan', '${f.owner}', '2019-01-01');
 		insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, doc_work_id, deal_id, to_phase)
 			values ('phase_move', '${f.mail}', 'email', 'Example', 'doc_work', '${id}', '${f.deal}', 'negotiation');
 		set local engine.job = '';
@@ -1109,4 +1113,189 @@ test("GET /doc/work/ranked preps a meeting no attendee links by the deal its tit
 		),
 		[["a000000000000097", "Example Deal"]],
 	);
+});
+
+for (const [kind, from, evidence, to] of [
+	["lease", "negotiation", "Executed LOI received", "legal"],
+	["purchase", "negotiation", "PSA circulated for legal review", "legal"],
+	["purchase", "legal", "PSA fully executed", "due_diligence"],
+	["purchase", "due_diligence", "Closing scheduled for Friday", "closing"],
+	["lease", "legal", "Signed lease attached", "closing"],
+] as const) {
+	test(`Doc proposes only the evidenced move from ${from} to ${to} for a ${kind} and the partner can approve it`, async (t) => {
+		const f = await fixture(t);
+		await f.db.query(`set local engine.job='old_system';
+			insert into phase(slug,label) values ('${from}','Before'),('${to}','After'),('research','Earlier');
+			insert into deal_kind(slug,label) values ('${kind}','Example');
+			update deal set kind='${kind}' where id='${f.deal}';
+			insert into deal_phase_change(deal_id,phase,happened_at) values ('${f.deal}','${from}',now()-interval '1 day')`);
+		await f.queue();
+		const claim = await f.claim();
+		const move = {
+			kind: "phase_move",
+			activity_id: f.mail,
+			deal_id: f.deal,
+			evidence,
+		};
+		await docLinkOwnerTransaction(f.writerUrl, f.owner, (tx) =>
+			finishDocWork(tx, f.owner, claim.claim_id, {
+				outcome: "ready",
+				title: "Review phase",
+				why_now: evidence,
+				source_version: claim.event.source_version,
+				proposals: [
+					{ ...move, to_phase: to },
+					{ ...move, to_phase: "research" },
+				],
+				drafts: [],
+			}),
+		);
+		const [item] = await f.list();
+		assert.ok(item);
+		assert.deepEqual(
+			item.proposals.map((p) => p.to_phase),
+			[to],
+		);
+		const [status, receipt] = await f.save(
+			partner,
+			`${base}/${item.id}/approve`,
+			{ version: item.version, idempotency_key: randomUUID() },
+		);
+		assert.equal(status, 200, JSON.stringify(receipt));
+		assert.equal(
+			(
+				await f.db.query("select phase from deal_state where deal_id=$1", [
+					f.deal,
+				])
+			).rows[0].phase,
+			to,
+		);
+	});
+}
+
+test("Home hides replaced work in both lists but keeps Field Notes and pending drafts", async (t) => {
+	const f = await fixture(t);
+	const newer = await f.addMail();
+	const notes = randomUUID();
+	const first = randomUUID();
+	const last = randomUUID();
+	await f.db.query(`set local engine.job='old_system';
+		update email set conversation_id='shared-thread';
+		update activity set happened_at=now()-interval '1 hour' where id='${f.mail}';
+		with events as (
+			insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version) values
+				('${first}', 'quiet', 'deal_quiet', '${f.owner}', 'deal', '${f.deal}', '1'),
+				('${last}', 'unanswered', 'email_unanswered', '${f.owner}', 'activity', '${newer}', '1'),
+				('${notes}', 'notes', 'weekly_practice_list', '${f.owner}', 'candidate', gen_random_uuid(), '1')
+			returning *
+		)
+		insert into doc_work (id, event_id, owner_user_id, state, run_ceiling_seconds, spend_ceiling_cents, title, why_now, finished_at)
+			select id, id, owner_user_id, 'ready', 1200, 0, case when id='${notes}' then 'Field Notes · Example' else kind end, 'Review', now() from events;
+		set local engine.job='doc_work';
+		insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, doc_work_id, deal_id, what, owner_party_id)
+			values ('next_step', '${f.mail}', 'email', 'Example', 'doc_work', '${first}', '${f.deal}', 'Review plans', '${f.owner}');`);
+	const visible = async (...ids: string[]) => {
+		const ready = (await f.list()).map(({ id }) => id).sort();
+		const ranked = (
+			await f.read<Awaited<ReturnType<typeof readRankedHome>>>("ranked")
+		).items
+			.filter(({ kind }) => kind === "doc_work")
+			.map(({ record }) => record.ref.id)
+			.sort();
+		assert.deepEqual({ ready, ranked }, { ready: ids.sort(), ranked: ids });
+	};
+	await visible(first, last, notes);
+	await f.db.query(`set local engine.job='doc_work';
+		insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, doc_work_id, deal_id, what, owner_party_id)
+			values ('next_step', '${newer}', 'email', 'Example', 'doc_work', '${last}', '${f.deal}', 'Confirm terms', '${f.owner}');`);
+	await visible(last, notes);
+	await f.db.query(`set local engine.job='doc_work';
+		insert into reply_draft (doc_work_id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
+			values ('${first}', '${f.mail}', '${f.owner}', 'doc_work', 'Example', 'Example', 'Example')`);
+	await visible(first, last, notes);
+});
+
+test("concurrent Doc suggestions leave one pending step on the newest email, including retries", async (t) => {
+	const f = await fixture(t);
+	const newer = await f.addMail();
+	await f.db.query(`set local engine.job='old_system';
+		update email set conversation_id='shared-thread';
+		update activity set happened_at=now()-interval '1 hour' where id='${f.mail}'`);
+	const suggest = (id: string, what: string) =>
+		nextTransaction(f.writerUrl, "save", async (tx) => {
+			await stampNextSave(tx, { job: "doc_work" });
+			await tx
+				.insertInto("proposal")
+				.values({
+					activity_id: id,
+					activity_kind: "email",
+					kind: "next_step",
+					deal_id: f.deal,
+					what,
+					evidence: "Example",
+					proposed_by_job: "doc_work",
+					owner_party_id: f.owner,
+					changed_at: new Date().toISOString(),
+				})
+				.onConflict((c) => c.doNothing())
+				.execute();
+		});
+	await suggest(f.mail, "First request");
+	await Promise.all([
+		suggest(newer, "Call"),
+		suggest(newer, "Check terms"),
+		suggest(f.mail, "Late retry"),
+	]);
+	await suggest(newer, "Confirm terms");
+	await suggest(f.mail, "Stale request");
+	await suggest(newer, "Call");
+	const pending = async () =>
+		(
+			await f.db.query(
+				"select activity_id,what from proposal where status='pending'",
+			)
+		).rows;
+	assert.deepEqual(await pending(), [
+		{ activity_id: newer, what: "Confirm terms" },
+	]);
+	await f.queue("email_unanswered", newer);
+	const { context } = await f.claim();
+	assert.partialDeepStrictEqual(context, {
+		pending_proposals: [
+			{ kind: "next_step", activity_id: newer, what: "Confirm terms" },
+		],
+	});
+});
+
+test("proposal migration retires existing duplicates before indexing and matches fresh schema twice", async (t) => {
+	const f = await fixture(t);
+	const schema = async () =>
+		(
+			await f.db.query(`select
+		array(select indexdef from pg_indexes where schemaname='next' and tablename='proposal' order by indexname) as indexes,
+		array(select pg_get_constraintdef(oid) from pg_constraint where conrelid in ('next.proposal'::regclass,'next.doc_event'::regclass,'next.doc_preference_signal'::regclass) order by conname) as constraints,
+		array(select pg_get_functiondef(oid) from pg_proc where pronamespace='next'::regnamespace and proname in ('withdraw_workflow_suggestion','replace_pending_step','settle_filed_requests','supersede_filing') order by proname) as functions`)
+		).rows;
+	const fresh = await schema();
+	await f.db.query(`drop index if exists next.proposal_one_pending_email_step;
+		drop trigger if exists replace_pending_step on proposal;
+		set local engine.job='doc_work';
+		insert into proposal(kind,activity_kind,activity_id,deal_id,evidence,what,proposed_by_job,created_at)
+		select 'next_step','email','${f.mail}','${f.deal}','Example','Plan '||n,'doc_work',now()+n*interval '1 second' from generate_series(1,5) n`);
+	assert.equal(
+		(await f.db.query("select from proposal where status='pending'")).rowCount,
+		5,
+	);
+	for (const run of [1, 2]) {
+		await applyProposalDedupe(f.db);
+		assert.deepEqual(await schema(), fresh, `migration run ${run}`);
+		assert.deepEqual(
+			(await f.db.query("select what,status from next.proposal order by what"))
+				.rows,
+			[1, 2, 3, 4, 5].map((n) => ({
+				what: `Plan ${n}`,
+				status: n === 5 ? "pending" : "withdrawn",
+			})),
+		);
+	}
 });

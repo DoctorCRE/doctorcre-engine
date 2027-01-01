@@ -96,7 +96,12 @@ export function docWorkSuperseded(work: string, event: string) {
 	const w = (column: string) => sql.ref<string | null>(`${work}.${column}`);
 	const e = (column: string) => sql.ref<string | null>(`${event}.${column}`);
 	return sql<boolean>`(
-		(${e("kind")} = any(${repeatedWorkKinds}::text[]) and exists (
+		(select bool_and(part.status <> 'pending') from (
+			select status from proposal where doc_work_id = ${w("id")}
+			union all
+			select status from reply_draft where doc_work_id = ${w("id")}
+		) part) is true
+		or (${e("kind")} = any(${repeatedWorkKinds}::text[]) and exists (
 			select from doc_event newer_event
 			join doc_work newer on newer.event_id = newer_event.id and newer.owner_user_id = newer_event.owner_user_id
 			where newer_event.owner_user_id = ${e("owner_user_id")} and newer_event.kind = ${e("kind")}

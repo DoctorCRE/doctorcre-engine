@@ -3269,6 +3269,15 @@ async function backgroundLink(
 	};
 }
 
+test("background work combines email requests into one next step per deal and thread", async (t) => {
+	const { task } = await backgroundLink(t);
+	assert.match(
+		task.prompt,
+		/at most one next_step proposal per deal and email thread/i,
+	);
+	assert.match(task.prompt, /combine .*asks.*one concise step/i);
+});
+
 test("background work applies sender and deal feedback and uses kind feedback as guidance", async (t) => {
 	const { task } = await backgroundLink(t);
 	assert.match(task.prompt, /signals.*match.*"sender".*"deal".*"kind"/);

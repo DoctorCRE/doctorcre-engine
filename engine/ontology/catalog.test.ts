@@ -475,6 +475,9 @@ before(async () => {
 		alter table next.save_receipt drop column knowledge_item_id, drop column knowledge_user_id;
 		grant insert on next.save_receipt to engine;
 		drop view next.workflow_suggestion;
+		drop trigger replace_pending_step on next.proposal;
+		drop index next.proposal_one_pending_email_step;
+		drop function next.replace_pending_step();
 		drop trigger withdraw_workflow_suggestion on next.proposal;
 		drop function next.withdraw_workflow_suggestion();
 		create or replace trigger decide_proposal before insert or update of status, filed_deal_id, filed_vendor_id, filing_reason, dismiss_reason on next.proposal

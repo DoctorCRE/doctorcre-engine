@@ -40,6 +40,7 @@ const docEventKind = z.enum([
 	"deal_no_next_step",
 	"deal_quiet",
 	"email_unanswered",
+	"email_filed",
 	"signed_document_filed",
 	"call_finished",
 	"portal_upload",
@@ -250,7 +251,7 @@ export const docWorkPlaybookContext = docWorkV2Context.extend({
 
 const dealFactField = z.enum(dealFactFields);
 const choice = z.strictObject({ slug: text, label: text });
-const docWorkContext = docWorkPlaybookContext.extend({
+export const docWorkFactsContext = docWorkPlaybookContext.extend({
 	missing_deal_facts: z.array(dealFactField).min(1).max(4).optional(),
 	deal_fact_options: z
 		.strictObject({
@@ -263,6 +264,23 @@ const docWorkContext = docWorkPlaybookContext.extend({
 	document_excerpt_truncated: z.boolean().optional(),
 });
 
+const docWorkContext = docWorkFactsContext.extend({
+	pending_proposals: z
+		.array(
+			z.strictObject({
+				kind: text,
+				activity_id: z.guid().optional(),
+				what: text.optional(),
+				to_phase: text.optional(),
+				due_on: z.iso.date().optional(),
+			}),
+		)
+		.max(10)
+		.optional(),
+	handled_playbook_steps: z.array(text).max(15).optional(),
+	handled_deal_facts: z.array(dealFactField).max(4).optional(),
+});
+export const docWorkProposalContextHeader = "Doc-Work-Proposal-Context";
 export const docWorkClaimMediaType = "application/vnd.doctorcre.doc-work+json";
 // A header, not a media type: Workers before #3764 match Accept exactly.
 export const docWorkContextHeader = "Doc-Work-Context";

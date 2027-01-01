@@ -23,7 +23,11 @@ import {
 	docWorkV2Context,
 	docWorkWeeklyMediaType,
 } from "../shared/doc-work.ts";
-import { docEventChangeId, portalUploadVersion } from "./doc-events.ts";
+import {
+	docEventChangeId,
+	portalUploadVersion,
+	sweepDocEvents,
+} from "./doc-events.ts";
 import {
 	knowledgeDraftProposal,
 	saveKnowledgeDraftConfirmation,
@@ -446,7 +450,7 @@ test("Doc work reads keep ordered owner results and isolate email context on a p
 				why_now: state === "ready" ? "Example reason" : null,
 				failure: state === "failed" ? "missing_facts" : null,
 				finished_at,
-				proposal_ids: result_ids,
+				proposal_ids: result_ids.slice(-1),
 				draft_ids: result_ids,
 			};
 		},
@@ -1042,15 +1046,15 @@ test("finish keeps valid proposals and pending drafts once, without saving steps
 	assert.equal(result.dropped.length, 6);
 	assert.deepEqual(await f.finish(claim_id, ready), result);
 	const { items } = await f.list();
-	assert.equal(items[0]?.proposal_ids.length, 3);
+	assert.equal(items[0]?.proposal_ids.length, 1);
 	assert.equal(items[0]?.draft_ids.length, 2);
 	assert.deepEqual((await f.list("dell")).items, []);
 	for (const table of ["proposal", "reply_draft"]) {
 		const rows = await f.db.query(
-			`select status,proposed_by_job from ${table} where doc_work_id=$1`,
+			`select status,proposed_by_job from ${table} where doc_work_id=$1 and status='pending'`,
 			[work_id],
 		);
-		assert.equal(rows.rowCount, table === "proposal" ? 3 : 2);
+		assert.equal(rows.rowCount, table === "proposal" ? 1 : 2);
 		assert.ok(
 			rows.rows.every(
 				(r) => r.status === "pending" && r.proposed_by_job === "doc_work",
@@ -2116,10 +2120,40 @@ test("finish marks unambiguous playbook steps done under Doc handled, preserves 
 		commit;
 	`);
 
-	await f.queue(await f.event());
-	const claimed = await f.claim();
+	await f.db.query(`set local engine.job='old_system';
+		update activity_about set created_at=now()-interval '90 days' where activity_id <> '${f.mail}';
+		update email set body='Step completed. The final value is 1250000.' where activity_id='${f.mail}'`);
+	await nextTransaction(f.connectionString, "save", async (tx) => {
+		await stampNextSave(tx, { job: "doc_work" });
+		await sweepDocEvents(tx, new Date(), []);
+	});
+	const claimCurrent = async () =>
+		docWorkClaimPayload.parse(
+			await f.mac("claim", {}, f.token, 200, {
+				...dealFactsHeaders,
+				"Doc-Work-Proposal-Context": "1",
+			}),
+		);
+	const claimed = await claimCurrent();
+	assert.equal(claimed.event.kind, "email_filed");
+	assert.equal(claimed.context.latest_email_activity_id, f.mail);
+	assert.ok(claimed.context.missing_deal_facts?.includes("closed_value"));
+	assert.ok(
+		claimed.context.open_playbook_steps?.some(
+			(step) => step.todo_key === autoTodo,
+		),
+	);
 	const finished = await f.finish(claimed.claim_id, {
 		outcome: "nothing_to_do",
+		source_version: claimed.event.source_version,
+		deal_fact_fills: [
+			{
+				deal_id: f.deal,
+				field: "closed_value",
+				value: "1250000",
+				evidence: "Final value stated in email.",
+			},
+		],
 		reason: "Handled playbook step directly from clear email evidence",
 		playbook_completions: [
 			{
@@ -2209,6 +2243,34 @@ test("finish marks unambiguous playbook steps done under Doc handled, preserves 
 			source_activity_id: f.mail,
 		},
 	]);
+	await f.queue(await f.event());
+	const followUp = await claimCurrent();
+	assert.deepEqual(followUp.context.handled_playbook_steps, [autoTodo]);
+	assert.deepEqual(followUp.context.handled_deal_facts, ["closed_value"]);
+	await f.finish(followUp.claim_id, {
+		outcome: "nothing_to_do",
+		source_version: followUp.event.source_version,
+	});
+	await f.db.query(`begin;set local engine.user_id='${f.owner}'`);
+	assert.deepEqual(
+		(
+			await f.db.query(`select undo_doc_handled_playbook_step(p.id) as step,undo_doc_handled_deal_fact(d.id) as fact
+		from doc_handled_playbook_step p join doc_handled_deal_fact d using(doc_work_id,source_activity_id)
+		where p.source_activity_id='${f.mail}'`)
+		).rows,
+		[{ step: "undone", fact: "undone" }],
+	);
+	await f.db.query("commit");
+	await f.queue(await f.event());
+	const undone = await claimCurrent();
+	assert.equal(undone.context.handled_playbook_steps, undefined);
+	assert.equal(undone.context.handled_deal_facts, undefined);
+	assert.ok(undone.context.missing_deal_facts?.includes("closed_value"));
+	assert.ok(
+		undone.context.open_playbook_steps?.some(
+			(step) => step.todo_key === autoTodo,
+		),
+	);
 });
 
 test("claim context includes bounded open_playbook_steps excluding completed and skipped steps and preserves v2 compatibility", async (t) => {
@@ -3079,4 +3141,38 @@ test("a cold follow-up claim carries only the approved shared prose rules", asyn
 		claim.guidance.map(({ notes }) => notes),
 		["Write the main point directly."],
 	);
+});
+
+test("filing claims stay on their own deal when one email names two deals", async (t) => {
+	const f = await fixture(t);
+	const second = randomUUID();
+	await f.db.query(`set local engine.job='old_system';
+		insert into deal (id,name,owner_user_id) values ('${second}','Second site','${f.owner}');
+		insert into activity_about(activity_id,deal_id) values ('${f.mail}','${second}');
+		update activity_about set created_at=now()-interval '90 days' where activity_id <> '${f.mail}'`);
+	await nextTransaction(f.connectionString, "save", async (tx) => {
+		await stampNextSave(tx, { job: "doc_work" });
+		await sweepDocEvents(tx, new Date(), []);
+	});
+	assert.deepEqual(await f.mac("claim", {}, f.token, 200, dealFactsHeaders), {
+		claim: null,
+	});
+	const deals = [];
+	for (const _ of [1, 2]) {
+		const claim = docWorkClaimPayload.parse(
+			await f.mac("claim", {}, f.token, 200, {
+				...dealFactsHeaders,
+				"Doc-Work-Proposal-Context": "1",
+			}),
+		);
+		const { deal_id } = claim.context;
+		assert.ok(deal_id);
+		assert.deepEqual(claim.context.latest_activity_target, { deal_id });
+		deals.push(deal_id);
+		await f.finish(claim.claim_id, {
+			outcome: "nothing_to_do",
+			source_version: claim.event.source_version,
+		});
+	}
+	assert.deepEqual(deals.sort(), [f.deal, second].sort());
 });

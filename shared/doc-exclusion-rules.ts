@@ -12,6 +12,7 @@ export const docExclusionWorkKinds = {
 	development_match: "Development matches",
 	deal_no_next_step: "Deals with no next step",
 	deal_quiet: "Quiet deals",
+	email_filed: "Filed deal emails",
 	email_unanswered: "Unanswered email",
 	signed_document_filed: "Signed documents",
 	call_finished: "Finished calls",

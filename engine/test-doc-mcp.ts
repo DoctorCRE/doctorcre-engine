@@ -129,9 +129,11 @@ export async function setupDocMcpFixture(template?: string) {
 		insert into email_mailbox (activity_id, user_id) values ('${mail}', '${owner}'), ('${foreignMail}', '${other}');
 		insert into email_recipient (activity_id, position, address, kind) values ('${mail}', 0, 'recipient@example.test', 'to');
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, due_on, created_at)
-			values ('${review}', 'next_step', '${mail}', 'email', 'The tour is at 3 PM.', 'old_system', '${deal}', 'Confirm the tour', '${owner}', '2026-01-07', '2026-01-05'),
-				(gen_random_uuid(), 'next_step', '${foreignMail}', 'email', 'Private.', 'old_system', '${deal}', 'Other review', '${other}', null, '2026-01-06'),
-				(gen_random_uuid(), 'next_step', '${unstampedMail}', 'email', 'Private.', 'old_system', '${deal}', 'Unknown review', '${owner}', '2026-01-06', '2026-01-04');
+			values ('${review}', 'next_step', '${mail}', 'email', 'The tour is at 3 PM.', 'old_system', '${deal}', 'Confirm the tour', '${owner}', '2026-01-07', '2026-01-05');
+		insert into activity_about (activity_id, party_id) values ('${foreignMail}', '${client}'), ('${unstampedMail}', '${client}');
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, party_id, what, owner_party_id, due_on, created_at)
+			values (gen_random_uuid(), 'next_step', '${foreignMail}', 'email', 'Private.', 'old_system', '${client}', 'Other review', '${other}', null, '2026-01-06'),
+				(gen_random_uuid(), 'next_step', '${unstampedMail}', 'email', 'Private.', 'old_system', '${client}', 'Unknown review', '${owner}', '2026-01-06', '2026-01-04');
 		select set_config('engine.user_id', '${other}', true);
 		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
 			values ('${draft}', '${foreignMail}', '${other}', 'old_system', 'Re: Foreign subject', 'Draft text.', 'Private.');

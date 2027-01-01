@@ -11,6 +11,7 @@ export const docRunCeilings = {
 	date_ahead: ceilings(1200),
 	deal_quiet: ceilings(1200),
 	deal_no_next_step: ceilings(1200),
+	email_filed: ceilings(1200),
 	email_unanswered: ceilings(1200),
 	call_finished: ceilings(1200),
 	signed_document_filed: ceilings(1200),

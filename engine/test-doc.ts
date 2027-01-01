@@ -516,15 +516,19 @@ async function fixtureReplyReview(activity: string) {
 		[activity],
 	);
 	if (existing.rowCount) return;
-	const { ref } = await sharedDeal();
-	await db.query(
-		`with stamp as (select set_config('engine.job', 'old_system', true))
-		insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id)
-		select 'next_step', $1, 'email', 'Example evidence', 'old_system', $2, 'Confirm the time', m.user_id
-		from stamp, email_mailbox m where m.activity_id = $1
-		and not exists (select from proposal p where p.activity_id = $1)`,
-		[activity, ref.id],
+	const { rows } = await db.query(
+		"select user_id from email_mailbox where activity_id = $1",
+		[activity],
 	);
+	for (const mailbox of rows) {
+		const { ref } = await sharedDeal();
+		await db.query(
+			`with stamp as (select set_config('engine.job', 'old_system', true))
+			insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id)
+			select 'next_step', $1, 'email', 'Example evidence', 'old_system', $2, 'Confirm the time', $3 from stamp`,
+			[activity, ref.id, mailbox.user_id],
+		);
+	}
 }
 
 const jobDrafts = new Hono<NextSaveEnv>()

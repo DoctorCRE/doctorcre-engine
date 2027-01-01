@@ -177,7 +177,11 @@ const fail = (
 };
 
 // A quote advances only one milestone, using the deal's present phase and kind.
-function phaseMove(phase: string | null, kind: string | null, quote: string) {
+export function phaseMove(
+	phase: string | null,
+	kind: string | null,
+	quote: string,
+) {
 	const loi = /\b(?:l\.?o\.?i\b\.?|letter of intent\b)/i.test(quote);
 	const signed = /\b(signed|executed)\b/i.test(quote);
 	if (
@@ -187,18 +191,28 @@ function phaseMove(phase: string | null, kind: string | null, quote: string) {
 	)
 		return "site_selection";
 	if (phase === "site_selection" && loi) return "negotiation";
+	const psa =
+		kind === "purchase" &&
+		/\b(?:PSA|purchase (?:and sale )?agreement)\b/i.test(quote);
 	const lease = kind === "lease" && !loi && /\blease\b/i.test(quote);
 	if (
 		phase === "negotiation" &&
 		((loi && signed) ||
-			(lease &&
+			((lease || psa) &&
 				/\b(sent|issued|circulated|out for (legal )?review)\b/i.test(quote)))
 	)
 		return "legal";
 	if (phase === "legal" && lease && signed) return "closing";
+	if (phase === "legal" && psa && signed) return "due_diligence";
+	if (
+		phase === "due_diligence" &&
+		/\bclosing\b/i.test(quote) &&
+		/\b(scheduled|confirmed|set)\b/i.test(quote)
+	)
+		return "closing";
 	return null;
 }
-async function dealNow(tx: Transaction<DB>, id: string) {
+export async function dealNow(tx: Transaction<DB>, id: string) {
 	const deal = await tx
 		.selectFrom("deal")
 		.select("kind")
@@ -318,7 +332,8 @@ export async function storeProposal(
     and what is not distinct from ${r.what ?? null} and owner_party_id is not distinct from ${owner ?? null}::uuid
     and due_on is not distinct from ${r.due_on ?? null}::date and how_found is not distinct from ${r.how_found ?? null}
     and from_stage is not distinct from ${r.from_stage ?? null} and to_stage is not distinct from ${toStage}`)
-		.executeTakeFirstOrThrow();
+		.executeTakeFirst();
+	if (!prior) return fail(409, "target_changed");
 	return { proposal_id: prior.id, status: prior.status, existing: true };
 }
 

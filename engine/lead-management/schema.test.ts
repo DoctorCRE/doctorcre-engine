@@ -6,7 +6,7 @@ import { fileURLToPath, URL } from "node:url";
 import { promisify } from "node:util";
 import { loadNextSection } from "../../scripts/test-database.ts";
 import { LEAD_RADAR_SOURCE_IDS } from "../../shared/lead-management-wire.ts";
-import { copyTest, readSchema } from "../test-copy.ts";
+import { applyProposalDedupe, copyTest, readSchema } from "../test-copy.ts";
 import { personalize } from "./campaigns.ts";
 import { validateOutreachDraft } from "./outreach-text.ts";
 
@@ -1317,8 +1317,10 @@ test("the outreach follow-up Doc migration adds personalized_at, grants update c
 		`);
 		const migration = await readSchema("add-outreach-followup-doc.sql");
 		await prior.db.query(migration);
+		await applyProposalDedupe(prior.db);
 		const once = (await prior.db.query(shape)).rows;
 		await prior.db.query(migration);
+		await applyProposalDedupe(prior.db);
 		assert.deepEqual(
 			(await prior.db.query(shape)).rows,
 			once,

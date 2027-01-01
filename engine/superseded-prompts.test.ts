@@ -141,12 +141,11 @@ before(async () => {
 			values ('${deal}', '${happened}', '${phase}', '${recorded}', '${partner}');`;
 	const nextStep = (
 		{ id, what }: { id: string; what: string },
-		activity: string,
 		job: string,
 		deal: string,
 	) => `
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, created_at)
-			values ('${id}', 'next_step', '${activity}', 'email', 'Any update?', '${job}', '${deal}', '${what.replaceAll("'", "''")}', '${partner}', '2026-12-20T08:00Z');`;
+			values ('${id}', 'next_step', '${id}', 'email', 'Any update?', '${job}', '${deal}', '${what.replaceAll("'", "''")}', '${partner}', '2026-12-20T08:00Z');`;
 	const mail = (
 		activity: string,
 		day: string,
@@ -161,6 +160,31 @@ before(async () => {
 		insert into email_recipient (activity_id, position, address, kind) values ('${activity}', 0, '${to}', 'to')
 			${cc ? `, ('${activity}', 1, '${cc}', 'cc')` : ""};
 		insert into email_mailbox (activity_id, user_id) values ('${activity}', '${partner}');`;
+	const paymentThreads = [
+		paidStep,
+		rentStep,
+		rentInvoiceStep,
+		rentAndCommissionStep,
+		commissionAgreementStep,
+		...payments.map((p) => p.id),
+	];
+	const answeredThreads = [ownStep, ...docAsks.map((p) => p.id)].map(
+		(activity, n) => {
+			const reply = id(500 + n);
+			return (
+				mail(activity, "2026-09-01T15:00Z", activity, "broker@example.test") +
+				mail(
+					reply,
+					"2026-09-02T15:00Z",
+					activity,
+					"partner@example.test",
+					"broker@example.test",
+				) +
+				`
+			insert into activity_about(activity_id,deal_id) values ('${activity}','${answeredDeal}'),('${reply}','${answeredDeal}');`
+			);
+		},
+	);
 	const docWork = (
 		n: number,
 		kind: string,
@@ -275,17 +299,21 @@ before(async () => {
 		${docWork(26, "deal_quiet", "deal", laterImportedDeal, "Ask the tenant about the move", "2026-12-20T08:00Z")}
 		${docWork(27, "email_unanswered", "activity", siblingAsk, "Reply to the broker about tour times", "2026-12-17T08:00Z")}
 		${docWork(28, "email_unanswered", "activity", otherDealAsk, "Reply to the broker about the survey", "2026-12-17T08:00Z")}
+		${[...paymentThreads, openStep].map((activity) => mail(activity, "2026-10-01T15:00Z", activity, "broker@example.test")).join("")}
+		insert into activity_about (activity_id, deal_id) values ('${openStep}', '${quietDeal}'),
+			${paymentThreads.map((activity) => `('${activity}','${paidDeal}')`).join(",")};
+		${answeredThreads.join("")}
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, created_at)
-			values ('${ownStep}', 'next_step', '${answered}', 'email', 'Any update?', 'old_system', '${answeredDeal}', 'Follow up with Casey on the LOI', '${partner}', '2026-09-01T16:00Z'),
-				('${openStep}', 'next_step', '${open}', 'email', 'Any update?', 'old_system', '${quietDeal}', 'Answer the broker on the open thread', '${partner}', '2026-10-01T16:00Z'),
-				('${paidStep}', 'next_step', '${open}', 'email', 'Any update?', 'old_system', '${paidDeal}', 'Confirm the $400 commission split was received', '${partner}', '2026-12-20T08:00Z'),
-				('${rentStep}', 'next_step', '${open}', 'email', 'Any update?', 'old_system', '${paidDeal}', 'Confirm the rent start for Jan 1', '${partner}', '2026-12-20T08:00Z'),
-				('${rentInvoiceStep}', 'next_step', '${open}', 'email', 'Any update?', 'old_system', '${paidDeal}', 'Send the rent invoice', '${partner}', '2026-12-20T08:00Z'),
-				('${rentAndCommissionStep}', 'next_step', '${open}', 'email', 'Any update?', 'old_system', '${paidDeal}', 'Confirm the rent invoice and the commission payment', '${partner}', '2026-12-20T08:00Z'),
-				('${commissionAgreementStep}', 'next_step', '${open}', 'email', 'Any update?', 'old_system', '${paidDeal}', 'Send the commission agreement', '${partner}', '2026-12-20T08:00Z');
-		${payments.map((step) => nextStep(step, open, "old_system", paidDeal)).join("")}
+			values ('${ownStep}', 'next_step', '${ownStep}', 'email', 'Any update?', 'old_system', '${answeredDeal}', 'Follow up with Casey on the LOI', '${partner}', '2026-09-01T16:00Z'),
+				('${openStep}', 'next_step', '${openStep}', 'email', 'Any update?', 'old_system', '${quietDeal}', 'Answer the broker on the open thread', '${partner}', '2026-10-01T16:00Z'),
+				('${paidStep}', 'next_step', '${paidStep}', 'email', 'Any update?', 'old_system', '${paidDeal}', 'Confirm the $400 commission split was received', '${partner}', '2026-12-20T08:00Z'),
+				('${rentStep}', 'next_step', '${rentStep}', 'email', 'Any update?', 'old_system', '${paidDeal}', 'Confirm the rent start for Jan 1', '${partner}', '2026-12-20T08:00Z'),
+				('${rentInvoiceStep}', 'next_step', '${rentInvoiceStep}', 'email', 'Any update?', 'old_system', '${paidDeal}', 'Send the rent invoice', '${partner}', '2026-12-20T08:00Z'),
+				('${rentAndCommissionStep}', 'next_step', '${rentAndCommissionStep}', 'email', 'Any update?', 'old_system', '${paidDeal}', 'Confirm the rent invoice and the commission payment', '${partner}', '2026-12-20T08:00Z'),
+				('${commissionAgreementStep}', 'next_step', '${commissionAgreementStep}', 'email', 'Any update?', 'old_system', '${paidDeal}', 'Send the commission agreement', '${partner}', '2026-12-20T08:00Z');
+		${payments.map((step) => nextStep(step, "old_system", paidDeal)).join("")}
 		set local engine.job = 'doc_work';
-		${docAsks.map((step) => nextStep(step, answered, "doc_work", answeredDeal)).join("")}
+		${docAsks.map((step) => nextStep(step, "doc_work", answeredDeal)).join("")}
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, created_at)
 			values ('${answeredStep}', 'next_step', '${answered}', 'email', 'Any update?', 'doc_work', '${answeredDeal}', 'Answer the broker', '${partner}', '2026-09-01T16:00Z'),
 				('${olderDocStep}', 'next_step', '${open}', 'email', 'Any update?', 'doc_work', '${quietDeal}', 'Follow up with the client', '${partner}', '2026-12-17T08:00Z'),

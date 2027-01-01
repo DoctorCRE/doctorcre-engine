@@ -345,7 +345,8 @@ test("unanswered mail needs one Central business day, a filing, a partner addres
 		);
 		return id;
 	};
-	const shared = await mail([one, two]);
+	const sharedThread = randomUUID();
+	await mail([one, two], owner, sharedThread);
 	const sole = await mail([two], other);
 	const fallback = await mail([two, one]);
 	await write(
@@ -379,7 +380,7 @@ test("unanswered mail needs one Central business day, a filing, a partner addres
 	assert.deepEqual(
 		Object.fromEntries(rows.map((r) => [r.occurrence_key, r.owner_user_id])),
 		{
-			["email_unanswered:" + shared]: owner,
+			[`email_unanswered:${sharedThread}:${deal}`]: owner,
 			["email_unanswered:" + sole]: other,
 			["email_unanswered:" + fallback]: owner,
 		},
@@ -1446,5 +1447,164 @@ test("deal_no_next_step keeps cross-kind precedence ahead of signed documents wh
 	assert.ok(
 		otherQueued.some((r) => r.record_id === otherLate.id),
 		"late-stage closing deal should beat early-stage pending deals under daily cap",
+	);
+});
+
+test("filed mail takes only the remaining daily slots after other work", async (t) => {
+	const { db, owner, sweep, write, deal: signedDeal } = await fixture(t);
+	const deal = await quietDeal(db, owner);
+	const upload = randomUUID();
+	const request = randomUUID();
+	for (let i = 0; i < 24; i++)
+		await quietEmail(db, deal, owner, randomUUID(), {
+			age: 5,
+			to: i < 2 ? ["one@example.test"] : [],
+		});
+	await write(`update activity set happened_at='2026-03-03T12:00Z';
+		update activity_about set created_at='2026-03-09T12:00Z';
+		insert into document_kind values ('signed_representation_agreement', 'Agreement');
+		insert into document (name, r2_key, deal_id, kind, content_type, sha256, bytes)
+			values ('Example.pdf', 'agreement', '${signedDeal}', 'signed_representation_agreement', 'application/pdf', repeat('a',64), 1);
+		insert into portal_document_request (id, deal_id, party_id, label, requested_by)
+			select '${request}', deal_id, party_id, 'Example request', '${owner}' from deal_party where deal_id='${deal}';
+		insert into portal_upload (id, request_id, deal_id, uploaded_by, attempt, quarantine_key, bytes, sha256, mime, state)
+			select '${upload}', id, deal_id, party_id, gen_random_uuid(), 'portal-quarantine/${upload}', 1, repeat('b',64), 'application/pdf', 'in_review'
+			from portal_document_request;
+		with account as (
+			insert into social_account (platform, owner_party_id, handle) values ('facebook', '${owner}', 'example') returning id
+		), published as (
+			insert into post (social_account_id, platform, format, scheduled_at, status, published_at, platform_post_id)
+			select id, 'facebook', 'text', now(), 'published', now(), 'example' from account returning id
+		), link as (
+			insert into tracked_link (code, post_id, destination, offer)
+			select 'sample1', id, 'https://example.test/inquire/sample1', 'lease_timeline_audit' from published returning *
+		)
+		insert into marketing_inquiry (id, received_at, link_code, post_id, offer, name, email, outcome)
+			select gen_random_uuid(), now(), code, post_id, offer, 'Example', 'site@example.test', 'needs_review' from link`);
+	await sweep("2026-03-09T18:00Z");
+	const { rows } = await db.query(
+		`select kind from doc_event where owner_user_id=$1 and job_id is not null`,
+		[owner],
+	);
+	assert.equal(rows.length, DAILY_DOC_WORK_CAP);
+	assert.deepEqual(
+		rows
+			.map((r) => r.kind)
+			.filter((kind) => kind !== "email_filed")
+			.sort(),
+		[
+			"deal_quiet",
+			"email_unanswered",
+			"email_unanswered",
+			"portal_upload",
+			"signed_document_filed",
+			"website_inquiry",
+		],
+	);
+});
+
+test("a new quiet spell after a reply queues one fresh reminder per deal and unanswered exchange", async (t) => {
+	const { db, owner, sweep, write } = await fixture(t);
+	const deal = await quietDeal(db, owner);
+	const thread = randomUUID();
+	const mail = async (day: string, reply = false) => {
+		const id = await quietEmail(
+			db,
+			deal,
+			owner,
+			thread,
+			reply
+				? { sender: "one@example.test", to: [`${deal}@example.test`] }
+				: { to: ["one@example.test"] },
+		);
+		await write(
+			`update activity set happened_at='2026-03-${day}T12:00Z' where id='${id}'`,
+		);
+		return id;
+	};
+	const reminders = async (day: string) => {
+		const at = `2026-03-${day}T18:00Z`;
+		await Promise.all([sweep(at), sweep(at)]);
+		return (
+			await db.query(`select e.kind, e.record_id, w.state from doc_event e join doc_work w on w.id=e.job_id
+			where e.kind in ('deal_quiet','email_unanswered') order by e.detected_at,e.kind`)
+		).rows;
+	};
+	const pair = (id: string, state: string) => [
+		{ kind: "deal_quiet", record_id: deal, state },
+		{ kind: "email_unanswered", record_id: id, state },
+	];
+	await mail("03");
+	const first = await mail("04");
+	assert.deepEqual(await reminders("09"), pair(first, "queued"));
+	await mail("10", true);
+	await mail("11");
+	const second = await mail("12");
+	assert.deepEqual(await reminders("17"), [
+		...pair(first, "expired"),
+		...pair(second, "queued"),
+	]);
+	await db.query(`update doc_work set state='rejected', reject_reason='already_handled',
+		title='Handled', why_now='Example', finished_at=now(), decided_at=now(), decided_by_user_id=owner_user_id
+		where state='queued' and event_id in (select id from doc_event where kind in ('deal_quiet','email_unanswered'))`);
+	await mail("18", true);
+	const third = await mail("19");
+	assert.deepEqual(await reminders("24"), [
+		...pair(first, "expired"),
+		...pair(second, "rejected"),
+		...pair(third, "queued"),
+	]);
+});
+
+test("parallel sweeps queue just the newest unanswered message per deal conversation", async (t) => {
+	const { db, detect, deal, owner, write } = await fixture(t);
+	const to = ["one@example.test"];
+	const thread = randomUUID();
+	const second = await quietDeal(db, owner);
+	const older = await quietEmail(db, deal, owner, thread, { age: 5, to });
+	const latest = await quietEmail(db, deal, owner, thread, { age: 4, to });
+	await write(
+		`insert into activity_about(activity_id,deal_id) values ('${older}','${second}')`,
+	);
+	const now = new Date().toISOString();
+	await Promise.all([detect(now), detect(now)]);
+	const unanswered = async () =>
+		(
+			await db.query(
+				"select occurrence_key, record_id from doc_event where kind='email_unanswered' order by occurrence_key",
+			)
+		).rows;
+	const expected = [deal, second].sort().map((id) => ({
+		occurrence_key: `email_unanswered:${thread}:${id}`,
+		record_id: id === deal ? latest : older,
+	}));
+	assert.deepEqual(await unanswered(), expected);
+	await quietEmail(db, deal, owner, thread, { age: 3, to });
+	await detect(new Date().toISOString());
+	assert.deepEqual(await unanswered(), expected);
+});
+
+test("new filings queue once per mailbox-visible email and deal, without replaying historical links", async (t) => {
+	const { db, detect, deal, owner, other, write } = await fixture(t);
+	const second = await quietDeal(db, owner);
+	const mail = await quietEmail(db, deal, owner, randomUUID(), { age: 0 });
+	await quietEmail(db, deal, other, randomUUID(), { age: 0 });
+	const old = await quietEmail(db, deal, owner, randomUUID());
+	await write(`update activity_about set created_at=now()-interval '90 days' where activity_id='${old}';
+	insert into activity_about(activity_id,deal_id) values ('${mail}','${second}')`);
+	const at = new Date().toISOString();
+	await Promise.all([detect(at), detect(at)]);
+	await detect(at);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select occurrence_key,record_id,owner_user_id from doc_event where kind='email_filed' and job_id is not null order by occurrence_key",
+			)
+		).rows,
+		[deal, second].sort().map((id) => ({
+			occurrence_key: `email_filed:${mail}:${id}`,
+			record_id: mail,
+			owner_user_id: owner,
+		})),
 	);
 });
