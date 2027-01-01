@@ -65,7 +65,7 @@ import { callSuggestionCurrentStep } from "./open-step.ts";
 import { activityDay } from "./plain-activity.ts";
 import { pendingProposalReviewEligible } from "./proposal-review-eligibility.ts";
 import { partyMapUrl } from "./relationships/party-link.ts";
-import { replacedDraftReason } from "./reply-dismissal.ts";
+import { systemDraftReasons } from "./reply-dismissal.ts";
 import { partnerAnsweredAfter } from "./superseded-prompts.ts";
 import { affiliationOn } from "./vendors/meetings-calendar.ts";
 
@@ -1802,7 +1802,10 @@ export async function readHomeReviewDisposition(
 			return {
 				item_id,
 				state:
-					draft.dismiss_reason === replacedDraftReason ? "replaced" : "dropped",
+					draft.dismiss_reason !== null &&
+					systemDraftReasons.includes(draft.dismiss_reason)
+						? "replaced"
+						: "dropped",
 				reason: draft.dismiss_reason,
 			};
 	} else {

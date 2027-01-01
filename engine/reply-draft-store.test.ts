@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { sql, type Transaction } from "kysely";
 import type { Refusal } from "./answer.ts";
@@ -8,6 +9,7 @@ import { type Stamp, stampNextSave } from "./next-save.ts";
 import { replacedDraftReason } from "./reply-dismissal.ts";
 import {
 	changePendingDraft,
+	dismissAnsweredDrafts,
 	lockDraftConversation,
 	moveDraft,
 	replyEvidence,
@@ -64,12 +66,13 @@ before(async () => {
 			('${owner}', 'alex@example.test', 'work', true), ('${id(2)}', '${partner}', 'work', true);
 		insert into activity (id, kind, happened_at)
 			select v.id, 'email', '${day}'::timestamptz from unnest(array[
-				'${id(10)}', '${id(11)}', '${id(20)}', '${id(21)}', '${id(22)}',
+				'${id(10)}', '${id(11)}', '${id(20)}', '${id(21)}', '${id(22)}', '${id(23)}', '${id(24)}',
 				'${id(30)}', '${id(31)}', '${id(40)}', '${id(41)}', '${id(42)}'
 			]::uuid[]) v(id);
 		insert into email (activity_id, message_id, sender, subject, body, conversation_id)
 			select id, '<' || id || '@example.test>', 'sender@example.test', 'Example', 'Example inquiry',
 				case when id between '${id(20)}' and '${id(22)}' then 'Reuse'
+					when id between '${id(23)}' and '${id(24)}' then 'Confirm'
 					when id between '${id(30)}' and '${id(31)}' then 'Replace'
 					when id between '${id(40)}' and '${id(42)}' then 'Evidence' end
 			from activity;
@@ -219,6 +222,8 @@ test("lockDraftConversation shares a lock per mailbox and conversation, with a p
 			`.execute(tx);
 			return counts?.count;
 		};
+		await dismissAnsweredDrafts(tx, owner, "Reuse", id(20));
+		assert.equal(await locks(), 1);
 		assert.equal(await lockDraftConversation(tx, source(20)), "Reuse");
 		assert.equal(await lockDraftConversation(tx, source(21)), "Reuse");
 		assert.equal(await locks(), 1);
@@ -246,22 +251,45 @@ test("storeReplyDraft refuses a self note", async () => {
 	assert.deepEqual(rows, []);
 });
 
-test("mail capture reuses a confirmed conversation draft while follow-up creates its own draft", async () => {
+async function storeConfirmed(n: number) {
+	const [conversation, turn, receipt, key] = [
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+	];
 	await db.query(`begin; set local engine.user_id = '${owner}';
-		insert into doc_conversation (id, owner_user_id) values ('${id(60)}', '${owner}');
+		insert into doc_conversation (id, owner_user_id) values ('${conversation}', '${owner}');
 		insert into save_receipt (idempotency_key, verb, request_hash, answer)
-			values ('${id(62)}', 'example-confirmation', repeat('a', 64), '{}');
+			values ('${receipt}', 'example-confirmation', repeat('a', 64), '{}');
 		insert into doc_turn (id, conversation_id, owner_user_id, position, idempotency_key,
 			request_hash, question, state, confirmation_key, answer)
-		values ('${id(61)}', '${id(60)}', '${owner}', 1, '${id(63)}', repeat('a', 64),
-			'Draft a reply', 'answered', '${id(62)}', '{"proposal":{"kind":"reply_draft","target":{"ref":{"kind":"email","id":"${id(20)}"}}}}');
+		values ('${turn}', '${conversation}', '${owner}', 1, '${key}', repeat('a', 64),
+			'Draft a reply', 'answered', '${receipt}', '{"proposal":{"kind":"reply_draft","target":{"ref":{"kind":"email","id":"${id(n)}"}}}}');
 		commit;`);
-	const confirmed = await asOwner((tx) =>
-		storeReplyDraft(tx, source(20), {
-			...words,
-			confirmed_doc_turn_id: id(61),
-		}),
+	return asOwner((tx) =>
+		storeReplyDraft(tx, source(n), { ...words, confirmed_doc_turn_id: turn }),
 	);
+}
+
+async function assertReplaced(older: string, newer: string) {
+	const { rows } = await db.query(
+		"select id, status, dismiss_reason, to_address from reply_draft where id = any($1::uuid[]) order by email_activity_id",
+		[[older, newer]],
+	);
+	assert.deepEqual(rows, [
+		{
+			id: older,
+			status: "dismissed",
+			dismiss_reason: replacedDraftReason,
+			to_address: null,
+		},
+		{ id: newer, status: "pending", dismiss_reason: null, to_address: null },
+	]);
+}
+
+test("mail capture reuses a confirmed conversation draft while follow-up replaces it", async () => {
+	const confirmed = await storeConfirmed(20);
 	assert.equal(confirmed.existing, false);
 	assert.deepEqual(await store(21), {
 		id: confirmed.id,
@@ -270,7 +298,7 @@ test("mail capture reuses a confirmed conversation draft while follow-up creates
 	});
 	const followUp = await store(22, "follow_up_draft");
 	assert.equal(followUp.existing, false);
-	assert.notEqual(followUp.id, confirmed.id);
+	await assertReplaced(confirmed.id, followUp.id);
 	assert.deepEqual(await store(22, "follow_up_draft"), {
 		...followUp,
 		existing: true,
@@ -280,14 +308,17 @@ test("mail capture reuses a confirmed conversation draft while follow-up creates
 test("mail capture dismisses the older pending draft", async () => {
 	const older = await store(30);
 	const newer = await store(31);
-	const { rows } = await db.query(
-		"select id, status, dismiss_reason from reply_draft where id = any($1::uuid[]) order by email_activity_id",
-		[[older.id, newer.id]],
-	);
-	assert.deepEqual(rows, [
-		{ id: older.id, status: "dismissed", dismiss_reason: replacedDraftReason },
-		{ id: newer.id, status: "pending", dismiss_reason: null },
-	]);
+	await assertReplaced(older.id, newer.id);
+});
+
+test("a confirmed draft dismisses an older pending draft it cannot reuse", async () => {
+	const older = await store(23);
+	// A draft whose email left the mailbox is never offered for reuse.
+	await db.query(`begin; set local engine.job = 'old_system';
+		delete from email_mailbox where activity_id = '${id(23)}'; commit;`);
+	const confirmed = await storeConfirmed(24);
+	assert.equal(confirmed.existing, false);
+	await assertReplaced(older.id, confirmed.id);
 });
 
 test("replyEvidence uses the stored review basis for observed and writing modes and detects a newer reply", async () => {

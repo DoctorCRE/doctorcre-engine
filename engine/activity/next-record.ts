@@ -36,6 +36,10 @@ import type { LiveChannelBinding } from "../live/session.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { ACTING_USER, type Stamp } from "../next-save.ts";
+import {
+	dismissAnsweredDrafts,
+	lockConversationDrafts,
+} from "../reply-draft-store.ts";
 import { SaveRefusal } from "../save.ts";
 import { isArguments } from "../save-door.ts";
 import { isUuid } from "../uuid.ts";
@@ -543,10 +547,22 @@ export async function recordEmail(
 		.selectFrom("email")
 		.select([
 			"activity_id",
+			"conversation_id",
 			(autoFile ? existingSelfNote : sql<boolean>`false`).as("self_note"),
 		])
 		.where("email.message_id", "=", message_id)
 		.executeTakeFirst();
+	const conversation = stored ? stored.conversation_id : email.conversation_id;
+	const replier =
+		conversation && !/^\s*fwd?\s*:/i.test(email.subject)
+			? await sendingPartner(
+					tx,
+					owners.find((owner) => owner.address === sender && owner.user_id),
+				)
+			: undefined;
+	// Deal decisions take the draft lock before the review lock that storing an email takes.
+	if (conversation && replier)
+		await lockConversationDrafts(tx, replier.id, conversation);
 	const selfNote =
 		autoFile &&
 		(stored?.self_note ??
@@ -663,6 +679,8 @@ export async function recordEmail(
 		await requestDealFiling(tx, activity_id, withheld, filingReviewEvidence);
 	if (email.sent_capture)
 		await recordSentCapture(tx, email, activity_id, stored !== undefined);
+	if (conversation && replier && mailboxAdded)
+		await dismissAnsweredDrafts(tx, replier.id, conversation, activity_id);
 	if (autoFile && mailboxAdded) {
 		const {
 			rows: [storage],
@@ -732,6 +750,21 @@ export async function recordEmail(
 		unmatched,
 		...(link && { link }),
 	};
+}
+
+// Only a partner's own mailbox settles their drafts, so the other partner's copy names nobody.
+async function sendingPartner(
+	tx: Transaction<DB>,
+	sender: { user_id: string | null } | undefined,
+) {
+	if (!sender?.user_id) return;
+	return tx
+		.selectFrom("app_user")
+		.select("id")
+		.where("id", "=", sender.user_id)
+		.where("id", "=", ACTING_USER)
+		.where("is_account_partner", "=", true)
+		.executeTakeFirst();
 }
 
 async function secondMailboxLinks(
