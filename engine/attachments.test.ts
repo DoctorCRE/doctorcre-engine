@@ -1713,6 +1713,17 @@ test("mail capture files an attachment sent as other under the kind its name say
 	]);
 	assert.notEqual(image.document_id, sameName.document_id);
 	await db.query(`begin; set local engine.job = 'old_system';
+		update email set subject='Lease documents' where activity_id='${activity}'; commit`);
+	for (const name of ["Scan.pdf", "Document.pdf"]) {
+		const original = await fileByMail(`first ${name}`, name);
+		const unrelated = await fileByMail(`second ${name}`, name);
+		assert.notEqual(unrelated.document_id, original.document_id);
+		for (const file of [original, unrelated])
+			assert.deepEqual(await stored(file.document_id), [
+				{ kind: "lease", version: 1, supersedes_id: null },
+			]);
+	}
+	await db.query(`begin; set local engine.job = 'old_system';
 		insert into document_kind values ('signed_representation_agreement','Signed representation agreement');
 		update email set subject='Executed representation agreement' where activity_id='${activity}'; commit`);
 	const signed = await fileByMail("signed scan", "Scan.pdf");

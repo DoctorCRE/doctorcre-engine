@@ -106,6 +106,20 @@ test("a first-time sender is kept privately and files nothing", async () => {
 	assert.match(item?.preview ?? "", /^We are opening a second clinic/);
 });
 
+for (const body of [
+	"Just listed: 4,000 SF at 123 Main Street",
+	"Dinner Friday at 45 Elm Street?",
+]) {
+	test(`a new street alone keeps first-time mail private: ${body}`, async () => {
+		const { receipt, message_id } = await deliver({
+			sender: `new-${randomUUID()}@example.org`,
+			body,
+		});
+		assert.deepEqual(await filedRows(message_id), []);
+		assert.equal(receipt.first_time_sender, true);
+	});
+}
+
 test("the split authored text becomes the preview, flattened and cut to 280 characters", () => {
 	assert.equal(mailPreview("  Hi,\n\n  there\t"), "Hi, there");
 	const long = mailPreview("word ".repeat(100));
@@ -205,8 +219,12 @@ test("after Not ours that sender's mail no longer appears", async () => {
 		state: "not_ours",
 		party_id: null,
 	});
-	const later = await deliver({ sender });
+	const later = await deliver({
+		sender,
+		body: "New listing at 123 Main Street",
+	});
 	assert.equal(later.status, 201);
+	assert.deepEqual(await filedRows(later.message_id), []);
 	const [, feed] = await senders();
 	const shown = (feed.items as { sender: string }[]).map((row) => row.sender);
 	assert.ok(!shown.includes(sender));
@@ -309,6 +327,14 @@ for (const [name, mail] of [
 		},
 	],
 	["a blind copy", { sender: "blind@example.test", recipients: [] }],
+	[
+		"a blind-copied listing",
+		{
+			sender: "listing@example.test",
+			recipients: [],
+			body: "Just listed at 123 Main Street",
+		},
+	],
 ] as const) {
 	test(`bulk mail stays off the line: ${name}`, async () => {
 		const { status, receipt, message_id } = await deliver(mail);
