@@ -91,8 +91,10 @@ for (const [role, says] of [
 	["attorney", "I will be counsel for the buyer on this purchase."],
 	["lender", "I'm the loan officer for the purchase."],
 	["lender", "We are financing the acquisition."],
-	["landlord", "I own the building and can meet Tuesday."],
-	["landlord", "I am the landlord of the property."],
+	["property_owner", "I own the building and can meet Tuesday."],
+	["property_owner", "I am the landlord of the property."],
+	["landlord_rep", "I am the landlord's broker for the property."],
+	["landlord_rep", "I'm the landlord's representative for the building."],
 	["developer", "We are developing the site this spring."],
 	["developer", "I am the developer of 100 Example Way."],
 	["client_contact", "I am the office manager for our practice."],
@@ -105,7 +107,7 @@ for (const [role, says] of [
 for (const [why, role, says] of [
 	["a job title alone", "listing_agent", "Jane Roe, Listing Agent"],
 	["a role with no deal", "attorney", "I am an attorney."],
-	["an owner of nothing named", "landlord", "I am the owner."],
+	["an owner of nothing named", "property_owner", "I am the owner."],
 	["a denial", "listing_agent", "I am not the listing agent for the property."],
 	[
 		"a former role",
@@ -124,7 +126,7 @@ for (const [why, role, says] of [
 	],
 	[
 		"an owner's attorney",
-		"landlord",
+		"property_owner",
 		"I am the owner's attorney for the property.",
 	],
 	[
@@ -166,6 +168,42 @@ for (const [why, role, says] of [
 		"a first name alone",
 		"listing_agent",
 		"Jane is the listing agent for the property.",
+	],
+	[
+		"a landlord's representative",
+		"property_owner",
+		"I am the landlord's representative for the property.",
+	],
+	[
+		"a landlord's broker",
+		"listing_agent",
+		"I am the landlord's broker for the property.",
+	],
+	["a practice owner", "property_owner", "I am the owner of the practice."],
+	...[
+		"If I am the listing agent for this property, I will call you.",
+		"I am the listing agent for the property if the owner signs.",
+		"Once approved, I am the listing agent for the property.",
+		"Am I right that I am the listing agent for the property?",
+		"Sam said I am the listing agent for the property.",
+		"Sam Poe wrote: I am the listing agent for the property.",
+	].map(
+		(says) =>
+			["a condition, question or report", "listing_agent", says] as const,
+	),
+	...[
+		"I am the listing agent for the other property, not this one.",
+		"I am the listing agent for the other property.",
+		"I am the listing agent for the property next door.",
+		"I am the listing agent for the building you toured and we love the property.",
+		"I am the listing agent for the building beside 100 Example Way.",
+		"I am the listing agent for the property, the one across the street.",
+		"I am the listing agent for the property that closed last year.",
+	].map((says) => ["another site", "listing_agent", says] as const),
+	[
+		"another purchase",
+		"attorney",
+		"I am the attorney for the purchase of a second clinic.",
 	],
 	["a different role", "attorney", "I am the listing agent for the property."],
 ] as const)
@@ -235,6 +273,115 @@ test("an email on two deals has to name this one", () => {
 		undefined,
 	);
 	assert.ok(prove({ says: "I am the listing agent for 100 Example Way.", on }));
+});
+
+test("words that are not the sender's own do not speak for them", () => {
+	const claim = "I am the listing agent for the property.";
+	for (const says of [
+		`Jane Roe here.\n\nForwarded message:\n\n${claim}`,
+		`See this.\nFwd: Offer\n${claim}`,
+		`See this.\nFrom: Sam Poe\n${claim}`,
+		`Sam wrote, "${claim}"`,
+		`Sam wrote: “Hello there. ${claim} Call me.”`,
+		`'Hello there. ${claim} Call me.'`,
+		`Here is Sam's answer:\n\n${claim}`,
+		`Sam told me this on Friday. ${claim}`,
+		`This is the note from Sam.\n\n${claim}`,
+		`${claim}\n\nSam Poe\nOther Realty\n\nPassing this along,`,
+		`${claim}\nSam`,
+		`${claim}\n\n- Sam Poe`,
+		`${claim}\nRegards, Sam Poe`,
+	])
+		assert.equal(prove({ says, proof: claim }), undefined, says);
+	for (const says of [
+		`Hi Alex, ${claim}`,
+		`Good morning Alex,\n\n${claim}\n\nBest regards,`,
+		`${claim} Here are the next steps. Thanks!`,
+		`${claim}\n\nThanks, Jane`,
+		`${claim}\n\nThanks Alex,`,
+		`As I said on the phone, we are ready. ${claim}`,
+	])
+		assert.ok(prove({ says, proof: claim }), says);
+});
+
+test("anything else in the thread that disputes the role leaves it for review", () => {
+	const says = "I am the listing agent for the property.";
+	const from = (written: string, sender_name = "Jane Roe") => ({
+		activity_id: reply,
+		sender: sender_name === "Jane Roe" ? sender : "sam.poe@brokerage.example",
+		sender_name,
+		written,
+		sole_recipient: null,
+	});
+	for (const mail of [
+		from("I am no longer the listing agent."),
+		from("Jane Roe is not the listing agent for the property.", "Sam Poe"),
+		from("I am the attorney for the seller."),
+		from("Sam Poe is the listing agent for the property.", "Sam Poe"),
+		from("Thanks.\n\nJane Roe\nAssistant to Sam Poe"),
+		from("The owner has withdrawn the property."),
+		from("The lease on this property closed last year."),
+		from("Please disregard my last note."),
+		from("The listing agent is Sam Poe.", "Sam Poe"),
+	])
+		assert.equal(prove({ says, thread: [mail] }), undefined, mail.written);
+	assert.ok(prove({ says, thread: [from("I can meet on Tuesday.")] }));
+	assert.ok(
+		prove({
+			says,
+			thread: [from("My assistant will call you.\n\nJane Roe\nPrincipal")],
+		}),
+	);
+});
+
+test("the deal is open, and a deal with two sites needs the one still in play", () => {
+	const says = "I am the listing agent for the property.";
+	assert.equal(prove({ says, on: { open_deals: [] } }), undefined);
+	assert.equal(
+		prove({
+			says,
+			on: { open_deals: open_deals.map((d) => ({ ...d, parked: true })) },
+		}),
+		undefined,
+	);
+	const on = {
+		open_deals: [
+			{
+				...option(deal, "Meadowlark Dental", "100 Example Way"),
+				properties: [
+					{ address: "100 Example Way", name: null },
+					{ address: "200 Sample Street", name: null },
+				],
+			},
+		],
+	};
+	assert.equal(prove({ says, on }), undefined);
+	assert.equal(
+		prove({ says: "I am the listing agent for Meadowlark Dental.", on }),
+		undefined,
+	);
+	const named = "I am the listing agent for 200 Sample Street.";
+	assert.ok(prove({ says: named, on }));
+	assert.ok(
+		prove({ role: "attorney", says: "I am the attorney for the seller.", on }),
+	);
+	for (const ruledOut of [
+		"200 Sample Street is ruled out.",
+		"We decided against 200 Sample Street.",
+		"You asked about 200 Sample Street. That one is off the table.",
+	])
+		assert.equal(
+			prove({ says: `${named}\n\n${ruledOut}`, proof: named, on }),
+			undefined,
+			ruledOut,
+		);
+	assert.ok(
+		prove({
+			says: `${named}\n\n100 Example Way is ruled out.`,
+			proof: named,
+			on,
+		}),
+	);
 });
 
 test("a partner's own email proves its one recipient only by full name and address", () => {
@@ -322,6 +469,36 @@ test("only the person's own signature adds a phone, company or title", () => {
 			fields: { phone: field("202-555-0144", "Fax 202-555-0144") },
 		}),
 		none,
+	);
+	const sellers = "Call the seller, Other Holdings, at (202) 555-0199.";
+	const theirs = {
+		phone: field("202-555-0199", sellers),
+		company: field("Other Holdings", sellers),
+		title: field("seller", sellers),
+	};
+	for (const mail of [
+		`${says}\n\n${sellers}\n\n${signature}`,
+		`${says}\n\n${signature}\n\n${sellers}`,
+		`${says}\n\n${signature}\n${sellers}`,
+		`${says}\n\nJane Roe\nSam Poe\nOther Holdings\n(202) 555-0199`,
+	])
+		assert.deepEqual(
+			prove({ says, mail: { written: mail }, fields: theirs }),
+			none,
+			mail,
+		);
+	assert.deepEqual(
+		prove({
+			says,
+			signed:
+				"Jane Roe, Esq. | Senior Vice President | Example Realty | O: (202) 555-0143",
+			fields,
+		}),
+		{
+			phone: { number: "+12025550143", extension: null },
+			company: "Example Realty",
+			title: "Senior Vice President",
+		},
 	);
 	const colleague = {
 		activity_id: reply,

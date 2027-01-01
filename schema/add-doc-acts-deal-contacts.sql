@@ -15,7 +15,7 @@ create table if not exists doc_handled_deal_contact (
 	party_name text not null check (party_name ~ '\S' and char_length(party_name) <= 120),
 	email email_address not null,
 	role text not null references role (slug)
-		check (role in ('listing_agent', 'attorney', 'lender', 'landlord', 'developer', 'client_contact')),
+		check (role in ('listing_agent', 'attorney', 'lender', 'property_owner', 'landlord_rep', 'developer', 'client_contact')),
 	created_contact boolean not null,
 	created_company_id uuid references party (id) on delete set null,
 	company_name text check (company_name ~ '\S' and char_length(company_name) <= 120),
@@ -143,11 +143,15 @@ begin
 	if handled.undone_at is not null then
 		return 'already_undone';
 	end if;
-	if doc_handled_deal_contact_state(handled) <> 'applied' then
-		return 'version_conflict';
-	end if;
+	-- Every row is locked before its history is read, so a change saved while this waited counts.
 	select * into link from deal_party
 	where (deal_id, party_id, role) = (handled.deal_id, handled.party_id, handled.role) for update;
+	if not found or doc_handled_deal_contact_state(handled) <> 'applied' then
+		return 'version_conflict';
+	end if;
+	perform from party_email where party_id = handled.party_id for update;
+	perform from party_phone where party_id = handled.party_id for update;
+	perform from party_company where person_id = handled.party_id for update;
 	if row_is_referenced('deal_party', to_jsonb(link), '{}') then
 		return 'version_conflict';
 	end if;

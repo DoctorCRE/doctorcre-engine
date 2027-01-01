@@ -17,12 +17,13 @@ export const dealFactFields = [
 ] as const;
 type DealFactField = (typeof dealFactFields)[number];
 
-// The roles a filed email can prove. A client or a vendor record stays a partner's decision.
+// The roles a filed email can prove, by their slug in `role`. A client or a vendor record stays a partner's decision.
 export const dealContactRoles = [
 	"listing_agent",
 	"attorney",
 	"lender",
-	"landlord",
+	"property_owner",
+	"landlord_rep",
 	"developer",
 	"client_contact",
 ] as const;

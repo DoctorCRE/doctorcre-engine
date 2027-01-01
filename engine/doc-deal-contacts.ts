@@ -1,4 +1,5 @@
 import { sql, type Transaction } from "kysely";
+import { z } from "zod";
 import {
 	type DealContactRole,
 	dealContactRoles,
@@ -156,7 +157,7 @@ async function takenOff(
 async function peopleNamed(tx: Tx, { first, last }: NameParts) {
 	const { rows } = await sql`
 		select from party where kind = 'person'
-			and lower(name) ~ ${`(^|[^[:alpha:]])${first}([^[:alpha:]].*)?[^[:alpha:]]${last}($|[^[:alpha:]])`}
+			and lower(name) ~ ${`(^|[^[:alpha:]])(${first}([^[:alpha:]].*)?[^[:alpha:]]${last}|${last},(.*[^[:alpha:]])?${first})($|[^[:alpha:]])`}
 		limit 1
 	`.execute(tx);
 	return rows.length > 0;
@@ -221,6 +222,52 @@ async function addContact(
 	};
 }
 
+// Held to the end of the save, so neither a rename nor a removed address can slip in behind the check.
+async function lockHolder(tx: Tx, email: string) {
+	const held = () =>
+		tx
+			.selectFrom("party_email as pe")
+			.innerJoin("party as p", "p.id", "pe.party_id")
+			.select(["p.id", "p.kind", "p.name"])
+			.where("pe.address", "=", email)
+			.orderBy("p.id")
+			.limit(2);
+	const before = await held().execute();
+	// The person before their address, the order a contact edit takes them in.
+	if (before.length)
+		await tx
+			.selectFrom("party")
+			.select("id")
+			.where(
+				"id",
+				"in",
+				before.map(({ id }) => id),
+			)
+			.orderBy("id")
+			.limit(2)
+			.forUpdate()
+			.execute();
+	const holders = await held().forUpdate("pe").execute();
+	const [holder, another] = holders;
+	return {
+		holder,
+		settled: !another && holder?.id === before[0]?.id,
+	};
+}
+
+const proposal = z.looseObject({
+	email: z.string().trim().toLowerCase(),
+	role: z.string(),
+});
+/** One person proposed in two roles is a conflict, whichever came first. */
+export const proposedRoles = (contacts: unknown[], email: string) =>
+	new Set(
+		contacts.flatMap((contact) => {
+			const { data } = proposal.safeParse(contact);
+			return data?.email === email ? [data.role] : [];
+		}),
+	).size;
+
 /** Returns false when the proof is not enough, so the caller drops the whole participant. */
 export async function linkDealContact(
 	tx: Tx,
@@ -233,6 +280,8 @@ export async function linkDealContact(
 	const name = contact.name.replace(/\s+/g, " ").trim();
 	const parts = nameParts(name);
 	if (!parts) return false;
+	// One at a time, since the name checks below match more spellings than one name lock covers.
+	await lock(tx, "doc deal contact");
 	await lockName(tx, "person", name);
 	await lockAddress(tx, email);
 	const mails = await filedThread(tx, owner, source, deal);
@@ -246,15 +295,8 @@ export async function linkDealContact(
 	if (!proven) return false;
 	if (candidate.roles.length)
 		return candidate.roles.length === 1 && candidate.roles[0] === role;
-	const holders = await tx
-		.selectFrom("party_email as pe")
-		.innerJoin("party as p", "p.id", "pe.party_id")
-		.select(["p.id", "p.kind", "p.name"])
-		.where("pe.address", "=", email)
-		.limit(2)
-		.execute();
-	const [holder, another] = holders;
-	if (another || (await takenOff(tx, deal, email, holder?.id))) return false;
+	const { holder, settled } = await lockHolder(tx, email);
+	if (!settled || (await takenOff(tx, deal, email, holder?.id))) return false;
 	if (holder && !(holder.kind === "person" && sameName(holder.name, parts)))
 		return false;
 	if (!holder && (await peopleNamed(tx, parts))) return false;

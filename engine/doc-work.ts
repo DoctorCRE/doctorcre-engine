@@ -48,6 +48,7 @@ import { partnerAddress } from "./deals/attention.ts";
 import {
 	linkDealContact,
 	lockSourceEmail,
+	proposedRoles,
 	readDealContactReview,
 } from "./doc-deal-contacts.ts";
 import { collectorRecordId, portalUploadVersion } from "./doc-events.ts";
@@ -1064,6 +1065,7 @@ const keepDocActs = async (
 			async (contact) =>
 				source !== null &&
 				contextDealId !== undefined &&
+				proposedRoles(deal_contacts, contact.email) === 1 &&
 				linkDealContact(
 					tx,
 					{ id: claim.id, owner, source, deal: contextDealId },
