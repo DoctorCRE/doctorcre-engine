@@ -918,7 +918,12 @@ for (const [width, height] of [
       await pane(page, replyTitle).getByRole("button", { name: "Send reply", exact: true }).click();
       const next = pane(page, "Review sample plan 1");
       await next.waitFor();
-      if (width === 390) await page.getByRole("button", { name: "Close", exact: true }).click();
+      if (width === 390) {
+        // The sheet grows as the proposal loads, moving Close between pointer down and up.
+        await next.getByRole("button", { name: "Accept", exact: true }).waitFor();
+        await next.getByRole("button", { name: "Close", exact: true }).click();
+        await next.waitFor({ state: "detached" });
+      }
       await move(page, replyTitle).click();
       await pane(page, replyTitle).getByText("Pending", { exact: true }).first().waitFor();
       assert.equal(await move(page, waitingTitle).count(), 0);
