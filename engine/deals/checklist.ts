@@ -1,4 +1,5 @@
 import type { VRequirementRequest } from "../database.d.ts";
+import { playbookStepLabel } from "./deal-playbook-wording.ts";
 import {
 	type EvidenceRow,
 	type SettledStep,
@@ -260,6 +261,7 @@ export type WorkflowPlan = {
 	selector: "standard" | "renewal" | "fallback";
 	deal_kind: "lease" | "purchase" | "other";
 	forecast_kind: "lease" | "purchase" | "other" | "renewal";
+	healthcare: boolean;
 } & (
 	| { state: "current"; version: number; steps: WorkflowStep[] }
 	| { state: "approval_pending" | "unavailable"; version: null; steps: [] }
@@ -577,7 +579,7 @@ export function checklistOf(facts: Facts) {
 	const phases = placed.map(({ id, label, rows, steps }) => {
 		const sources = new Map(rows.map(([key, , , source]) => [key, source]));
 		const items = steps.map((step) => {
-			const { todo_key: key, label } = step;
+			const { todo_key: key } = step;
 			const settlement = settlements.get(key);
 			const progress = step.position === undefined ? null : step;
 			const stepEvidence = evidenceByKey.get(key);
@@ -585,7 +587,7 @@ export function checklistOf(facts: Facts) {
 			const item = withRequest(
 				{
 					id: key,
-					label,
+					label: playbookStepLabel(step.label, workflow?.healthcare ?? true),
 					status:
 						settlement?.state === "partner_skipped"
 							? "skipped"
