@@ -7,6 +7,7 @@ import { readRankedHome } from "./doc-rank.ts";
 import { nextPartnerRead } from "./next-connection.ts";
 import {
 	claim,
+	client,
 	cleanup,
 	connectionString,
 	db,
@@ -57,9 +58,10 @@ test("Doc reads released Attention, exact links, and overdue work for its claim 
 			('${foreignStep}', '${sameNameDeal}', 'Synthetic partner task', '${other}', false)
 		) as steps(id, deal_id, title, partner, held);
 		set local engine.user_id = '${owner}';
-		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, created_at)
-		values ('${futureReview}', 'next_step', '${mail}', 'email', 'Synthetic evidence', 'old_system', '${deal}', 'Synthetic unreleased review', '${owner}', now()),
-			('${unstampedReview}', 'next_step', '${unstampedMail}', 'email', 'Synthetic unstamped evidence', 'old_system', '${deal}', 'Synthetic unstamped review', '${owner}', now());
+		insert into activity_about (activity_id, party_id) values ('${mail}', '${client}');
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, party_id, what, owner_party_id, created_at)
+		values ('${futureReview}', 'next_step', '${mail}', 'email', 'Synthetic evidence', 'old_system', '${client}', 'Synthetic unreleased review', '${owner}', now()),
+			('${unstampedReview}', 'next_step', '${unstampedMail}', 'email', 'Synthetic unstamped evidence', 'old_system', '${client}', 'Synthetic unstamped review', '${owner}', now());
 		insert into home_mark (user_id, next_step_id, disposition, snoozed_until)
 		values ('${owner}', '${snoozed}', 'snoozed', now() + interval '1 day');
 		insert into attention_release_assignment (recipient_id, source_kind, source_id, tier, release_at)

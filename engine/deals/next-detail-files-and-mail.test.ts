@@ -81,21 +81,24 @@ before(async () => {
 			('${id(24)}', '${dealId}'), ('${id(25)}', '${otherDealId}');
 		insert into activity_about (activity_id, party_id) values ('${id(20)}', '${id(3)}'), ('${id(21)}', '${id(3)}');
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, due_on, created_at)
+			values ('${id(33)}', 'next_step', '${id(20)}', 'email', 'Could you send the plan?', 'old_system',
+				'${dealId}', 'Print the plan', null, null, '2026-01-10');
+		select set_config('engine.job', '', true), set_config('engine.user_id', '${id(1)}', true);
+		update proposal set status = 'dismissed' where id = '${id(33)}';
+		select set_config('engine.job', 'old_system', true), set_config('engine.user_id', '', true);
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, due_on, created_at)
 			values ('${id(30)}', 'next_step', '${id(20)}', 'email', 'Could you send the plan?', 'old_system',
 				'${dealId}', 'Send the plan', '${id(1)}', '2026-02-01', '2026-01-10'),
 				('${id(31)}', 'next_step', '${id(21)}', 'email', 'I attached the plan.', 'old_system',
 				'${otherDealId}', 'Check the other plan', null, null, '2026-01-11'),
 				('${id(32)}', 'next_step', '${id(22)}', 'call', 'Check the plan.', 'old_system',
-				'${dealId}', 'Call about the plan', null, null, '2026-01-12'),
-				('${id(33)}', 'next_step', '${id(20)}', 'email', 'Could you send the plan?', 'old_system',
-				'${dealId}', 'Print the plan', null, null, '2026-01-10');
+				'${dealId}', 'Call about the plan', null, null, '2026-01-12');
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, created_at)
 			values ('${id(34)}', 'file_to_deal', '${id(21)}', 'email', 'I attached the plan.', 'old_system',
 				'${dealId}', '2026-01-11'),
 				('${id(35)}', 'file_to_deal', '${id(20)}', 'email', 'Could you send the plan?', 'old_system',
 				'${dealId}', '2026-01-10');
 		select set_config('engine.job', '', true), set_config('engine.user_id', '${id(1)}', true);
-		update proposal set status = 'dismissed' where id = '${id(33)}';
 		insert into document (id, deal_id, name, r2_bucket, r2_key, content_type, sha256, bytes, kind, version, supersedes_id, created_at)
 			values ('${documents[20]}', '${dealId}', 'Example plan.pdf', 'deal_documents', 'example/updated',
 				'application/pdf', repeat('b', 64), 15, 'other', 2, '${documents[0]}', '2026-01-22');
