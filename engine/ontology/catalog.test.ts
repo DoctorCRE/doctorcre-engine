@@ -68,6 +68,10 @@ before(async () => {
 			next.check_weekly_excerpt_note(), next.keep_weekly_update(), next.check_weekly_update_work(),
 			next.keep_weekly_draft();
 		drop function next.doc_brief_work();
+		drop function next.undo_doc_handled_deal_contact(uuid), next.row_is_referenced(regclass, jsonb, regclass[]),
+			next.doc_handled_deal_contact_state(next.doc_handled_deal_contact),
+			next.doc_work_insert_stands(text, jsonb, timestamptz);
+		drop table next.doc_handled_deal_contact;
 		drop function next.doc_handled_deal_fact_state(next.doc_handled_deal_fact),
 			next.write_auto_deal_fact(uuid, text, text), next.undo_doc_handled_deal_fact(uuid);
 		drop table next.doc_handled_playbook_step, next.doc_handled_deal_fact;

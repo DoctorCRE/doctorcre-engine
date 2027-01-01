@@ -14,6 +14,9 @@ import {
 	docWorkClaimRequest,
 	docWorkContextHeader,
 	docWorkContextVersion,
+	docWorkDealContact,
+	docWorkDealContactsContextHeader,
+	docWorkDealContactsContextVersion,
 	docWorkDealFactFill,
 	docWorkDealFactsContextHeader,
 	docWorkDealFactsContextVersion,
@@ -28,6 +31,7 @@ import {
 	docWorkPlaybookContextHeader,
 	docWorkPlaybookContextVersion,
 	docWorkProposal,
+	docWorkProposalContext,
 	docWorkProposalContextHeader,
 	docWorkRetryRequest,
 	docWorkSignalMatchHeader,
@@ -41,6 +45,11 @@ import { storedSelfNote } from "./activity/filing-evidence.ts";
 import { isoMillis, Refusal } from "./answer.ts";
 import { contactHolds } from "./contact-holds.ts";
 import { partnerAddress } from "./deals/attention.ts";
+import {
+	linkDealContact,
+	lockSourceEmail,
+	readDealContactReview,
+} from "./doc-deal-contacts.ts";
 import { collectorRecordId, portalUploadVersion } from "./doc-events.ts";
 import { readDocStandingGuidance, readTaskGuidance } from "./doc-knowledge.ts";
 import { withDocLink } from "./doc-link.ts";
@@ -568,6 +577,28 @@ async function readClaimGuidance(
 	];
 }
 
+async function claimedContext(
+	tx: Tx,
+	owner: string,
+	event: DocWorkClaimPayload["event"],
+	outreach_followup: DocWorkClaimPayload["context"]["outreach_followup"],
+): Promise<DocWorkClaimPayload["context"]> {
+	if (event.kind === "weekly_call") return {};
+	if (event.kind === "outreach_followup_draft") return { outreach_followup };
+	const context = await readClaimContext(tx, owner, event);
+	const source = sourceActivityId(event);
+	if (!source || !context.deal_id) return context;
+	return {
+		...context,
+		deal_contact_review: await readDealContactReview(
+			tx,
+			owner,
+			source,
+			context.deal_id,
+		),
+	};
+}
+
 export async function claimDocWork(
 	tx: Tx,
 	owner: string,
@@ -647,12 +678,12 @@ export async function claimDocWork(
 		select id, on_date::text, body, sources, to_jsonb(built_at) as built_at from doc_brief
 		where owner_user_id = ${owner} and on_date = knowledge_business_day()
 	`.execute(tx);
-	const context: DocWorkClaimPayload["context"] =
-		claim.event.kind === "weekly_call"
-			? {}
-			: claim.event.kind === "outreach_followup_draft"
-				? { outreach_followup: outreachFollowup }
-				: await readClaimContext(tx, owner, claim.event);
+	const context = await claimedContext(
+		tx,
+		owner,
+		claim.event,
+		outreachFollowup,
+	);
 	return docWorkClaimPayload.parse({
 		...claim,
 		context,
@@ -920,7 +951,9 @@ async function unattended<T>(tx: Tx, owner: string, save: () => Promise<T>) {
 	return saved;
 }
 
-const sourceActivityId = (claim: LiveClaim) =>
+const sourceActivityId = (
+	claim: Pick<LiveClaim, "record_kind" | "record_id">,
+) =>
 	["activity", "email"].includes(claim.record_kind) ? claim.record_id : null;
 
 async function completePlaybookStep(
@@ -1005,17 +1038,39 @@ const keepDocActs = async (
 	{
 		playbook_completions = [],
 		deal_fact_fills = [],
+		deal_contacts = [],
 	}: {
 		playbook_completions?: unknown[] | undefined;
 		deal_fact_fills?: unknown[] | undefined;
+		deal_contacts?: unknown[] | undefined;
 	},
 ) => {
+	const source = sourceActivityId(claim);
+	if (source && deal_contacts.length) await lockSourceEmail(tx, source);
 	const contextDealId =
 		deal_fact_fills.length ||
+		deal_contacts.length ||
 		(claim.kind === "email_filed" && playbook_completions.length)
 			? await claimDeal(tx, owner, claim)
 			: undefined;
 	return [
+		// First, because every other contact save takes the name and address locks before a deal.
+		...(await keepValid(
+			tx,
+			"deal_contact",
+			deal_contacts,
+			3,
+			docWorkDealContact,
+			async (contact) =>
+				source !== null &&
+				contextDealId !== undefined &&
+				linkDealContact(
+					tx,
+					{ id: claim.id, owner, source, deal: contextDealId },
+					contact,
+					(save) => unattended(tx, owner, save),
+				),
+		)),
 		...(await keepValid(
 			tx,
 			"playbook_completion",
@@ -1445,6 +1500,7 @@ const v1Context = z.object(docWorkV1Context.shape);
 const v2Context = z.object(docWorkV2Context.shape);
 const playbookContext = z.object(docWorkPlaybookContext.shape);
 const factsContext = z.object(docWorkFactsContext.shape);
+const proposalContext = z.object(docWorkProposalContext.shape);
 
 export const docWorkLinkRoutes = new Hono<WriterEnv>()
 	.onError((error, c) => {
@@ -1468,6 +1524,10 @@ export const docWorkLinkRoutes = new Hono<WriterEnv>()
 				docWorkDealFactsContextVersion;
 		const proposalsRequested =
 			fullContext && c.req.header(docWorkProposalContextHeader) === "1";
+		const contactsRequested =
+			proposalsRequested &&
+			c.req.header(docWorkDealContactsContextHeader) ===
+				docWorkDealContactsContextVersion;
 		return authorizeDocLink(
 			c,
 			docWorkClaimRequest,
@@ -1491,7 +1551,9 @@ export const docWorkLinkRoutes = new Hono<WriterEnv>()
 								({ match: _match, ...signal }) => signal,
 							),
 						};
-				if (proposalsRequested) return known;
+				if (contactsRequested) return known;
+				if (proposalsRequested)
+					return { ...known, context: proposalContext.parse(claim.context) };
 				if (fullContext)
 					return { ...known, context: factsContext.parse(claim.context) };
 				if (playbookRequested)

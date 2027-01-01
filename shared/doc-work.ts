@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { dealFactFields } from "./doc-handled.ts";
+import { dealContactRoles, dealFactFields } from "./doc-handled.ts";
 import { weeklyCallSource } from "./weekly-call.ts";
 
 export * from "./doc-work-wire.ts";
@@ -21,6 +21,7 @@ export const docWorkLegacySignals = [
 	"undo_mail_link",
 	"undo_playbook_step",
 	"undo_deal_fact",
+	"undo_deal_contact",
 ] as const;
 
 const docWorkState = z.enum([
@@ -264,7 +265,8 @@ export const docWorkFactsContext = docWorkPlaybookContext.extend({
 	document_excerpt_truncated: z.boolean().optional(),
 });
 
-const docWorkContext = docWorkFactsContext.extend({
+// Links installed before #4449 parse claims with these context keys.
+export const docWorkProposalContext = docWorkFactsContext.extend({
 	pending_proposals: z
 		.array(
 			z.strictObject({
@@ -280,6 +282,21 @@ const docWorkContext = docWorkFactsContext.extend({
 	handled_playbook_steps: z.array(text).max(15).optional(),
 	handled_deal_facts: z.array(dealFactField).max(4).optional(),
 });
+
+const contactRole = z.enum(dealContactRoles);
+const docWorkContext = docWorkProposalContext.extend({
+	// Present only when the source email has an outside person who could join the deal.
+	deal_contact_review: z
+		.strictObject({
+			source_activity_id: z.guid(),
+			roles: z.array(contactRole).min(1),
+			candidates: z
+				.array(z.strictObject({ email: text, name: text.nullable() }))
+				.min(1)
+				.max(10),
+		})
+		.optional(),
+});
 export const docWorkProposalContextHeader = "Doc-Work-Proposal-Context";
 export const docWorkClaimMediaType = "application/vnd.doctorcre.doc-work+json";
 // A header, not a media type: Workers before #3764 match Accept exactly.
@@ -291,6 +308,10 @@ export const docWorkPlaybookContextVersion = "1";
 // Additive header: links before #3868 reject the deal facts context and its Undo signal.
 export const docWorkDealFactsContextHeader = "Doc-Work-Deal-Facts-Context";
 export const docWorkDealFactsContextVersion = "1";
+// Additive header: links before #4449 reject the deal contact context.
+export const docWorkDealContactsContextHeader =
+	"Doc-Work-Deal-Contacts-Context";
+export const docWorkDealContactsContextVersion = "1";
 export const docWorkSignalMatchHeader = "Doc-Work-Signal-Match";
 export const docWorkSignalMatchVersion = "1";
 
@@ -416,6 +437,23 @@ export const docWorkDealFactFill = z.strictObject({
 	value: text.max(200),
 	evidence: text.max(500),
 });
+const evidenceSpan = z.strictObject({
+	activity_id: z.guid().toLowerCase(),
+	quote: text.max(500),
+});
+const provenField = evidenceSpan.extend({ value: text.max(120) });
+// The deal is always the claim's own, so the action names neither a deal nor a stored contact.
+export const docWorkDealContact = z.strictObject({
+	email: text.max(254).toLowerCase(),
+	name: text.max(120),
+	role: contactRole,
+	identity: evidenceSpan,
+	role_evidence: evidenceSpan,
+	phone: provenField.optional(),
+	company: provenField.optional(),
+	title: provenField.optional(),
+});
+export type DocWorkDealContact = z.infer<typeof docWorkDealContact>;
 export const docWorkOutreachFollowup = z.strictObject({
 	subject: text.max(998),
 	body: text,
@@ -432,6 +470,7 @@ export const docWorkFinishPayload = z.discriminatedUnion("outcome", [
 		drafts: z.array(z.unknown()).default([]),
 		playbook_completions: z.array(z.unknown()).optional(),
 		deal_fact_fills: z.array(z.unknown()).optional(),
+		deal_contacts: z.array(z.unknown()).optional(),
 		outreach_followup: docWorkOutreachFollowup.optional(),
 	}),
 	z.strictObject({
@@ -440,6 +479,7 @@ export const docWorkFinishPayload = z.discriminatedUnion("outcome", [
 		reason: text.optional(),
 		playbook_completions: z.array(z.unknown()).optional(),
 		deal_fact_fills: z.array(z.unknown()).optional(),
+		deal_contacts: z.array(z.unknown()).optional(),
 	}),
 	z.strictObject({
 		outcome: z.literal("failed"),

@@ -10,6 +10,8 @@ import {
 	docWorkClaimPayload,
 	docWorkContextHeader,
 	docWorkContextVersion,
+	docWorkDealContactsContextHeader,
+	docWorkDealContactsContextVersion,
 	docWorkDealFactsContextHeader,
 	docWorkDealFactsContextVersion,
 	docWorkDraft,
@@ -3175,4 +3177,40 @@ test("filing claims stay on their own deal when one email names two deals", asyn
 		});
 	}
 	assert.deepEqual(deals.sort(), [f.deal, second].sort());
+});
+
+test("only a link that asks for deal contacts sees who could join the deal", async (t) => {
+	const f = await fixture(t);
+	await f.db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into role (slug, label) values ('listing_agent', 'Listing agent');
+		insert into party_email (party_id, address, label) values ('${f.owner}', 'joe@firm.example', 'work');
+		insert into email_recipient (activity_id, position, address, kind) values ('${f.mail}', 0, 'joe@firm.example', 'to');
+		commit;
+	`);
+	const review = async (headers: Record<string, string>) => {
+		await f.queue(await f.event());
+		const claim = docWorkClaimPayload.parse(
+			await f.mac("claim", {}, f.token, 200, headers),
+		);
+		await f.finish(claim.claim_id, { outcome: "nothing_to_do" });
+		return claim.context.deal_contact_review;
+	};
+	const proposals = {
+		...dealFactsHeaders,
+		"Doc-Work-Proposal-Context": "1",
+	};
+	assert.equal(await review(proposals), undefined);
+	assert.deepEqual(
+		await review({
+			...proposals,
+			[docWorkDealContactsContextHeader]: docWorkDealContactsContextVersion,
+		}),
+		{
+			source_activity_id: f.mail,
+			roles: ["listing_agent"],
+			candidates: [{ email: "sender@example.test", name: null }],
+		},
+	);
 });

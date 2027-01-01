@@ -198,7 +198,7 @@ async function phoneState(
 	return state;
 }
 
-function phoneInBody(body: string, number: string) {
+export function phoneInBody(body: string, number: string) {
 	const digits = number.slice(1);
 	// Consume whole digit groups so a reference number cannot ground a shorter phone.
 	return (body.match(/[0-9](?:[ \t\u00a0().-]*[0-9])*/g) ?? []).some(

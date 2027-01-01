@@ -82,6 +82,9 @@ async function readPartnerMetrics(
 			union all
 			select h.undone_at <= ends from doc_handled_deal_fact h cross join clock
 			where h.owner_user_id = ${id}::uuid and h.handled_at between starts and ends
+			union all
+			select h.undone_at <= ends from doc_handled_deal_contact h cross join clock
+			where h.owner_user_id = ${id}::uuid and h.handled_at between starts and ends
 		), rejections as (
 			select case when exists (
 				select from doc_preference_signal s

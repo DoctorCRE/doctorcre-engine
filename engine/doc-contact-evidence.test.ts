@@ -1,0 +1,358 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { docWorkDealContact } from "../shared/doc-work.ts";
+import {
+	type EvidenceDeal,
+	type EvidenceMail,
+	isSharedInbox,
+	nameParts,
+	provenContact,
+	sameName,
+} from "./doc-contact-evidence.ts";
+
+const source = "00000000-0000-4000-8000-0000000000e1";
+const reply = "00000000-0000-4000-8000-0000000000e2";
+const deal = "00000000-0000-4000-8000-0000000000d1";
+const other = "00000000-0000-4000-8000-0000000000d2";
+const sender = "jane.roe@brokerage.example";
+const option = (deal_id: string, name: string, address: string) => ({
+	deal_id,
+	name,
+	client_name: null,
+	properties: [{ address, name: null }],
+});
+const open_deals = [
+	option(deal, "Meadowlark Dental", "100 Example Way"),
+	option(other, "Sundew Orthodontics", "742 Fable Road"),
+];
+const signature =
+	"Jane Roe\nSenior Vice President\nExample Realty\n(202) 555-0143";
+
+type Case = {
+	role?: string;
+	says: string;
+	proof?: string;
+	name?: string;
+	identity?: string;
+	signed?: string;
+	mail?: Partial<EvidenceMail>;
+	on?: Partial<EvidenceDeal>;
+	fields?: object;
+	thread?: EvidenceMail[];
+	identityIn?: string;
+};
+function prove({
+	role = "listing_agent",
+	says,
+	proof = says,
+	name = "Jane Roe",
+	identity = name,
+	signed = signature,
+	mail,
+	on,
+	fields,
+	thread = [],
+	identityIn = source,
+}: Case) {
+	const contact = docWorkDealContact.parse({
+		email: sender,
+		name,
+		role,
+		identity: { activity_id: identityIn, quote: identity },
+		role_evidence: { activity_id: source, quote: proof },
+		...fields,
+	});
+	const parts = nameParts(name);
+	assert.ok(parts);
+	return provenContact(
+		contact,
+		parts,
+		[
+			{
+				activity_id: source,
+				sender,
+				sender_name: "Jane Roe",
+				written: `Good morning,\n\n${says}\n\n${signed}`,
+				sole_recipient: null,
+				...mail,
+			},
+			...thread,
+		],
+		{ deal_id: deal, shared_source: false, open_deals, ...on },
+	);
+}
+
+for (const [role, says] of [
+	["listing_agent", "I am the listing agent for the property."],
+	["listing_agent", "I'm the exclusive listing broker for 100 Example Way."],
+	["listing_agent", "We are marketing the building for the owner."],
+	["listing_agent", "Jane Roe is the seller's broker on this transaction."],
+	["attorney", "I am the attorney for the seller."],
+	["attorney", "I will be counsel for the buyer on this purchase."],
+	["lender", "I'm the loan officer for the purchase."],
+	["lender", "We are financing the acquisition."],
+	["landlord", "I own the building and can meet Tuesday."],
+	["landlord", "I am the landlord of the property."],
+	["developer", "We are developing the site this spring."],
+	["developer", "I am the developer of 100 Example Way."],
+	["client_contact", "I am the office manager for our practice."],
+	["client_contact", "I'm the main contact for Meadowlark Dental."],
+] as const)
+	test(`"${says}" proves the ${role} on this deal`, () => {
+		assert.ok(prove({ role, says }));
+	});
+
+for (const [why, role, says] of [
+	["a job title alone", "listing_agent", "Jane Roe, Listing Agent"],
+	["a role with no deal", "attorney", "I am an attorney."],
+	["an owner of nothing named", "landlord", "I am the owner."],
+	["a denial", "listing_agent", "I am not the listing agent for the property."],
+	[
+		"a former role",
+		"listing_agent",
+		"I am the former listing agent for the property.",
+	],
+	[
+		"an assistant",
+		"listing_agent",
+		"I am the assistant to the listing agent for the property.",
+	],
+	[
+		"a helper to the agent",
+		"listing_agent",
+		"I am the listing agent's assistant for the property.",
+	],
+	[
+		"an owner's attorney",
+		"landlord",
+		"I am the owner's attorney for the property.",
+	],
+	[
+		"another deal by name",
+		"listing_agent",
+		"I am the listing agent for the Sundew Orthodontics space.",
+	],
+	[
+		"another deal's street",
+		"listing_agent",
+		"I am the listing agent for the property at 742 Fable Road.",
+	],
+	[
+		"an unknown street",
+		"listing_agent",
+		"I am the listing agent for the property at 12 Nowhere Lane.",
+	],
+	[
+		"someone else's role",
+		"listing_agent",
+		"Sam Poe is the listing agent for the property.",
+	],
+	[
+		"the other side's contact",
+		"client_contact",
+		"I am the contact for the landlord of our office.",
+	],
+	[
+		"a contact with no client named",
+		"client_contact",
+		"I am the contact for the building.",
+	],
+	[
+		"a possessive",
+		"listing_agent",
+		"Please ask Jane Roe's listing agent about the property.",
+	],
+	[
+		"a first name alone",
+		"listing_agent",
+		"Jane is the listing agent for the property.",
+	],
+	["a different role", "attorney", "I am the listing agent for the property."],
+] as const)
+	test(`${why} does not prove a role: "${says}"`, () => {
+		assert.equal(prove({ role, says }), undefined);
+	});
+
+test("a shortened quote is judged by its whole sentence", () => {
+	const says = "It is wrong that I am not the listing agent for the property.";
+	assert.equal(
+		prove({ says, proof: "the listing agent for the property" }),
+		undefined,
+	);
+	const kept =
+		"As discussed, I am the listing agent for the property and can show it.";
+	assert.ok(prove({ says: kept, proof: "I am the listing agent" }));
+});
+
+test("quotes must be in newly written text, never quoted history or invention", () => {
+	const says = "I am the listing agent for the property.";
+	assert.equal(prove({ says: "Thanks.", proof: says }), undefined);
+	assert.equal(
+		prove({
+			says: "Thanks.",
+			proof: says,
+			signed: `${signature}\n\nOn Mon, Jan 4, 2027 at 9:00 AM Sam Poe wrote:\n> ${says}`,
+		}),
+		undefined,
+	);
+	assert.equal(
+		prove({ says, identityIn: "00000000-0000-4000-8000-0000000000ff" }),
+		undefined,
+	);
+});
+
+test("the role sentence cannot also be the only proof of identity", () => {
+	const says = "I am Jane Roe, the listing agent for the property.";
+	assert.equal(prove({ says, signed: "Thanks" }), undefined);
+	assert.ok(prove({ says }));
+});
+
+test("a signature that disagrees with the sender is not an identity", () => {
+	const says = "I am the listing agent for the property.";
+	const signed = "Sam Poe\nExample Realty";
+	assert.equal(prove({ says, signed }), undefined);
+	assert.equal(prove({ says, signed, name: "Sam Poe" }), undefined);
+	assert.equal(
+		prove({
+			says,
+			identity: "Jane Roe sam.poe@brokerage.example",
+			signed: "Jane Roe sam.poe@brokerage.example",
+		}),
+		undefined,
+	);
+	const unnamed = { sender_name: null };
+	assert.ok(prove({ says, mail: unnamed }));
+	assert.equal(
+		prove({ says, signed, name: "Sam Poe", mail: unnamed }),
+		undefined,
+	);
+});
+
+test("an email on two deals has to name this one", () => {
+	const on = { shared_source: true };
+	assert.equal(
+		prove({ says: "I am the listing agent for the property.", on }),
+		undefined,
+	);
+	assert.ok(prove({ says: "I am the listing agent for 100 Example Way.", on }));
+});
+
+test("a partner's own email proves its one recipient only by full name and address", () => {
+	const mail = {
+		sender: "partner@firm.example",
+		sender_name: "Example Partner",
+		sole_recipient: sender,
+	};
+	const says =
+		"You are the listing agent for the property, so I am sending our offer.";
+	const signed = "Attention: Jane Roe";
+	assert.ok(prove({ says, signed, mail }));
+	assert.equal(
+		prove({ says, signed, mail: { ...mail, sole_recipient: null } }),
+		undefined,
+	);
+	assert.equal(
+		prove({ says, signed: "Referred by Sam Poe", name: "Sam Poe", mail }),
+		undefined,
+	);
+	// The partner's "I" never speaks for the recipient.
+	assert.equal(
+		prove({ says: "I am the listing agent for the property.", signed, mail }),
+		undefined,
+	);
+	assert.ok(
+		prove({
+			says: "Please send this to the listing agent, Jane Roe, for the property.",
+			signed: "Her signature is in the thread.",
+			mail,
+			identityIn: reply,
+			thread: [
+				{
+					activity_id: reply,
+					sender,
+					sender_name: "Roe, Jane",
+					written: signature,
+					sole_recipient: null,
+				},
+			],
+		}),
+	);
+});
+
+test('an assistant\'s "we" does not make them the agent', () => {
+	const says = "We are listing the property this week.";
+	const signed = "Jane Roe, Sales Assistant";
+	assert.ok(prove({ says }));
+	assert.equal(prove({ says, signed, identity: signed }), undefined);
+});
+
+test("only the person's own signature adds a phone, company or title", () => {
+	const says = "I am the listing agent for the property.";
+	const field = (value: string, quote = value, activity_id = source) => ({
+		value,
+		quote,
+		activity_id,
+	});
+	const fields = {
+		phone: field("202-555-0143", "(202) 555-0143"),
+		company: field("Example Realty"),
+		title: field("Senior Vice President"),
+	};
+	assert.deepEqual(prove({ says, fields }), {
+		phone: { number: "+12025550143", extension: null },
+		company: "Example Realty",
+		title: "Senior Vice President",
+	});
+	const none = { phone: null, company: null, title: null };
+	assert.deepEqual(
+		prove({
+			says,
+			fields: {
+				phone: field("202-555-0199", "(202) 555-0143"),
+				company: field("Other Realty", "Example Realty"),
+				title: field("Invented Title"),
+			},
+		}),
+		none,
+	);
+	assert.deepEqual(
+		prove({
+			says,
+			signed: `${signature}\nFax 202-555-0144`,
+			fields: { phone: field("202-555-0144", "Fax 202-555-0144") },
+		}),
+		none,
+	);
+	const colleague = {
+		activity_id: reply,
+		sender: "partner@firm.example",
+		sender_name: null,
+		written: "Example Realty",
+		sole_recipient: null,
+	};
+	assert.deepEqual(
+		prove({
+			says,
+			thread: [colleague],
+			fields: { company: field("Example Realty", "Example Realty", reply) },
+		}),
+		none,
+	);
+});
+
+test("names compare by first and last name, and office inboxes name nobody", () => {
+	const jane = nameParts("Dr. Jane A. Roe, Esq.");
+	assert.deepEqual(jane, { first: "jane", last: "roe" });
+	for (const same of ["Roe, Jane", "JANE ROE", "Ms. Jane Roe (Example)"])
+		assert.ok(jane && sameName(same, jane), same);
+	for (const different of ["Jan Roe", "Jane Poe", "Jane"])
+		assert.ok(jane && !sameName(different, jane), different);
+	assert.equal(nameParts("Front Desk 2"), undefined);
+	for (const inbox of [
+		"info@x.example",
+		"leasing.2@x.example",
+		"front-desk@x.example",
+	])
+		assert.ok(isSharedInbox(inbox), inbox);
+	assert.equal(isSharedInbox("agentha.roe@x.example"), false);
+});

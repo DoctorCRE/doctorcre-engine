@@ -7,6 +7,7 @@ type CallEffect = {
 };
 type PlaybookStepEffect = { kind: "playbook_step"; id: string };
 type DealFactEffect = { kind: "deal_fact"; id: string };
+type DealContactEffect = { kind: "deal_contact"; id: string };
 
 export const dealFactFields = [
 	"kind",
@@ -16,12 +17,24 @@ export const dealFactFields = [
 ] as const;
 type DealFactField = (typeof dealFactFields)[number];
 
+// The roles a filed email can prove. A client or a vendor record stays a partner's decision.
+export const dealContactRoles = [
+	"listing_agent",
+	"attorney",
+	"lender",
+	"landlord",
+	"developer",
+	"client_contact",
+] as const;
+export type DealContactRole = (typeof dealContactRoles)[number];
+
 export type HandledEffect =
 	| MailLinkEffect
 	| VendorFactsEffect
 	| CallEffect
 	| PlaybookStepEffect
-	| DealFactEffect;
+	| DealFactEffect
+	| DealContactEffect;
 export type HandledState = "applied" | "undone" | "changed";
 
 type HandledUpdate = {
@@ -68,12 +81,26 @@ export type HandledDealFact = Omit<HandledUpdate, "source"> & {
 	reason: "deal_fact";
 };
 
+export type HandledDealContact = Omit<HandledUpdate, "source"> & {
+	effect: DealContactEffect;
+	destination: { deal_id: string; name: string };
+	contact_name: string;
+	role: DealContactRole;
+	created: boolean;
+	evidence_summary: string;
+	/** Records an Undo left in place, because they were there before, changed since or used elsewhere. */
+	remains: string[];
+	source: { activity_id: string; href: string };
+	reason: "deal_contact";
+};
+
 export type HandledItem =
 	| HandledMail
 	| HandledVendorFacts
 	| HandledCall
 	| HandledPlaybookStep
-	| HandledDealFact;
+	| HandledDealFact
+	| HandledDealContact;
 export type HandledHomeNote = {
 	conversation_id: string;
 	turn_id: string;
