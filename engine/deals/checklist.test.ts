@@ -83,6 +83,7 @@ test("workflow checklist items show recorded results and all matching evidence",
 				selector: "standard",
 				deal_kind: "lease",
 				forecast_kind: "lease",
+				healthcare: true,
 				steps: [
 					{
 						...sharedStep,

@@ -230,7 +230,11 @@ export const stepsOf = (db: Transaction<DB>, deal: Expression<string>) =>
 		.orderBy("s.id");
 
 export const workflowPlanOf = (deal: Expression<string>) =>
-	sql<WorkflowPlan | null>`workflow_plan_for_deal(${deal})`;
+	sql<WorkflowPlan | null>`(workflow_plan_for_deal(${deal}) || jsonb_build_object('healthcare', exists (
+		select from deal_party client
+		join client_vertical cv on cv.party_id = client.party_id
+		join practice_type pt on pt.label = cv.vertical
+		where client.deal_id = ${deal} and client.role = 'client' and pt.healthcare)))`;
 
 export const workflowForRead = (deal: Expression<string>) =>
 	sql<{

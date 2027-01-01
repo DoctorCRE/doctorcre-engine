@@ -1146,6 +1146,7 @@ const intakeRead = ({
 			selector: "standard",
 			deal_kind: "purchase",
 			forecast_kind: "purchase",
+			healthcare: true,
 			state: "current",
 			version: 1,
 			steps,
