@@ -30,9 +30,14 @@ import {
 	dispatchDueDocBackup,
 } from "./doc-backup.ts";
 import { buildDailyDocBriefs } from "./doc-brief.ts";
+import { retryFailedJudgments } from "./doc-queue-judgment.ts";
 import { wakePhonePush } from "./doc-skill-push.ts";
 import { failureKind } from "./failure.ts";
-import { checkStoppedJobsAndAlert, runTrackedJob } from "./job-health.ts";
+import {
+	checkDocQueues,
+	checkStoppedJobsAndAlert,
+	runTrackedJob,
+} from "./job-health.ts";
 import type { Audience, NoticeInput, WorkDue } from "./live/core.ts";
 import { livePublishContext, livePublishStore } from "./live/publish.ts";
 import {
@@ -336,6 +341,15 @@ function runScheduledWork(scheduledTime: number, env: ScheduledEnv) {
 	};
 	const sweeps = async () => {
 		await tracked("doc_backup", () => dispatchDocBackup(env, true));
+		if (writer) {
+			// Retries wait from their failure, so the age check runs before they requeue.
+			await checkDocQueues(writer, new Date(), SWEEP_INTERVAL_MINUTES).catch(
+				warnScheduledFailure("Doc queue check"),
+			);
+			await tracked("doc_judgment_retries", () =>
+				retryFailedJudgments(writer, env.LIVE_CHANNEL),
+			);
+		}
 		await tracked("reply_deadline", () => reconcileReplyDeadline(writer, env));
 		if (writer)
 			await tracked("doc_standing_jobs", () =>

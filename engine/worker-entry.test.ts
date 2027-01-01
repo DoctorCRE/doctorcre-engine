@@ -95,6 +95,8 @@ async function loadStubbedEntry(t: TestContext, query: string) {
 			record("weeklyCallAccess", args);
 			return state.callAccessResult;
 		};
+		export const checkDocQueues = async () => {};
+		export const retryFailedJudgments = async () => {};
 		export const checkStoppedJobsAndAlert = async (...args) => record("checkStoppedJobsAndAlert", args);
 		export const runTrackedJob = async (_writer, _spec, job) => job();
 		export const phonePushConfig = async () => null;
@@ -125,6 +127,7 @@ async function loadStubbedEntry(t: TestContext, query: string) {
 		"./opportunities/doc-weekly.ts",
 		"./phone-push/alarm.ts",
 		"./weekly-call/session.ts",
+		"./doc-queue-judgment.ts",
 		"./job-health.ts",
 		"./phone-push/web-push.ts",
 		"./phone-push/scheduled.ts",

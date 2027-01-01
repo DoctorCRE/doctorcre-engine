@@ -9,6 +9,7 @@ import {
 import type { Json } from "./database.d.ts";
 import { type DocFolderReport, docFolderReport } from "./doc-file-binding.ts";
 import {
+	type DocCatalog,
 	type DocLiveReady,
 	type DocProvider,
 	defaultDocChoices,
@@ -191,6 +192,17 @@ export function docLinkOwnerTransaction<T>(
 	});
 }
 
+export function readDocPartners(connection: string) {
+	return nextTransaction(connection, "job", async (tx) => {
+		const { rows } = await sql<{
+			partners: { id: string; slug: string }[] | null;
+		}>`
+			select jsonb_agg(jsonb_build_object('id', id, 'slug', slug) order by slug) as partners
+			from app_user where is_account_partner`.execute(tx);
+		return rows[0]?.partners ?? [];
+	});
+}
+
 async function closeCurrentDocLink(
 	tx: Transaction<DB>,
 	owner: string,
@@ -242,6 +254,26 @@ export async function issueDocLink(
 	return { credential };
 }
 
+// A saved ready needs the open socket's support. A saved sign-in or plan problem stays visible.
+function withoutStaleReady<T extends DocCatalog[number]>(
+	report: T,
+	ready: DocLiveReady = [],
+): T {
+	const last = (value: DocLinkReadiness | null, work: DocLiveReady[number]) =>
+		value === "ready" && !ready.includes(work) ? null : value;
+	return {
+		...report,
+		readiness: last(report.readiness, report.provider),
+		mail_readiness: last(report.mail_readiness, "mail"),
+	};
+}
+
+const liveReadinessCodes = {
+	ready: "doc_ready",
+	signed_out: "doc_signed_out",
+	plan_limited: "doc_plan_limit",
+} satisfies Record<DocLinkReadiness, DocReadinessCode>;
+
 export async function docLinkPresence(
 	tx: Transaction<DB>,
 	owner: string,
@@ -260,12 +292,24 @@ export async function docLinkPresence(
 					.where("owner_user_id", "=", owner)
 					.executeTakeFirst()
 			: undefined;
+	const live =
+		binding &&
+		current &&
+		(await liveMacReadiness(binding, current.credential_hash));
+	const liveStatus = live?.ready?.some((work) => work !== "mail")
+		? "ready"
+		: (live?.readiness ?? "ready");
 	const online =
-		recent_claim ||
-		(current && (await docLinkOnline(binding, current.credential_hash, false)));
-	const status =
-		link.status === "mac_off" && settings && online ? "ready" : link.status;
-	const providers = await readDocCatalog(tx, owner);
+		link.status === "mac_off" && settings && (recent_claim || live)
+			? liveStatus
+			: undefined;
+	const status = online ?? link.status;
+	const connected = status !== "not_set_up" && status !== "mac_off";
+	const catalog = await readDocCatalog(tx, owner);
+	const providers =
+		connected && !live
+			? catalog
+			: catalog.map((report) => withoutStaleReady(report, live?.ready));
 	const publicReason = settings ? reportedDocLinkReason(reason) : reason;
 	const folderLink =
 		settings &&
@@ -278,9 +322,9 @@ export async function docLinkPresence(
 	return {
 		...link,
 		status,
-		readiness_code: status === "ready" ? "doc_ready" : link.readiness_code,
+		readiness_code: online ? liveReadinessCodes[online] : link.readiness_code,
 		...(publicReason && { reason: publicReason }),
-		connected: status !== "not_set_up" && status !== "mac_off",
+		connected,
 		...(settings &&
 			link.issued_at && {
 				protocol: {

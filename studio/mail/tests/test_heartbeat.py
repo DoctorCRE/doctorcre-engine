@@ -1,4 +1,4 @@
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from io import StringIO
 import json
@@ -220,6 +220,35 @@ class MailHeartbeatTests(unittest.TestCase):
         self.assertEqual(fail_kwargs["outcome"], "failed")
         self.assertEqual(fail_kwargs["failure_kind"], "JobError")
         self.assertEqual(fail_kwargs["for_user"], "dell")
+
+    def test_an_unfinished_run_names_the_phase_that_failed(self):
+        fake_config = SimpleNamespace(
+            owner="dell",
+            credentials=Path("/tmp/example-engine.env"),
+            work_root=Path("/tmp/example-work"),
+            attachment_max_bytes=1024,
+        )
+        for job, captured, routed, kind in (
+            ("intake", False, True, "intake_failed"),
+            ("intake", True, False, "routing_failed"),
+            ("intake", False, False, "intake_and_routing_failed"),
+            ("triage", True, False, "routing_failed"),
+        ):
+            with self.subTest(job=job, kind=kind):
+                recorded, output = [], StringIO()
+                with patch.object(mail_main.Config, "load", return_value=fake_config), \
+                        patch.object(mail_main, "private_directory"), \
+                        patch.object(mail_main, "http_door", return_value=lambda *a: None), \
+                        patch.object(mail_main, "run_intake", return_value=captured), \
+                        patch.object(mail_main, "run_router", return_value=routed), \
+                        patch.object(mail_main, "report_job_heartbeat", side_effect=lambda *a, **kw: recorded.append(kw)), \
+                        redirect_stdout(output):
+                    self.assertEqual(mail_main.main(["--config", "/tmp/c.json", job]), 1)
+                self.assertEqual([call["failure_kind"] for call in recorded], [kind])
+                sent = build_heartbeat(job_name="mail_capture", outcome="failed", failure_kind=kind,
+                                       started_at=START, finished_at=END)
+                self.assertEqual(sent["failure_kind"], kind)
+                self.assertEqual(output.getvalue(), f"outlook-{job} incomplete: {kind}; pending work retained\n")
 
     def test_outbox_reports_heartbeat_on_sweep_success_and_failure(self):
         recorded, deliveries = [], []

@@ -84,6 +84,7 @@ import {
 	type JudgmentKind,
 	judgmentInput,
 	judgmentStorage,
+	recordFailedRun,
 	sourceHash,
 } from "./doc-queue-judgment.ts";
 import {
@@ -1096,7 +1097,15 @@ async function claimWork(
 			)
 			.returning([sql<string>`claim_id`.as("claim_id"), claimUntilText])
 			.executeTakeFirst();
-		if (!valid || !claimed) continue;
+		if (!claimed) continue;
+		if (!valid) {
+			await recordFailedRun(
+				tx,
+				{ id: candidate.id, owner_user_id: owner },
+				"judgment_refused",
+			);
+			continue;
+		}
 		recordDocClaim(tx, "mail", candidate.id, claimed.claim_until);
 		return {
 			activity_id,

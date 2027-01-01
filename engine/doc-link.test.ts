@@ -1573,6 +1573,38 @@ async function exerciseDocLink(
 							: provider,
 					);
 					assert.equal((await report(signedOut)).status, 204);
+					for (const seen of [
+						"clock_timestamp() - interval '9 days'",
+						"null",
+					]) {
+						await db.query(
+							`update next.doc_link set last_seen_at = ${seen}, readiness = 'ready',
+								readiness_by_kind = '{"chat":"ready","mail":"ready"}' where owner_user_id = $1`,
+							[appUserId],
+						);
+						const offline = await presence(first);
+						assert.partialDeepStrictEqual(offline, {
+							connected: false,
+							status: "mac_off",
+							readiness_code: "doc_mac_off",
+							providers: [
+								{ provider: "claude", readiness: null, mail_readiness: null },
+								{
+									provider: "codex",
+									readiness: "signed_out",
+									mail_readiness: null,
+								},
+							],
+						});
+					}
+					assert.equal((await report(signedOut)).status, 204);
+					assert.partialDeepStrictEqual(await presence(first), {
+						connected: true,
+						providers: [
+							{ provider: "claude", readiness: "ready" },
+							{ provider: "codex", mail_readiness: "ready" },
+						],
+					});
 					const failed = await request(
 						`${appOrigin}/api/engine/doc/conversations/${conversation_id}`,
 						{ headers: first },
