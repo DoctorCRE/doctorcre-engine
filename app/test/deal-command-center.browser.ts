@@ -44,6 +44,8 @@ const partnerProposal = id(0xe513);
 const denseDeal = id(0xd419);
 const skippedDeal = id(0xd420);
 const soleIssueDeal = id(0xd421);
+const shortSkippedDeal = id(0xd422);
+const shortLongSkippedDeal = id(0xd423);
 
 const todo = (key: string, phase: string, label: string, state: "finished" | "current" | "expected", n: number) =>
   state === "finished"
@@ -444,16 +446,32 @@ function dense() {
   };
 }
 
-/** The dense deal with nothing finished and 14 template to-dos skipped. */
-function skipping() {
+/** The dense deal with nothing finished and some template to-dos skipped. */
+function skipping(count = 14) {
   const read = dense();
   const rows = read.plan.rows.filter((row) => !("state" in row && row.state === "finished"));
-  const skipped = Array.from({ length: 14 }, (_, n) => ({
+  const skipped = Array.from({ length: count }, (_, n) => ({
     ...todo(`skipped_${n}`, "negotiation", `Example purchase to-do ${n + 1}`, "expected", 1),
     state: "skipped",
     skip_reason: "Example client is leasing",
   }));
   return { ...read, id: skippedDeal, deal_id: skippedDeal, plan: { ...read.plan, rows: [...rows, ...skipped] } };
+}
+
+/** Skipped to-dos on a deal with nothing but its playbook, so little sits above the list. */
+function shortSkipping(dealId: string, count: number) {
+  const read = skipping(count);
+  return {
+    ...read,
+    id: dealId,
+    deal_id: dealId,
+    deal_summary: null,
+    unanswered_email: null,
+    proposal_ball_holders: [],
+    workflow_suggestions: [],
+    next_actions: [],
+    plan: { ...read.plan, rows: read.plan.rows.filter((row) => row.kind === "todo") },
+  };
 }
 
 /** The dense deal with one long issue and nothing else waiting. */
@@ -693,6 +711,8 @@ async function openDeal(
     [negotiatingDeal, negotiating],
     [denseDeal, dense],
     [skippedDeal, skipping],
+    [shortSkippedDeal, () => shortSkipping(shortSkippedDeal, 6)],
+    [shortLongSkippedDeal, () => shortSkipping(shortLongSkippedDeal, 14)],
     [soleIssueDeal, soleIssue],
     [closedDeal, () => ({ ...bare(), id: closedDeal, deal_id: closedDeal, phase: "closed" })],
     [
@@ -1442,33 +1462,42 @@ test("the context column opens one section at a time beside the plan and never s
     });
 });
 
-test("skipped to-dos open whole inside the plan on a computer and a phone", async (t) => {
+test("skipped to-dos open whole inside the plan and read from first to last on a computer and a phone", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  for (const [width, height] of [
-    [1440, 900],
-    [1280, 800],
-    [1440, 1000],
-    [390, 844],
+  for (const [name, deal, count] of [
+    ["dense", skippedDeal, 14],
+    ["short", shortSkippedDeal, 6],
+    ["short", shortLongSkippedDeal, 14],
   ] as const)
-    await t.test(`${width}x${height}`, async (t) => {
-      const { page, errors } = await openDeal(t, browser, skippedDeal, { width, height, touch: width === 390 });
-      await page.getByRole("button", { name: "14 skipped" }).press("Enter");
-      const list = page.getByRole("list").filter({ hasText: "Example purchase to-do 1" });
-      await expect(list).toBeInViewport({ ratio: 1 });
-      await page.screenshot({ path: `${shots}/skipped-${width}x${height}.png` });
-      const plan = await page.getByRole("region", { name: "Deal plan" }).boundingBox();
-      const box = await list.boundingBox();
-      assert.ok(plan && box);
-      assert.ok(box.x >= plan.x && box.x + box.width <= plan.x + plan.width, JSON.stringify({ plan, box }));
-      assert.ok(box.y >= plan.y && box.y + box.height <= plan.y + plan.height, JSON.stringify({ plan, box }));
-      const last = list.getByRole("listitem").last();
-      await last.scrollIntoViewIfNeeded();
-      await expect(last).toBeInViewport({ ratio: 1 });
-      await expect(last).toContainText("Example client is leasing");
-      assert.equal((await overflow(page)).horizontal, 0);
-      assert.deepEqual(errors, []);
-    });
+    for (const [width, height] of [
+      [1440, 900],
+      [1280, 800],
+      [1440, 1000],
+      [390, 844],
+    ] as const)
+      await t.test(`${count} on a ${name} deal at ${width}x${height}`, async (t) => {
+        const { page, errors } = await openDeal(t, browser, deal, { width, height, touch: width === 390 });
+        await page.getByRole("button", { name: `${count} skipped` }).press("Enter");
+        const list = page.getByRole("list").filter({ hasText: "Example purchase to-do 1" });
+        await expect(list).toBeVisible();
+        await page.screenshot({ path: `${shots}/skipped-${name}-${count}-${width}x${height}.png` });
+        await expect(list).toBeInViewport({ ratio: 1 });
+        const plan = await page.getByRole("region", { name: "Deal plan" }).boundingBox();
+        const box = await list.boundingBox();
+        assert.ok(plan && box);
+        assert.ok(box.x >= plan.x && box.x + box.width <= plan.x + plan.width, JSON.stringify({ plan, box }));
+        assert.ok(box.y >= plan.y && box.y + box.height <= plan.y + plan.height, JSON.stringify({ plan, box }));
+        const rows = list.getByRole("listitem");
+        await expect(rows).toHaveCount(count);
+        for (const row of [rows.last(), rows.first()]) {
+          await row.scrollIntoViewIfNeeded();
+          await expect(row).toBeInViewport({ ratio: 1 });
+          await expect(row).toContainText("Example client is leasing");
+        }
+        assert.equal((await overflow(page)).horizontal, 0);
+        assert.deepEqual(errors, []);
+      });
 });
 
 test("one long issue with nothing to open still reads in full from its line on a phone", async (t) => {
