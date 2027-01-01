@@ -35,8 +35,14 @@ import { portalUpload } from "./uploads.ts";
 import {
 	portalPresentationMedia,
 	portalWebsite,
+	portalWebsiteFile,
 	portalWebsiteLink,
 	portalWebsitePhoto,
+	portalWebsiteSelection,
+	portalWebsiteSignOut,
+	portalWebsiteStatus,
+	previewSelectionRefused,
+	refuseWebsiteSelection,
 } from "./websites.ts";
 
 export type PortalBindings = SignInBindings & {
@@ -69,11 +75,19 @@ type Handler = (
 	ctx: PortalRouteContext,
 ) => PortalResult | Promise<PortalResult>;
 type Route =
-	| { method: "GET" | "POST"; pattern: RegExp; handler: Handler }
+	| {
+			method: "GET" | "POST" | "PUT";
+			pattern: RegExp;
+			handler: Handler;
+			csrfAliases?: readonly string[];
+			endsSession?: true;
+	  }
 	| { method: "POST"; pattern: RegExp; upload: typeof portalUpload };
 
 const uuid = "([0-9a-fA-F-]{36})";
 const dealPath = `/deals/${uuid}`;
+const websiteSignOut = new RegExp(`^${dealPath}/website/auth/logout$`);
+const websiteSelection = new RegExp(`^${dealPath}/website/api/selection$`);
 
 const routes: Route[] = [
 	{ method: "GET", pattern: /^\/$/, handler: portalHome },
@@ -125,6 +139,34 @@ const routes: Route[] = [
 	},
 	{
 		method: "GET",
+		pattern: new RegExp(`^${dealPath}/website/auth/status$`),
+		handler: portalWebsiteStatus,
+	},
+	{
+		method: "POST",
+		pattern: websiteSignOut,
+		handler: portalWebsiteSignOut,
+		csrfAliases: ["x-csrf-token"],
+		endsSession: true,
+	},
+	{
+		method: "GET",
+		pattern: websiteSelection,
+		handler: portalWebsiteSelection,
+	},
+	{
+		method: "PUT",
+		pattern: websiteSelection,
+		handler: refuseWebsiteSelection,
+		csrfAliases: ["x-csrf-token", "x-vital-csrf"],
+	},
+	{
+		method: "GET",
+		pattern: new RegExp(`^${dealPath}/website/.*$`),
+		handler: portalWebsiteFile,
+	},
+	{
+		method: "GET",
 		pattern: new RegExp(`^${dealPath}/tours/${uuid}/packet$`),
 		handler: portalTourPacket,
 	},
@@ -166,6 +208,15 @@ function matchRoute(method: string, resource: string) {
 			: [undefined, first];
 		return { route, deal, id };
 	}
+}
+
+/** Original client sites send the session's CSRF token under their own header names. */
+function withPortalCsrf(request: Request, aliases: readonly string[] = []) {
+	const alias = aliases.find((name) => request.headers.has(name));
+	if (!alias || request.headers.has("x-portal-csrf")) return request;
+	const headers = new Headers(request.headers);
+	headers.set("x-portal-csrf", request.headers.get(alias) ?? "");
+	return new Request(request.url, { method: request.method, headers });
 }
 
 export async function routePortal(
@@ -224,8 +275,15 @@ async function dispatch(context: PortalContext, siteverify?: typeof fetch) {
 	const resource =
 		kind === "preview" ? path.slice("/preview".length) || "/" : path;
 	const connection = env.CLIENT_PORTAL_DATABASE.connectionString;
-	if (method === "POST" && kind === "preview" && resource !== "/exit")
+	if (
+		method === "POST" &&
+		kind === "preview" &&
+		resource !== "/exit" &&
+		!websiteSignOut.test(resource)
+	)
 		return Response.json({ error: "preview_read_only" }, { status: 403 });
+	if (method === "PUT" && kind === "preview" && websiteSelection.test(resource))
+		return previewSelectionRefused();
 
 	if (method === "POST" && (path === "/sign-out" || path === "/preview/exit")) {
 		const session = await readSession(request, env.PORTAL_SESSION_SECRET, kind);
@@ -249,9 +307,13 @@ async function dispatch(context: PortalContext, siteverify?: typeof fetch) {
 					portalCookie(cookieNames.client, "", 0),
 				);
 	if (!session) return ended();
-	if (method === "POST") {
+	const write =
+		"csrfAliases" in route
+			? withPortalCsrf(request, route.csrfAliases)
+			: request;
+	if (method !== "GET") {
 		const refused = await validatePortalWrite(
-			request,
+			write,
 			env.CLIENT_PORTAL_ORIGIN,
 			session,
 		);
@@ -295,6 +357,18 @@ async function dispatch(context: PortalContext, siteverify?: typeof fetch) {
 			: "response" in result
 				? result.response
 				: await streamPortalObject(request, result.bucket, result.key, result);
+	if ("endsSession" in route && response.ok) {
+		const signedOut = await signOut(
+			write,
+			connection,
+			env.CLIENT_PORTAL_ORIGIN,
+			session,
+		);
+		response.headers.set(
+			"Set-Cookie",
+			signedOut.headers.get("Set-Cookie") ?? "",
+		);
+	}
 	if (method === "GET" && response.ok)
 		response.headers.set("X-Portal-CSRF", session.csrf);
 	if ("afterCommit" in result)

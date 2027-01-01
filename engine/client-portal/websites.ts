@@ -15,14 +15,27 @@ import type { PortalRouteContext } from "./router.ts";
 import { portalNotFound, redirectPortal } from "./session.ts";
 import { portalTransaction } from "./transaction.ts";
 
-export async function portalWebsite(ctx: PortalRouteContext) {
-	const { db, deal } = ctx;
-	const website = await db
+const releasedWebsite = ({
+	db,
+	deal,
+}: Pick<PortalRouteContext, "db" | "deal">) =>
+	db
 		.selectFrom("portal_websites")
-		.select(["release_id", "published_at"])
+		.select(["release_id", "deal_id"])
 		.where("deal_id", "=", deal ?? null)
 		.executeTakeFirst();
+
+export async function portalWebsite(ctx: PortalRouteContext) {
+	const { db, deal, env } = ctx;
+	const website = await releasedWebsite(ctx);
 	if (!website) return portalNotFound();
+	if (
+		await objectExists(
+			env.DEAL_DOCUMENTS,
+			`website-bundles/${website.deal_id}/index.html`,
+		)
+	)
+		return redirectPortal(`${portalBase(ctx)}/deals/${deal}/website/`);
 
 	const [properties, viewer, presentation] = await Promise.all([
 		db
@@ -115,8 +128,104 @@ export async function portalWebsiteLink({
 }
 
 type PhotoBucket = {
+	head?(key: string): Promise<unknown>;
 	get(key: string): Promise<Pick<R2ObjectBody, "body" | "httpMetadata"> | null>;
 };
+
+async function objectExists(bucket: PhotoBucket | undefined, key: string) {
+	if (bucket?.head) return Boolean(await bucket.head(key));
+	const object = await bucket?.get(key);
+	await object?.body.cancel();
+	return Boolean(object);
+}
+
+const bundleTypes = new Map([
+	[".html", "text/html; charset=utf-8"],
+	[".css", "text/css; charset=utf-8"],
+	[".js", "text/javascript; charset=utf-8"],
+	[".mjs", "text/javascript; charset=utf-8"],
+	[".json", "application/json; charset=utf-8"],
+	[".geojson", "application/geo+json; charset=utf-8"],
+	[".png", "image/png"],
+	[".jpg", "image/jpeg"],
+	[".jpeg", "image/jpeg"],
+	[".webp", "image/webp"],
+	[".gif", "image/gif"],
+	[".svg", "image/svg+xml"],
+	[".ttf", "font/ttf"],
+	[".woff2", "font/woff2"],
+	[".pdf", "application/pdf"],
+	[".ico", "image/x-icon"],
+]);
+const bundlePath =
+	/^[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/;
+
+/** The App shell reads and removes the marker, then leaves the response unwrapped. */
+const bundleHeaders = { "X-DoctorCRE-Website-Bundle": "1" };
+
+const bundleJson = (body: object, status = 200) =>
+	Response.json(body, { status, headers: bundleHeaders });
+
+export async function portalWebsiteFile(ctx: PortalRouteContext) {
+	const { pathname } = ctx.url;
+	const root = "/website/";
+	const path =
+		pathname.slice(pathname.indexOf(root) + root.length) || "index.html";
+	const type = bundleTypes.get(path.slice(path.lastIndexOf(".")));
+	if (!type || !bundlePath.test(path) || path.includes(".."))
+		return portalNotFound();
+	const website = await releasedWebsite(ctx);
+	const object =
+		website &&
+		(await ctx.env.DEAL_DOCUMENTS?.get(
+			`website-bundles/${website.deal_id}/${path}`,
+		));
+	return object
+		? new Response(object.body, {
+				headers: { ...bundleHeaders, "Content-Type": type },
+			})
+		: portalNotFound();
+}
+
+export async function portalWebsiteStatus(ctx: PortalRouteContext) {
+	return (await releasedWebsite(ctx))
+		? bundleJson({ authenticated: true, csrf_token: ctx.session.csrf })
+		: portalNotFound();
+}
+
+export async function portalWebsiteSelection(ctx: PortalRouteContext) {
+	if (!(await releasedWebsite(ctx))) return portalNotFound();
+	// Site templates differ on which of the two note fields they require.
+	return bundleJson({
+		version: 0,
+		selected_ids: [],
+		notes_by_property: {},
+		property_notes: {},
+		updated_at: null,
+		csrf_token: ctx.session.csrf,
+	});
+}
+
+export const previewSelectionRefused = () =>
+	bundleJson({ error: "preview_read_only" }, 403);
+
+export async function refuseWebsiteSelection(ctx: PortalRouteContext) {
+	return (await releasedWebsite(ctx))
+		? bundleJson(
+				{
+					error: "selection_read_only",
+					message: "Use your portal Shortlist tab to share property feedback.",
+				},
+				403,
+			)
+		: portalNotFound();
+}
+
+export async function portalWebsiteSignOut(ctx: PortalRouteContext) {
+	return (await releasedWebsite(ctx))
+		? new Response(null, { status: 204, headers: bundleHeaders })
+		: portalNotFound();
+}
 
 export async function portalWebsitePhoto({
 	db,

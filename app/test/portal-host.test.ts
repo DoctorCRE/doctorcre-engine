@@ -169,6 +169,8 @@ test("portal binding receives only portal cookies and allowlisted headers", asyn
         origin: portal,
         "x-carr-csrf": "partner-proof",
         "x-portal-csrf": "portal-proof",
+        "x-csrf-token": "site-proof",
+        "x-vital-csrf": "template-proof",
         "cf-connecting-ip": "192.0.2.17",
         "x-forwarded-for": "192.0.2.18",
       },
@@ -184,8 +186,46 @@ test("portal binding receives only portal cookies and allowlisted headers", asyn
     assert.equal(forwarded.headers.get(header), null, header);
   }
   assert.equal(forwarded.headers.get("x-portal-csrf"), "portal-proof");
+  assert.equal(forwarded.headers.get("x-csrf-token"), "site-proof");
+  assert.equal(forwarded.headers.get("x-vital-csrf"), "template-proof");
   assert.equal(forwarded.headers.get("cf-connecting-ip"), "192.0.2.17");
   assert.equal(forwarded.headers.get("origin"), portal);
+});
+
+test("an uploaded site's reads and its two writes reach the portal binding and nothing else does", async () => {
+  const { env, calls } = environment();
+  const id = "00000000-0000-4000-8000-0000000000d1";
+  for (const prefix of ["", "/preview"]) {
+    const site = `${prefix}/deals/${id}/website`;
+    for (const [method, path, forwarded] of [
+      ["GET", "/", true],
+      ["HEAD", "/styles.css", true],
+      ["GET", "/vendor/map.mjs", true],
+      ["GET", "/photos/front.png", true],
+      ["GET", "/auth/status", true],
+      ["GET", "/api/selection", true],
+      ["POST", "/auth/logout", true],
+      ["PUT", "/api/selection", true],
+      ["GET", `/photos/${id}`, false],
+      ["GET", `/photos/${id}?release=wrong`, false],
+      ["POST", "", false],
+      ["POST", "/", false],
+      ["POST", "/api/selection", false],
+      ["POST", "/auth/logout/more", false],
+      ["PUT", "", false],
+      ["PUT", "/auth/logout", false],
+      ["PUT", "/api/selection/more", false],
+      ["DELETE", "/api/selection", false],
+    ] as const) {
+      const response = await handleDoctorcreRequest(request(site + path, { method }), env);
+      const sent = calls.portal.splice(0).map(({ method, url }) => `${method} ${url}`);
+      assert.deepEqual(sent, forwarded ? [`${method} ${portal}${site}${path}`] : [], `${method} ${path}`);
+      assert.equal(response.status, forwarded ? 200 : 404, `${method} ${path}`);
+    }
+  }
+  const outside = await handleDoctorcreRequest(request(`/deals/${id}/messages`, { method: "PUT" }), env);
+  assert.equal(outside.status, 404);
+  assert.deepEqual(calls.portal, []);
 });
 
 test("portal renders the Managed Turnstile form and the script-free, token-free confirm form", async () => {
@@ -345,6 +385,8 @@ test("a stalled service binding or asset read aborts and returns a secured 503",
     ["/sign-in", "GET", 15_000],
     ["/css/portal.css", "GET", 15_000],
     [`/files/${id}`, "GET", 180_000],
+    [`/deals/${id}/website`, "GET", 15_000],
+    [`/deals/${id}/website/documents/plan.pdf`, "GET", 180_000],
     [`/deals/${id}/requests/${id}/upload`, "POST", 180_000],
   ] as const) {
     const pending = handleDoctorcreRequest(request(path, { method }), env);
@@ -522,6 +564,11 @@ test("deal navigation works from the single-deal landing and stays in the select
         const nav = document.querySelector('nav[aria-label="Deal sections"]');
         assert.ok(nav, suffix ?? "landing");
         for (const target of sections) assert.ok(nav.querySelector(`a[href="${base}${target}"]`), target);
+        const newTabs = [...document.querySelectorAll('a[target="_blank"]')];
+        const websiteLinks = [...document.querySelectorAll(`a[href="${base}/website"]`)];
+        assert.deepEqual(newTabs, websiteLinks);
+        assert.equal(websiteLinks.length, suffix ? 1 : 2);
+        for (const link of websiteLinks) assert.equal(link.getAttribute("rel"), "noopener");
         assert.equal(nav.querySelector('[aria-current="page"]')?.getAttribute("href"), base + (suffix ?? ""));
         assert.equal(document.querySelectorAll("h1").length, 1);
         assert.doesNotMatch(document.querySelector("h1")?.textContent ?? "", /isn’t available/);
