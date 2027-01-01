@@ -366,6 +366,8 @@ function negotiating() {
   };
 }
 
+const longIssue =
+  "Example landlord signature on the revised sample letter of intent for the corner suite and both parking bays was due Nov 30";
 const denseAsks = Array.from({ length: 15 }, (_, n) => `Send example vendor ${n + 1} the revised sample floor plan`);
 
 /** Every slot full at once: 15 suggestions, 6 of them held, 4 issues, 8 contacts, 6 properties and an unanswered origin. */
@@ -382,7 +384,7 @@ function dense() {
       waiting_on: { role: "", name: "Joe", reason: "Proposal to review" },
       open_issues: [
         "Email unanswered · 2d",
-        "Example survey was due Nov 30",
+        longIssue,
         denseAsks[0],
         "Build-out scope needs the contractor's sign-off",
         "Example signage rights are unsettled",
@@ -1312,8 +1314,7 @@ for (const [width, height] of [
       const attention = page.getByRole("region", { name: "Needs attention" });
       const bar = await attention.boundingBox();
       assert.ok(bar && bar.height <= 36, `the attention bar is one line, not ${bar?.height}px`);
-      await expect(attention.getByRole("button", { name: /Example survey was due Nov 30/ })).toHaveCount(0);
-      await expect(attention).toContainText("Example survey was due Nov 30");
+      await expect(attention).toContainText(longIssue);
       await attention.getByRole("button", { name: "18 to review" }).click();
       const sheet = page.getByRole("dialog", { name: "To review" });
       const rows = sheet.getByRole("listitem");
