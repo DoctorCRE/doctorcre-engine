@@ -907,6 +907,21 @@ function unansweredEmail({ unanswered_email: mail, correspondence, today }: Comm
   };
 }
 
+/** What waits on the deal: a recent unanswered email in its own callout, and everything else in one list. */
+function standAttention(
+  input: CommandCenterInput,
+  waiting: WaitingView | null,
+  visible: Parameters<typeof dealAttention>[3],
+): Pick<CommandCenter["stand"], "attention" | "hasSuggestions" | "unanswered"> {
+  const issues = (input.deal_summary ?? input.deal.deal_summary)?.open_issues ?? [];
+  const attention = dealAttention(input, waiting, issues, visible);
+  const hasSuggestions = Boolean(input.suggestions?.length);
+  const reply = unansweredEmail(input);
+  return reply && reply.days > REPLY_CALLOUT_DAYS
+    ? { attention: [...attention, oldReply(reply)], hasSuggestions, unanswered: null }
+    : { attention, hasSuggestions, unanswered: reply };
+}
+
 const firstName = (name: string) => nameKey(name).split(/\s+/)[0];
 
 /** A partner never follows up with themself; only a party without an outside role can be the viewer. */
@@ -1027,14 +1042,7 @@ export function dealCommandCenter(input: CommandCenterInput, selectedPhase?: Tra
   const nextSteps = !listed.length && leadShown ? null : listedSteps.map(stepLine);
   const latestNote = touches.find((touch) => touch.kind === "note");
   const { noteFromTouch, ...standing } = stand(input, latestNote, leadShown || listed.length > 0);
-  const brief = input.deal_summary ?? input.deal.deal_summary;
-  const waiting = waitingParty(brief?.waiting_on);
-  const reply = unansweredEmail(input);
-  const recentReply = reply && reply.days <= REPLY_CALLOUT_DAYS;
-  const attention = dealAttention(input, waiting, brief?.open_issues ?? [], {
-    steps: new Set([...playbookSteps, ...listedSteps].map((step) => step.title)),
-    overdueLead: leadShown && active.overdue ? active.title : null,
-  });
+  const waiting = waitingParty((input.deal_summary ?? input.deal.deal_summary)?.waiting_on);
   const pool = noteFromTouch ? touches.filter((touch) => touch !== latestNote) : touches;
   const recent = pool.slice(0, TOUCHPOINTS_SHOWN).map(({ at: _, ...entry }) => entry);
   return {
@@ -1047,9 +1055,10 @@ export function dealCommandCenter(input: CommandCenterInput, selectedPhase?: Tra
     stand: {
       ...standing,
       ...dealInsight(input),
-      attention: reply && !recentReply ? [...attention, oldReply(reply)] : attention,
-      hasSuggestions: Boolean(input.suggestions?.length),
-      unanswered: recentReply ? reply : null,
+      ...standAttention(input, waiting, {
+        steps: new Set([...playbookSteps, ...listedSteps].map((step) => step.title)),
+        overdueLead: leadShown && active.overdue ? active.title : null,
+      }),
       nextSteps,
       vitals: vitals(input),
       dates: criticalDates(plan, input.today, lifecycle),

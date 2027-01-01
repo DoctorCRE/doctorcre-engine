@@ -1324,9 +1324,10 @@ for (const [width, height] of [
       await expect(rows.nth(1)).toContainText("Ball with Joe");
       assert.ok(await sheet.evaluate((node) => node.getBoundingClientRect().bottom <= innerHeight));
       await page.screenshot({ path: `${shots}/dense-sheet-${width}-${theme}.png` });
-      await sheet.getByRole("button", { name: new RegExp(`${denseAsks[8]}$`) }).click();
+      const chosen = "Send example vendor 9 the revised sample floor plan";
+      await sheet.getByRole("button", { name: chosen, exact: true }).click();
       await expect(sheet).toBeHidden();
-      await expect(page.getByRole("heading", { name: denseAsks[8], exact: true })).toBeFocused();
+      await expect(page.getByRole("heading", { name: chosen, exact: true })).toBeFocused();
       assert.deepEqual(errors, []);
     });
 
