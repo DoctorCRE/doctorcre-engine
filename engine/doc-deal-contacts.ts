@@ -198,7 +198,7 @@ async function addContact(
 			rows: [line],
 		} = await sql<{ free: boolean }>`
 			select pg_input_is_valid(${phone.number}, 'phone_number')
-				and not exists (select from party_phone where number = ${phone.number}) as free
+				and not exists (select from party_phone where number = ${phone.number} limit 1) as free
 		`.execute(tx);
 		if (line?.free) await addPhone(tx, party_id, phone);
 	}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { after, before, test } from "node:test";
+import { after, before, beforeEach, test } from "node:test";
 import { readOntologyCatalog } from "../scripts/ontology-catalog.ts";
 import type { HandledDealContact } from "../shared/doc-handled.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
@@ -224,127 +224,117 @@ async function forgetBroker() {
 		delete from party_phone where party_id in (select id from gone);
 		delete from party where id in (select id from gone);`);
 }
-const fresh = (name: string, run: () => Promise<void>) =>
-	test(name, async () => {
-		await forgetBroker();
-		await run();
-	});
+beforeEach(forgetBroker);
 
-fresh(
-	"a filed email that proves an unknown listing agent creates, links and explains the contact",
-	async () => {
-		const filed = await file();
-		const claimed = await claim(filed);
-		assert.deepEqual(claimed.context.deal_contact_review, {
-			source_activity_id: filed.mail,
-			roles: ["attorney", "client_contact", "listing_agent"],
-			candidates: [{ email: broker, name: "Jane Roe" }],
-		});
-		assert.partialDeepStrictEqual(await finish(claimed, [contactFrom(filed)]), {
-			state: "nothing_to_do",
-			dropped: [],
-		});
-		assert.deepEqual(await linksOn(filed.deal), [
-			{
-				name: "Jane Roe",
-				role: "listing_agent",
-				changed_by_job: "doc_work",
-				changed_for_user_id: null,
-			},
-		]);
-		const { rows } = await db.query(
-			`select e.label, e.is_primary, ph.number, pc.title, c.name as company,
+test("a filed email that proves an unknown listing agent creates, links and explains the contact", async () => {
+	const filed = await file();
+	const claimed = await claim(filed);
+	assert.deepEqual(claimed.context.deal_contact_review, {
+		source_activity_id: filed.mail,
+		roles: ["attorney", "client_contact", "listing_agent"],
+		candidates: [{ email: broker, name: "Jane Roe" }],
+	});
+	assert.partialDeepStrictEqual(await finish(claimed, [contactFrom(filed)]), {
+		state: "nothing_to_do",
+		dropped: [],
+	});
+	assert.deepEqual(await linksOn(filed.deal), [
+		{
+			name: "Jane Roe",
+			role: "listing_agent",
+			changed_by_job: "doc_work",
+			changed_for_user_id: null,
+		},
+	]);
+	const { rows } = await db.query(
+		`select e.label, e.is_primary, ph.number, pc.title, c.name as company,
 			exists (select from party_role where party_id = e.party_id) as has_role
 		from party_email e join party_phone ph using (party_id) join party_company pc on pc.person_id = e.party_id
 		join party c on c.id = pc.company_id where e.address = $1`,
-			[broker],
-		);
-		assert.deepEqual(rows, [
-			{
-				label: "work",
-				is_primary: true,
-				number: "+12025550143",
-				title: "Senior Vice President",
-				company: "Example Realty",
-				has_role: false,
-			},
-		]);
-		assert.partialDeepStrictEqual(await feed(filed.deal), {
-			subject: "Created and linked Jane Roe as listing agent",
-			contact_name: "Jane Roe",
-			role: "listing_agent",
-			created: true,
-			evidence_summary: says,
-			remains: [],
-			source: {
-				activity_id: filed.mail,
-				href: `/doc-chats?email=${filed.mail}`,
-			},
-			state: "applied",
-		});
-		assert.equal(await feed(filed.deal, { user: "blair" }), undefined);
-		// App tabs before #4449 cannot key the row.
-		assert.equal(await feed(filed.deal, { user: "alex" }, ""), undefined);
-		assert.equal(
-			(
-				await save(
-					{ user: "alex" },
-					"doc/handled?view=updates&deal_contacts=yes",
-					{},
-					"GET",
-				)
-			)[0],
-			400,
-		);
-	},
-);
+		[broker],
+	);
+	assert.deepEqual(rows, [
+		{
+			label: "work",
+			is_primary: true,
+			number: "+12025550143",
+			title: "Senior Vice President",
+			company: "Example Realty",
+			has_role: false,
+		},
+	]);
+	assert.partialDeepStrictEqual(await feed(filed.deal), {
+		subject: "Created and linked Jane Roe as listing agent",
+		contact_name: "Jane Roe",
+		role: "listing_agent",
+		created: true,
+		evidence_summary: says,
+		remains: [],
+		source: {
+			activity_id: filed.mail,
+			href: `/doc-chats?email=${filed.mail}`,
+		},
+		state: "applied",
+	});
+	assert.equal(await feed(filed.deal, { user: "blair" }), undefined);
+	// App tabs before #4449 cannot key the row.
+	assert.equal(await feed(filed.deal, { user: "alex" }, ""), undefined);
+	assert.equal(
+		(
+			await save(
+				{ user: "alex" },
+				"doc/handled?view=updates&deal_contacts=yes",
+				{},
+				"GET",
+			)
+		)[0],
+		400,
+	);
+});
 
-fresh(
-	"the one exact holder of the address is linked and left as they were",
-	async () => {
-		const known = randomUUID();
-		await asOldSystem(`insert into party (id, kind, name) values ('${known}', 'person', 'Dr. Jane A. Roe');
+test("the one exact holder of the address is linked and left as they were", async () => {
+	const known = randomUUID();
+	await asOldSystem(`insert into party (id, kind, name) values ('${known}', 'person', 'Dr. Jane A. Roe');
 		insert into party_email (party_id, address, label, is_primary) values ('${known}', '${broker}', 'work', true)`);
-		const filed = await file();
-		assert.deepEqual((await handle(filed)).dropped, []);
-		assert.deepEqual(await holderOf(), [known]);
-		assert.equal(await count(`party_phone where party_id = '${known}'`), 0);
-		assert.equal(await count("party where name = 'Example Realty'"), 0);
-		assert.partialDeepStrictEqual(await feed(filed.deal), {
-			subject: "Linked existing contact Dr. Jane A. Roe as listing agent",
-			created: false,
-		});
+	const filed = await file();
+	assert.deepEqual((await handle(filed)).dropped, []);
+	assert.deepEqual(await holderOf(), [known]);
+	assert.equal(await count(`party_phone where party_id = '${known}'`), 0);
+	assert.equal(await count("party where name = 'Example Realty'"), 0);
+	assert.partialDeepStrictEqual(await feed(filed.deal), {
+		subject: "Linked existing contact Dr. Jane A. Roe as listing agent",
+		created: false,
+	});
 
-		// Already on the deal in that role: nothing more to do, and no longer a candidate.
-		const again = await file({ deal: filed.deal });
-		const claimed = await claim(again);
-		assert.equal(claimed.context.deal_contact_review, undefined);
-		assert.deepEqual((await finish(claimed, [contactFrom(again)])).dropped, []);
-		assert.equal(await receiptsOn(filed.deal), 1);
-		const asAttorney = await file({
-			deal: filed.deal,
-			body: `I am the attorney for the seller.\n\n${signature}`,
-		});
-		assert.partialDeepStrictEqual(
-			await handle(asAttorney, {
-				role: "attorney",
-				role_evidence: {
-					activity_id: asAttorney.mail,
-					quote: "I am the attorney for the seller.",
-				},
-			}),
-			refused,
-		);
+	// Already on the deal in that role: nothing more to do, and no longer a candidate.
+	const again = await file({ deal: filed.deal });
+	const claimed = await claim(again);
+	assert.equal(claimed.context.deal_contact_review, undefined);
+	assert.deepEqual((await finish(claimed, [contactFrom(again)])).dropped, []);
+	assert.equal(await receiptsOn(filed.deal), 1);
+	const asAttorney = await file({
+		deal: filed.deal,
+		body: `I am the attorney for the seller.\n\n${signature}`,
+	});
+	assert.partialDeepStrictEqual(
+		await handle(asAttorney, {
+			role: "attorney",
+			role_evidence: {
+				activity_id: asAttorney.mail,
+				quote: "I am the attorney for the seller.",
+			},
+		}),
+		refused,
+	);
 
-		assert.equal((await undo(filed.deal))[0], 200);
-		assert.deepEqual(await linksOn(filed.deal), []);
-		assert.deepEqual(await holderOf(), [known]);
-		assert.partialDeepStrictEqual(await feed(filed.deal), {
-			state: "undone",
-			remains: ["Dr. Jane A. Roe"],
-		});
-	},
-);
+	assert.equal((await undo(filed.deal))[0], 200);
+	assert.deepEqual(await linksOn(filed.deal), []);
+	assert.deepEqual(await holderOf(), [known]);
+	assert.partialDeepStrictEqual(await feed(filed.deal), {
+		state: "undone",
+		remains: ["Dr. Jane A. Roe"],
+	});
+});
 
 for (const [why, mail, fields] of [
 	[
@@ -391,7 +381,7 @@ for (const [why, mail, fields] of [
 		{},
 	],
 ] as const)
-	fresh(`${why} is left for review`, async () => {
+	test(`${why} is left for review`, async () => {
 		const filed = await file({
 			...mail,
 			to: "to" in mail ? [...mail.to] : ["alex@firm.example"],
@@ -435,7 +425,7 @@ for (const [why, records] of [
 		[["person", "Ms. Jane B. Roe", "other@brokerage.example"]],
 	],
 ] as const)
-	fresh(`nothing is linked or added when ${why}`, async () => {
+	test(`nothing is linked or added when ${why}`, async () => {
 		for (const [kind, name, address] of records) {
 			const id = randomUUID();
 			await asOldSystem(`insert into party (id, kind, name) values ('${id}', '${kind}', '${name}');
@@ -469,41 +459,38 @@ test("the action takes no deal or stored contact chosen by the model", async () 
 	);
 });
 
-fresh(
-	"a partner's own email links its recipient, and never a copied one",
-	async () => {
-		const body = `Jane Roe,\n\nYou are the listing agent for the property, so our offer is attached.\n\nAlex`;
-		const quote =
-			"You are the listing agent for the property, so our offer is attached.";
-		const sent = {
-			sender: "alex@firm.example",
-			sender_name: "Alex Example",
-			body,
-		};
-		const named = "Jane Roe is the listing agent for the property.";
-		const copied = await file({
-			...sent,
-			body: `${named}\n\nJane Roe ${broker} is copied.`,
-			to: ["someone@client.example"],
-			cc: [broker],
-		});
-		const proof = ({ mail }: Filed, quote: string) => ({
-			role_evidence: { activity_id: mail, quote },
-		});
-		assert.partialDeepStrictEqual(
-			await handle(copied, proof(copied, named)),
-			refused,
-		);
-		const filed = await file({ ...sent, to: [broker] });
-		assert.deepEqual((await handle(filed, proof(filed, quote))).dropped, []);
-		// A phone or workplace comes only from the person's own words.
-		const [id] = await holderOf();
-		assert.equal(await count(`party_phone where party_id = '${id}'`), 0);
-		assert.equal(await count(`party_company where person_id = '${id}'`), 0);
-	},
-);
+test("a partner's own email links its recipient, and never a copied one", async () => {
+	const body = `Jane Roe,\n\nYou are the listing agent for the property, so our offer is attached.\n\nAlex`;
+	const quote =
+		"You are the listing agent for the property, so our offer is attached.";
+	const sent = {
+		sender: "alex@firm.example",
+		sender_name: "Alex Example",
+		body,
+	};
+	const named = "Jane Roe is the listing agent for the property.";
+	const copied = await file({
+		...sent,
+		body: `${named}\n\nJane Roe ${broker} is copied.`,
+		to: ["someone@client.example"],
+		cc: [broker],
+	});
+	const proof = ({ mail }: Filed, quote: string) => ({
+		role_evidence: { activity_id: mail, quote },
+	});
+	assert.partialDeepStrictEqual(
+		await handle(copied, proof(copied, named)),
+		refused,
+	);
+	const filed = await file({ ...sent, to: [broker] });
+	assert.deepEqual((await handle(filed, proof(filed, quote))).dropped, []);
+	// A phone or workplace comes only from the person's own words.
+	const [id] = await holderOf();
+	assert.equal(await count(`party_phone where party_id = '${id}'`), 0);
+	assert.equal(await count(`party_company where person_id = '${id}'`), 0);
+});
 
-fresh("a claim whose filing changed adds nobody", async () => {
+test("a claim whose filing changed adds nobody", async () => {
 	const filed = await file();
 	const claimed = await claim(filed);
 	const moved = await addDeal();
@@ -519,64 +506,58 @@ fresh("a claim whose filing changed adds nobody", async () => {
 	assert.deepEqual(await holderOf(), []);
 });
 
-fresh(
-	"a filing that is being moved is settled before anyone is added",
-	async () => {
-		const filed = await file();
-		const claimed = await claim(filed);
-		const moved = await addDeal();
-		let settled = false;
-		let result: ReturnType<typeof finish> | undefined;
-		await saveAs(`engine.user_id = '${alex}'`, async () => {
-			await db.query(`select pg_advisory_xact_lock(hashtextextended('email ' || message_id, 0)) from email where activity_id = '${filed.mail}';
+test("a filing that is being moved is settled before anyone is added", async () => {
+	const filed = await file();
+	const claimed = await claim(filed);
+	const moved = await addDeal();
+	let settled = false;
+	let result: ReturnType<typeof finish> | undefined;
+	await saveAs(`engine.user_id = '${alex}'`, async () => {
+		await db.query(`select pg_advisory_xact_lock(hashtextextended('email ' || message_id, 0)) from email where activity_id = '${filed.mail}';
 			insert into activity_about (activity_id, deal_id) values ('${filed.mail}', '${moved}');
 			delete from activity_about where activity_id = '${filed.mail}' and deal_id = '${filed.deal}'`);
-			result = finish(claimed, [contactFrom(filed)]).finally(() => {
-				settled = true;
-			});
-			const waiting = async () =>
-				(
-					await db.query(
-						"select from pg_locks where locktype = 'advisory' and not granted and database = (select oid from pg_database where datname = current_database())",
-					)
-				).rowCount;
-			while (!settled && !(await waiting())) {}
+		result = finish(claimed, [contactFrom(filed)]).finally(() => {
+			settled = true;
 		});
-		assert.partialDeepStrictEqual(await result, refused);
-		assert.deepEqual(await holderOf(), []);
-	},
-);
+		const waiting = async () =>
+			(
+				await db.query(
+					"select from pg_locks where locktype = 'advisory' and not granted and database = (select oid from pg_database where datname = current_database())",
+				)
+			).rowCount;
+		while (!settled && !(await waiting())) {}
+	});
+	assert.partialDeepStrictEqual(await result, refused);
+	assert.deepEqual(await holderOf(), []);
+});
 
 for (const shared of [true, false])
-	fresh(
-		`two workers on ${shared ? "the same email" : "two emails from one person"} leave one contact, one link and one receipt`,
-		async () => {
-			const both = {
-				to: ["alex@firm.example", "blair@firm.example"],
-				owners: [alex, blair],
-			};
-			const first = await file(both);
-			const second = shared ? first : await file({ ...both, deal: first.deal });
-			const claims = [
-				await claim(first, alex),
-				await claim(second, blair),
-			] as const;
-			const results = await Promise.all([
-				finish(claims[0], [contactFrom(first)], alex),
-				finish(claims[1], [contactFrom(second)], blair),
-			]);
-			assert.deepEqual(
-				results.map(({ dropped }) => dropped),
-				[[], []],
-			);
-			assert.equal((await holderOf()).length, 1);
-			assert.equal((await linksOn(first.deal)).length, 1);
-			assert.equal(await receiptsOn(first.deal), 1);
-			assert.equal(await count("party where name = 'Example Realty'"), 1);
-		},
-	);
+	test(`two workers on ${shared ? "the same email" : "two emails from one person"} leave one contact, one link and one receipt`, async () => {
+		const both = {
+			to: ["alex@firm.example", "blair@firm.example"],
+			owners: [alex, blair],
+		};
+		const first = await file(both);
+		const second = shared ? first : await file({ ...both, deal: first.deal });
+		const claims = [
+			await claim(first, alex),
+			await claim(second, blair),
+		] as const;
+		const results = await Promise.all([
+			finish(claims[0], [contactFrom(first)], alex),
+			finish(claims[1], [contactFrom(second)], blair),
+		]);
+		assert.deepEqual(
+			results.map(({ dropped }) => dropped),
+			[[], []],
+		);
+		assert.equal((await holderOf()).length, 1);
+		assert.equal((await linksOn(first.deal)).length, 1);
+		assert.equal(await receiptsOn(first.deal), 1);
+		assert.equal(await count("party where name = 'Example Realty'"), 1);
+	});
 
-fresh("a failed link leaves no half-made contact behind", async () => {
+test("a failed link leaves no half-made contact behind", async () => {
 	const filed = await file();
 	const claimed = await claim(filed);
 	await db.query(
@@ -594,93 +575,87 @@ fresh("a failed link leaves no half-made contact behind", async () => {
 	assert.equal(await count("party where name = 'Example Realty'"), 0);
 });
 
-fresh(
-	"one firm by that name is reused, several are left alone, and a known phone is not copied",
-	async () => {
-		const [firm, taken] = [randomUUID(), randomUUID()];
-		await asOldSystem(`insert into party (id, kind, name) values ('${firm}', 'company', 'Example Realty, LLC'), ('${taken}', 'person', 'Sam Poe');
+test("one firm by that name is reused, several are left alone, and a known phone is not copied", async () => {
+	const [firm, taken] = [randomUUID(), randomUUID()];
+	await asOldSystem(`insert into party (id, kind, name) values ('${firm}', 'company', 'Example Realty, LLC'), ('${taken}', 'person', 'Sam Poe');
 		insert into party_phone (party_id, number, label) values ('${taken}', '+12025550143', 'work')`);
-		const filed = await file();
-		assert.deepEqual((await handle(filed)).dropped, []);
-		const [id] = await holderOf();
-		assert.equal(
-			await count(
-				`party_company where person_id = '${id}' and company_id = '${firm}'`,
-			),
-			1,
-		);
-		assert.equal(await count(`party_phone where party_id = '${id}'`), 0);
-		assert.equal((await undo(filed.deal))[0], 200);
-		assert.deepEqual(await holderOf(), []);
-		assert.equal(await count(`party where id = '${firm}'`), 1);
-		assert.deepEqual((await feed(filed.deal))?.remains, []);
+	const filed = await file();
+	assert.deepEqual((await handle(filed)).dropped, []);
+	const [id] = await holderOf();
+	assert.equal(
+		await count(
+			`party_company where person_id = '${id}' and company_id = '${firm}'`,
+		),
+		1,
+	);
+	assert.equal(await count(`party_phone where party_id = '${id}'`), 0);
+	assert.equal((await undo(filed.deal))[0], 200);
+	assert.deepEqual(await holderOf(), []);
+	assert.equal(await count(`party where id = '${firm}'`), 1);
+	assert.deepEqual((await feed(filed.deal))?.remains, []);
 
-		await asOldSystem(
-			"insert into party (kind, name) values ('company', 'Example Realty')",
-		);
-		const next = await file();
-		assert.deepEqual((await handle(next)).dropped, []);
-		assert.equal(
-			await count(`party_company where person_id = '${(await holderOf())[0]}'`),
-			0,
-		);
-	},
-);
+	await asOldSystem(
+		"insert into party (kind, name) values ('company', 'Example Realty')",
+	);
+	const next = await file();
+	assert.deepEqual((await handle(next)).dropped, []);
+	assert.equal(
+		await count(`party_company where person_id = '${(await holderOf())[0]}'`),
+		0,
+	);
+});
 
-fresh(
-	"Undo removes only what Doc added, once, and Doc does not add it again",
-	async () => {
-		const filed = await file();
-		await handle(filed);
-		const item = await feed(filed.deal);
-		assert.equal(
-			(await undo(filed.deal, randomUUID(), { user: "blair" }))[0],
-			404,
-		);
-		const key = randomUUID();
-		const done = [200, { effect: item?.effect, state: "undone" }];
-		for (const response of await Promise.all([
-			undo(filed.deal, key),
-			undo(filed.deal),
-		]))
-			assert.deepEqual(response, done);
-		assert.deepEqual(await undo(filed.deal, key), [
-			200,
-			{ effect: item?.effect, state: "undone", replayed: true },
-		]);
-		assert.deepEqual(await linksOn(filed.deal), []);
-		assert.deepEqual(await holderOf(), []);
-		assert.equal(
-			await count("party where name in ('Jane Roe', 'Example Realty')"),
-			0,
-		);
-		assert.partialDeepStrictEqual(await feed(filed.deal), {
-			state: "undone",
-			remains: [],
-		});
-		assert.equal(
-			await count(
-				`doc_preference_signal where source_action_id = 'undo_deal_contact/${item?.effect.id}'`,
-			),
-			1,
-		);
-		// The filing keeps its own Undo.
-		assert.equal(
-			await count(
-				`activity_about where activity_id = '${filed.mail}' and deal_id = '${filed.deal}'`,
-			),
-			1,
-		);
+test("Undo removes only what Doc added, once, and Doc does not add it again", async () => {
+	const filed = await file();
+	await handle(filed);
+	const item = await feed(filed.deal);
+	assert.equal(
+		(await undo(filed.deal, randomUUID(), { user: "blair" }))[0],
+		404,
+	);
+	const key = randomUUID();
+	const done = [200, { effect: item?.effect, state: "undone" }];
+	for (const response of await Promise.all([
+		undo(filed.deal, key),
+		undo(filed.deal),
+	]))
+		assert.deepEqual(response, done);
+	assert.deepEqual(await undo(filed.deal, key), [
+		200,
+		{ effect: item?.effect, state: "undone", replayed: true },
+	]);
+	assert.deepEqual(await linksOn(filed.deal), []);
+	assert.deepEqual(await holderOf(), []);
+	assert.equal(
+		await count("party where name in ('Jane Roe', 'Example Realty')"),
+		0,
+	);
+	assert.partialDeepStrictEqual(await feed(filed.deal), {
+		state: "undone",
+		remains: [],
+	});
+	assert.equal(
+		await count(
+			`doc_preference_signal where source_action_id = 'undo_deal_contact/${item?.effect.id}'`,
+		),
+		1,
+	);
+	// The filing keeps its own Undo.
+	assert.equal(
+		await count(
+			`activity_about where activity_id = '${filed.mail}' and deal_id = '${filed.deal}'`,
+		),
+		1,
+	);
 
-		assert.partialDeepStrictEqual(
-			await handle(await file({ deal: filed.deal })),
-			refused,
-		);
-		assert.deepEqual(await holderOf(), []);
-		const elsewhere = await file();
-		assert.deepEqual((await handle(elsewhere)).dropped, []);
-	},
-);
+	assert.partialDeepStrictEqual(
+		await handle(await file({ deal: filed.deal })),
+		refused,
+	);
+	assert.deepEqual(await holderOf(), []);
+	const elsewhere = await file();
+	assert.deepEqual((await handle(elsewhere)).dropped, []);
+});
 
 for (const [why, change, remains] of [
 	[
@@ -712,7 +687,7 @@ for (const [why, change, remains] of [
 		["Jane Roe", "Example Realty"],
 	],
 ] as const)
-	fresh(`Undo keeps a contact a partner has ${why} and says so`, async () => {
+	test(`Undo keeps a contact a partner has ${why} and says so`, async () => {
 		const filed = await file();
 		await handle(filed);
 		const [id] = await holderOf();
@@ -727,75 +702,67 @@ for (const [why, change, remains] of [
 		});
 	});
 
-fresh(
-	"Undo keeps a contact on another deal and a firm with other people",
-	async () => {
-		const filed = await file();
-		await handle(filed);
-		const [id] = await holderOf();
-		const second = await addDeal();
-		await asPartner(
-			`insert into deal_party (deal_id, party_id, role) values ('${second}', '${id}', 'attorney')`,
-		);
-		assert.equal((await undo(filed.deal))[0], 200);
-		assert.deepEqual(await holderOf(), [id]);
-		assert.equal((await linksOn(second)).length, 1);
+test("Undo keeps a contact on another deal and a firm with other people", async () => {
+	const filed = await file();
+	await handle(filed);
+	const [id] = await holderOf();
+	const second = await addDeal();
+	await asPartner(
+		`insert into deal_party (deal_id, party_id, role) values ('${second}', '${id}', 'attorney')`,
+	);
+	assert.equal((await undo(filed.deal))[0], 200);
+	assert.deepEqual(await holderOf(), [id]);
+	assert.equal((await linksOn(second)).length, 1);
 
-		await forgetBroker();
-		const next = await file();
-		await handle(next);
-		await asPartner(`with sam as (insert into party (kind, name) values ('person', 'Sam Poe') returning id)
+	await forgetBroker();
+	const next = await file();
+	await handle(next);
+	await asPartner(`with sam as (insert into party (kind, name) values ('person', 'Sam Poe') returning id)
 		insert into party_company (person_id, company_id) select sam.id, firm.id from sam, party firm where firm.name = 'Example Realty'`);
-		assert.equal((await undo(next.deal))[0], 200);
-		assert.deepEqual(await holderOf(), []);
-		assert.deepEqual((await feed(next.deal))?.remains, ["Example Realty"]);
-	},
-);
+	assert.equal((await undo(next.deal))[0], 200);
+	assert.deepEqual(await holderOf(), []);
+	assert.deepEqual((await feed(next.deal))?.remains, ["Example Realty"]);
+});
 
-fresh(
-	"Undo refuses a link a partner recreated or a record depends on",
-	async () => {
-		const filed = await file();
-		await handle(filed);
-		const [id] = await holderOf();
-		await asPartner(`delete from deal_party where deal_id = '${filed.deal}';
+test("Undo refuses a link a partner recreated or a record depends on", async () => {
+	const filed = await file();
+	await handle(filed);
+	const [id] = await holderOf();
+	await asPartner(`delete from deal_party where deal_id = '${filed.deal}';
 		insert into deal_party (deal_id, party_id, role) values ('${filed.deal}', '${id}', 'listing_agent')`);
-		assert.partialDeepStrictEqual(await feed(filed.deal), { state: "changed" });
-		assert.partialDeepStrictEqual(await undo(filed.deal), [
-			409,
-			{ error: "version_conflict" },
-		]);
-		assert.equal((await linksOn(filed.deal)).length, 1);
+	assert.partialDeepStrictEqual(await feed(filed.deal), { state: "changed" });
+	assert.partialDeepStrictEqual(await undo(filed.deal), [
+		409,
+		{ error: "version_conflict" },
+	]);
+	assert.equal((await linksOn(filed.deal)).length, 1);
 
-		await forgetBroker();
-		const body = `I am the attorney for the seller.\n\n${signature}`;
-		const legal = await file({ body });
-		await handle(legal, {
-			role: "attorney",
-			role_evidence: {
-				activity_id: legal.mail,
-				quote: "I am the attorney for the seller.",
-			},
-		});
-		const [attorney] = await holderOf();
-		// Its own rule would empty the provider when the link goes, which would lose the client's answer.
-		await asPartner(`insert into deal_service_answer (deal_id, service, client_party_id, answer, provider_party_id, answered_on)
+	await forgetBroker();
+	const body = `I am the attorney for the seller.\n\n${signature}`;
+	const legal = await file({ body });
+	await handle(legal, {
+		role: "attorney",
+		role_evidence: {
+			activity_id: legal.mail,
+			quote: "I am the attorney for the seller.",
+		},
+	});
+	const [attorney] = await holderOf();
+	// Its own rule would empty the provider when the link goes, which would lose the client's answer.
+	await asPartner(`insert into deal_service_answer (deal_id, service, client_party_id, answer, provider_party_id, answered_on)
 		values ('${legal.deal}', 'attorney', '${blair}', 'has_own', '${attorney}', current_date)`);
-		assert.partialDeepStrictEqual(await undo(legal.deal), [
-			409,
-			{ error: "version_conflict" },
-		]);
-		assert.equal((await linksOn(legal.deal)).length, 1);
-		assert.equal(
-			await count(
-				`deal_service_answer where provider_party_id = '${attorney}'`,
-			),
-			1,
-		);
-	},
-);
+	assert.partialDeepStrictEqual(await undo(legal.deal), [
+		409,
+		{ error: "version_conflict" },
+	]);
+	assert.equal((await linksOn(legal.deal)).length, 1);
+	assert.equal(
+		await count(`deal_service_answer where provider_party_id = '${attorney}'`),
+		1,
+	);
+});
 
-fresh("a contact a partner took off the deal is not put back", async () => {
+test("a contact a partner took off the deal is not put back", async () => {
 	const filed = await file();
 	await handle(filed);
 	await asPartner(`delete from deal_party where deal_id = '${filed.deal}'`);
@@ -806,30 +773,27 @@ fresh("a contact a partner took off the deal is not put back", async () => {
 	assert.deepEqual(await linksOn(filed.deal), []);
 });
 
-fresh(
-	"only unattended Doc work writes a receipt, and only its owner undoes it",
-	async () => {
-		const filed = await file();
-		await handle(filed);
-		const item = await feed(filed.deal);
-		await assert.rejects(
-			docLinkOwnerTransaction(writerUrl, alex, (tx) =>
-				tx
-					.insertInto("doc_handled_deal_contact")
-					.columns(["deal_id"])
-					.expression((eb) =>
-						eb.selectFrom("deal").select("id").where("id", "=", filed.deal),
-					)
-					.execute(),
-			),
-			{ code: "42501" },
-		);
-		await assert.rejects(
-			db.query(`select undo_doc_handled_deal_contact('${item?.effect.id}')`),
-			{ code: "42501" },
-		);
-	},
-);
+test("only unattended Doc work writes a receipt, and only its owner undoes it", async () => {
+	const filed = await file();
+	await handle(filed);
+	const item = await feed(filed.deal);
+	await assert.rejects(
+		docLinkOwnerTransaction(writerUrl, alex, (tx) =>
+			tx
+				.insertInto("doc_handled_deal_contact")
+				.columns(["deal_id"])
+				.expression((eb) =>
+					eb.selectFrom("deal").select("id").where("id", "=", filed.deal),
+				)
+				.execute(),
+		),
+		{ code: "42501" },
+	);
+	await assert.rejects(
+		db.query(`select undo_doc_handled_deal_contact('${item?.effect.id}')`),
+		{ code: "42501" },
+	);
+});
 
 test("add-doc-acts-deal-contacts.sql replays cleanly twice with zero drift vs schema/next.sql", async (t) => {
 	const legacy = copyTest();

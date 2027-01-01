@@ -144,6 +144,7 @@
     "test/home-columns.browser.ts": 236659,
     "test/home-day-ribbon.browser.ts": 52757,
     "test/home-desk-memo.browser.ts": 69469,
+    "test/home-doc-handled-deal-contact.browser.ts": 9000,
     "test/home-doc-handled-deal-fact.browser.ts": 9574,
     "test/home-doc-work.browser.ts": 105098,
     "test/home-draft-steering.browser.ts": 116962,
