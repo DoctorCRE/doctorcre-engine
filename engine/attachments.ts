@@ -14,6 +14,7 @@ import type {
 import { checkFields, optionalWaitUntil, Refusal, refuse } from "./answer.ts";
 import {
 	acceptedAttachmentDeal,
+	attachmentKind,
 	mailDocumentKind,
 	objectDiscrepancy,
 } from "./attachment-filing.ts";
@@ -586,6 +587,7 @@ async function tieAttachment(
 
 // Changed bytes for a filed document's lineage become its next version instead of a second version 1.
 async function revisionOf(tx: Transaction<DB>, file: StoredFile & DealVersion) {
+	if (attachmentKind(file.name) === "other") return;
 	await lockFilingKey(tx, `${file.deal_id}/${file.kind}`);
 	const current = await tx
 		.selectFrom("document as doc")

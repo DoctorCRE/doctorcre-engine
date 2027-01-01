@@ -1,6 +1,6 @@
 import { documentKindFromName } from "../shared/document-intake.ts";
 
-function attachmentKind(value: string) {
+export function attachmentKind(value: string) {
 	const text = value.toLowerCase().replace(/[^a-z0-9]+/g, " ");
 	if (/\b(?:representation|rep) agreement\b/.test(text))
 		return /\b(?:signed|executed)\b/.test(text) &&

@@ -758,6 +758,16 @@ test("numbers before a street stay out of the filing address", () => {
 			subject,
 		);
 	}
+	const sites = rankFilingChoices({
+		...franchise,
+		deals: [],
+		text: "",
+		subject: "2026-11-20_999-Oak-Ridge-Ln_LOI.pdf",
+	});
+	assert.deepEqual(
+		sites.map((c) => c.name),
+		["999 Oak Ridge Ln"],
+	);
 });
 
 test("a common word or a title before a dash cannot file unrelated mail", () => {

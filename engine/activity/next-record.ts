@@ -627,7 +627,6 @@ export async function recordEmail(
 			(!selfNote &&
 				!facts?.internal &&
 				!rankedDeals.length &&
-				!newSite &&
 				!(await partnerConversation(tx, email.conversation_id)))
 		)
 			throw new UnfiledEmail(unmatched, link);
