@@ -149,7 +149,8 @@ const settle = async () => {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
 };
 
-test("email card shows its subject, absolute Chicago date and waiting age", async () => {
+test("email card shows its subject, absolute Chicago date and waiting age", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-10-03T12:00:00Z") });
   const row = proposal();
   row.source.sender = "Dana Demo";
   row.source.occurred_at = "2026-10-01T12:00:00Z";
@@ -158,7 +159,7 @@ test("email card shows its subject, absolute Chicago date and waiting age", asyn
   assert.match(container.textContent, /Demo follow-up/);
   assert.match(container.textContent, /Dana Demo/);
   assert.match(container.textContent, /Oct 1, 7:00 AM/);
-  assert.match(container.textContent, /days? waiting/);
+  assert.match(container.textContent, /\b2 days waiting/);
 });
 
 test("Home lists pending email evidence and proposed owner/date with sender metadata", async () => {

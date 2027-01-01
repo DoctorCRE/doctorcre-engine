@@ -22,7 +22,8 @@ const {
   renderEvidence,
 } = correspondenceExports;
 
-test("latest email threads keep email classification and message times in newest-first order", async () => {
+test("latest email threads keep email classification and message times in newest-first order", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-03T12:00:00Z") });
   const view = await loadEvidence({
     email_threads: [
       { subject: "Older email", latest_message_at: "2026-12-01T12:00:00Z" },
