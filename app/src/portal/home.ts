@@ -114,6 +114,9 @@ function sectionPath(viewer: PortalViewer, deal: string, section: Section) {
   return esc(portalPath(viewer, `/deals/${deal}${section === "home" ? "" : `/${section}`}`));
 }
 
+/** A client's own site has no portal header to come back through, so it opens beside the portal. */
+const sectionTarget = (section: Section) => (section === "website" ? ' target="_blank" rel="noopener"' : "");
+
 /** PV-4. Shown at the top of every portal screen while a partner views as a client. */
 function previewBanner(viewer: PortalViewer, deal: string) {
   if (!viewer.preview) return "";
@@ -147,7 +150,7 @@ export function portalNavigation(viewer: PortalViewer, deal = "", active = "home
     .map((key) => {
       const compact = compactLabels[key];
       const label = sectionLabels[key];
-      return `<a href="${sectionPath(viewer, deal, key)}"${key === active ? ' aria-current="page"' : ""}>
+      return `<a href="${sectionPath(viewer, deal, key)}"${sectionTarget(key)}${key === active ? ' aria-current="page"' : ""}>
         ${icon(key)}${compact ? `<span class="wide">${label}</span><span class="compact">${compact}</span>` : label}
       </a>`;
     })
@@ -184,7 +187,7 @@ function dealLinks(viewer: PortalViewer, id: string, page: Fields) {
   const next = dayLabel(stats.next_tour);
   const unread = count(page.unread);
   function link(key: Section, detail: string, badge = "") {
-    return `<li><a href="${sectionPath(viewer, id, key)}">
+    return `<li><a href="${sectionPath(viewer, id, key)}"${sectionTarget(key)}>
       <span class="section-symbol">${icon(key)}</span>
       <span class="section-name">${sectionLabels[key]}${detail ? `<small>${esc(detail)}</small>` : ""}</span>
       ${badge ? `<span class="portal-badge">${badge}</span>` : ""}${icon("next")}

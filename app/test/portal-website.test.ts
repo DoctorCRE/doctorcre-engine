@@ -198,3 +198,81 @@ test("a released shortlist compares options and links feedback in the correct po
     /example internal ranking|example raw comp|example private note|example contact comment/i,
   );
 });
+
+test("an uploaded client site reaches the browser verbatim under its own headers", async () => {
+  const origin = "https://client.example.test";
+  const files: Record<string, [body: string, type: string]> = {
+    "": ["<!doctype html><title>Example site</title><h1>Example site</h1>", "text/html; charset=utf-8"],
+    "styles.css": ["h1 { color: teal }", "text/css; charset=utf-8"],
+    "presentation.json": ['{"viewer":{"name":"Example"}}', "application/json; charset=utf-8"],
+    "documents/plan.pdf": ["%PDF-example", "application/pdf"],
+  };
+  const env = {
+    GIT_SHA: "",
+    APP_ENV: "staging",
+    CLIENT_PORTAL_ORIGIN: origin,
+    CLIENT_PORTAL: {
+      async fetch(request: Request) {
+        const [body, type] = files[new URL(request.url).pathname.split("/website/")[1] ?? ""] ?? [];
+        assert.ok(body && type);
+        return new Response(body, { headers: { "Content-Type": type, "X-DoctorCRE-Website-Bundle": "1" } });
+      },
+    },
+    ASSETS: { fetch: async () => assert.fail("An uploaded site was wrapped in a portal page") },
+  };
+  const unwrapped = await worker.fetch(
+    new Request(`${origin}/deals/${deal}/website`, { headers: { Accept: "text/html" } }),
+    {
+      ...env,
+      CLIENT_PORTAL: { fetch: async () => Response.json({}, { headers: { "X-DoctorCRE-Website-Bundle": "1" } }) },
+    },
+  );
+  assert.deepEqual(await unwrapped.json(), {});
+  for (const prefix of ["", "/preview"]) {
+    for (const [path, [body, type]] of Object.entries(files)) {
+      for (const method of ["GET", "HEAD"]) {
+        const response = await worker.fetch(
+          new Request(`${origin}${prefix}/deals/${deal}/website/${path}`, { method, headers: { Accept: "text/html" } }),
+          env,
+        );
+        assert.equal(response.status, 200, path);
+        assert.equal(await response.text(), method === "GET" ? body : "");
+        assert.deepEqual(Object.fromEntries(response.headers), {
+          "cache-control": "private, no-store",
+          "content-security-policy": "frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+          "content-type": type,
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "strict-transport-security": "max-age=31536000",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "DENY",
+        });
+      }
+    }
+  }
+});
+
+test("a website response without the uploaded-site marker keeps the strict portal headers", async () => {
+  const origin = "https://client.example.test";
+  const env = {
+    GIT_SHA: "",
+    APP_ENV: "staging",
+    CLIENT_PORTAL_ORIGIN: origin,
+    CLIENT_PORTAL: {
+      fetch: async (request: Request) =>
+        request.url.endsWith("/website")
+          ? new Response(null, { status: 303, headers: { Location: `/deals/${deal}/website/` } })
+          : Response.json({ error: "not_found" }, { status: 404 }),
+    },
+  };
+  for (const [path, status] of [
+    ["website", 303],
+    ["website/missing.html", 404],
+    ["documents", 404],
+  ] as const) {
+    const response = await worker.fetch(new Request(`${origin}/deals/${deal}/${path}`), env);
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get("Location"), status === 303 ? `/deals/${deal}/website/` : null);
+    assert.match(response.headers.get("Content-Security-Policy") ?? "", /^default-src 'self';.*script-src 'self';/);
+    assert.equal(response.headers.get("Referrer-Policy"), "strict-origin");
+  }
+});

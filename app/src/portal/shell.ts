@@ -23,6 +23,7 @@ type PortalAppEnv = {
 };
 
 const DOOR_HEADER = "x-doctorcre-door";
+const BUNDLE_HEADER = "x-doctorcre-website-bundle";
 
 function resolvePortalBinding(out: Headers, env: PortalAppEnv): PortalBinding {
   const doorKey = env.APP_DOOR_KEY?.trim();
@@ -53,6 +54,8 @@ const headers = [
   "cf-connecting-ip",
   "range",
   "x-portal-csrf",
+  "x-csrf-token",
+  "x-vital-csrf",
 ];
 const assets = new Set([
   "/css/tokens.css",
@@ -70,8 +73,10 @@ const resource = "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
 const dealPath = `/deals/${resource}`;
 const dealRead = new RegExp(`^${dealPath}(?:/(documents|properties|tours|website|messages))?$`);
 const dealWrite = new RegExp(
-  `^${dealPath}/(?:messages|requests/${resource}/upload|properties/${resource}/reaction|tours/${resource}/response)$`,
+  `^${dealPath}/(?:messages|requests/${resource}/upload|properties/${resource}/reaction|tours/${resource}/response|website/auth/logout)$`,
 );
+const websiteFile = new RegExp(`^${dealPath}/website/`);
+const websiteSelection = new RegExp(`^${dealPath}/website/api/selection$`);
 const websitePhoto = new RegExp(`^${dealPath}/website/photos/${resource}$`);
 const presentationMedia = new RegExp(`^${dealPath}/media/${resource}$`);
 const tourPacket = new RegExp(`^${dealPath}/tours/${resource}/packet$`);
@@ -79,7 +84,7 @@ const exactRelease = new RegExp(`^${resource}$`);
 const exactSha256 = /^[0-9a-f]{64}$/;
 const linkedRead = new RegExp(`^/(files|w|m)/${resource}$`);
 const linkLanding = /^\/l\/[^/]+$/;
-const fileTransfer = /\/upload$|^\/(?:preview\/)?files\/|\/website\/photos\/|\/media\/|\/packet$/;
+const fileTransfer = /\/upload$|^\/(?:preview\/)?files\/|\/website\/|\/media\/|\/packet$/;
 const sections = {
   home: homeSection,
   documents: documentsSection,
@@ -99,18 +104,23 @@ function allowRoute({ pathname: path, searchParams }: URL, method: string) {
     if (["/sign-in", "/confirm", "/sign-out", "/preview/exchange", "/preview/exit"].includes(path)) return true;
     return dealWrite.test(resource);
   }
+  if (method === "PUT") return websiteSelection.test(resource);
   if (method !== "GET" && method !== "HEAD") return false;
+  if (websitePhoto.test(resource)) return exactRelease.test(searchParams.get("release") ?? "");
   return (
     ["/sign-in", "/confirm"].includes(path) ||
     linkLanding.test(path) ||
     resource === "/" ||
     dealRead.test(resource) ||
-    (websitePhoto.test(resource) && exactRelease.test(searchParams.get("release") ?? "")) ||
+    websiteFile.test(resource) ||
     (presentationMedia.test(resource) && exactRelease.test(searchParams.get("release") ?? "")) ||
     (tourPacket.test(resource) && exactSha256.test(searchParams.get("pdf") ?? "")) ||
     linkedRead.test(resource)
   );
 }
+
+/** The Engine marks a client's own uploaded site, which brings its own page, styles and map sources. */
+const isBundle = (response: Response) => response.headers.get(BUNDLE_HEADER) === "1";
 
 function secure(response: Response, path: string, head: boolean) {
   const result = new Response(head ? null : response.body, response);
@@ -119,6 +129,12 @@ function secure(response: Response, path: string, head: boolean) {
   result.headers.set("X-Content-Type-Options", "nosniff");
   result.headers.set("X-Frame-Options", "DENY");
   result.headers.set("Strict-Transport-Security", "max-age=31536000");
+  result.headers.delete(BUNDLE_HEADER);
+  if (isBundle(response)) {
+    result.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+    result.headers.set("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+    return result;
+  }
   const turnstile = path === "/sign-in" ? " https://challenges.cloudflare.com" : "";
   result.headers.set(
     "Content-Security-Policy",
@@ -311,7 +327,11 @@ export async function handlePortalHost(request: Request, env: PortalAppEnv) {
     const response = await binding.fetch(forwarded);
     if (message && response.status >= 500)
       return secure(messageFailurePage(path, response.status, message), path, head);
-    return secure(browser ? await renderPortal(request, env, response, path) : response, path, head);
+    return secure(
+      browser && !isBundle(response) ? await renderPortal(request, env, response, path) : response,
+      path,
+      head,
+    );
   } catch {
     if (message) return secure(messageFailurePage(path, 503, message), path, head);
     return secure(Response.json({ error: "portal_unavailable" }, { status: 503 }), path, head);

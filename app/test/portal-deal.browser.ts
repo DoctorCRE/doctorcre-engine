@@ -196,8 +196,14 @@ for (const [width, height, partner] of [
         const path = section === "home" ? base : `${base}/${section}`;
         if (section !== "home") {
           const links = section === "documents" ? main : nav;
-          await links.locator(`a[href="${path}"]`).click();
-          await page.waitForURL(origin + path);
+          const link = links.locator(`a[href="${path}"]`);
+          if (section === "website") {
+            assert.equal(await link.getAttribute("target"), "_blank");
+            await page.goto(origin + path);
+          } else {
+            await link.click();
+            await page.waitForURL(origin + path);
+          }
         }
         assert.equal(await nav.locator('[aria-current="page"]').getAttribute("href"), path);
         assert.equal(await page.locator(".portal-preview-banner").isVisible(), preview);
