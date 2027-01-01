@@ -161,3 +161,104 @@ test("receipt review stays private, groups copies and withdraws the invoice link
 	);
 	assert.deepEqual(after.billing_review?.earned, before.billing_review?.earned);
 });
+
+test("captured invoice emails link only to the owner's resolved installments and leave billing untouched", async () => {
+	const otherDeal = randomUUID();
+	const otherPayment = randomUUID();
+	await db.query(`begin; set engine.job = 'old_system';
+		insert into invoice_mailbox (address) values ('${sender}');
+		insert into deal (id, name, kind, owner_user_id) values ('${otherDeal}', 'Example Other Deal', 'purchase', '${other}');
+		insert into deal_party (deal_id, party_id, role) values ('${otherDeal}', '${client}', 'client');
+		insert into deal_phase_change (deal_id, phase, happened_at) values ('${otherDeal}', 'closed', '2020-03-04T12:00:00Z');
+		insert into commission_tier (user_id, from_deal, partner_user_id, closing_share) values ('${other}', 1, '${owner}', 0.8);
+		insert into commission (deal_id, gross) values ('${otherDeal}', 300);
+		insert into commission_payment (id, deal_id, amount) values ('${otherPayment}', '${otherDeal}', 300);
+		commit;`);
+	const before = await tracker();
+	async function captureInvoice(
+		deal_name: string,
+		email_date: string,
+		client_name?: string,
+		property_address?: string,
+	) {
+		const [status, body] = await save(
+			{ job: "mail_capture", for_user: "alex" },
+			"invoice-emails",
+			{
+				idempotency_key: randomUUID(),
+				evidence_ref: `sample:${randomUUID()}`,
+				sender,
+				deal_name,
+				client_name,
+				property_address,
+				occurred_at: `${email_date}T23:30:00-05:00`,
+			},
+		);
+		assert.equal(status, 200);
+		return {
+			invoice_id: body.invoice_id,
+			deal_name,
+			email_date,
+			sender,
+			client_name: client_name ?? null,
+			property_address: property_address ?? null,
+		};
+	}
+	const unresolved = await captureInvoice(
+		"Example Unknown Deal",
+		"2020-03-16",
+		undefined,
+		"200 Example Ave",
+	);
+	const covered = await captureInvoice(
+		"Example Purchase",
+		"2020-03-15",
+		"Example Dental",
+	);
+	const otherCapture = await captureInvoice(
+		"Example Other Deal",
+		"2020-03-14",
+		"Example Dental",
+	);
+	const importedCapture = await captureInvoice(
+		"Example Imported",
+		"2020-03-13",
+		"Example Dental",
+	);
+	const unmatched = { status: "unmatched", deal_id: null, payment_id: null };
+	const result = await tracker();
+	assert.deepEqual(result.billing_review?.invoice_emails, [
+		{ ...unresolved, ...unmatched },
+		{ ...covered, status: "candidate", deal_id: purchase, payment_id: payment },
+		{ ...importedCapture, ...unmatched },
+	]);
+	assert.deepEqual((await tracker("jo")).billing_review?.invoice_emails, [
+		{ ...unresolved, ...unmatched },
+		{
+			...otherCapture,
+			status: "candidate",
+			deal_id: otherDeal,
+			payment_id: otherPayment,
+		},
+		{ ...importedCapture, ...unmatched },
+	]);
+	assert.deepEqual(result.entries, before.entries);
+	assert.deepEqual(
+		result.billing_review?.earned,
+		before.billing_review?.earned,
+	);
+	const [applied] = await save(
+		{ job: "lead_stage", for_user: "jo" },
+		`invoice-emails/${otherCapture.invoice_id}/apply`,
+		{
+			idempotency_key: randomUUID(),
+			deal_id: otherDeal,
+			payment_id: otherPayment,
+		},
+	);
+	assert.equal(applied, 200);
+	assert.deepEqual((await tracker("jo")).billing_review?.invoice_emails, [
+		{ ...unresolved, ...unmatched },
+		{ ...importedCapture, ...unmatched },
+	]);
+});

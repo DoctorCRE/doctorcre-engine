@@ -91,3 +91,50 @@ test("a stale amount or malformed review cannot offer an invoice match", () => {
   renderBillingReview(el, { ...data, billing_review: JSON.parse('{"earned":[{}],"receipts":["bad"]}') });
   assert.equal(el.hidden, true);
 });
+
+test("invoice emails count toward billing review and only a candidate links to a deal", () => {
+  const el = host();
+  const data = sample();
+  const proof = { invoice_id: "example-email", sender: "billing@example.test", email_date: "2020-04-01" };
+  const invoice_emails = [
+    {
+      ...proof,
+      deal_name: "<b>Example Expansion</b>",
+      client_name: "Example Dental",
+      property_address: "100 Example Ave",
+      status: "candidate",
+      deal_id: "example/deal",
+      payment_id: "example-installment",
+    },
+    {
+      ...proof,
+      invoice_id: "another-example-email",
+      deal_name: "Example Renewal",
+      client_name: null,
+      property_address: null,
+      status: "unmatched",
+      deal_id: null,
+      payment_id: null,
+    },
+  ] as const;
+  const snapshot = { ...data, billing_review: { earned: [], receipts: [], invoice_emails: [...invoice_emails] } };
+  renderBillingReview(el, snapshot);
+  assert.equal(el.hidden, false);
+  assert.match(el.querySelector("summary")?.textContent ?? "", /Your billing review \(2\)/);
+  assert.equal(el.querySelector("h3")?.textContent, "Invoice emails to review");
+  assert.deepEqual(
+    Array.from(el.querySelectorAll("li"), (row) => [row.textContent, row.querySelector("a")?.getAttribute("href")]),
+    [
+      [
+        "<b>Example Expansion</b> · Example Dental · 100 Example Ave · Email dated 2020-04-01 · Check the invoice email",
+        "/deals?deal=example%2Fdeal",
+      ],
+      ["Example Renewal · Email dated 2020-04-01 · No single matching installment", undefined],
+    ],
+  );
+  assert.equal(el.querySelector("b,button,form"), null);
+
+  renderBillingReview(el, { ...snapshot, billing_review: { earned: [], receipts: [], invoice_emails: [] } });
+  assert.equal(el.hidden, true);
+  assert.equal(el.textContent, "");
+});

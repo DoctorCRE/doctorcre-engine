@@ -149,7 +149,7 @@ export async function outreachControl(
 				owner_user_id: owner,
 				daily_cap: OUTREACH_WEEK1_CAP,
 				paused: false,
-				allow_mx_only: false,
+				allow_mx_only: true,
 				pause_reason: null,
 				updated_at: new Date().toISOString(),
 			};
@@ -1236,7 +1236,8 @@ export async function outreachQueue(tx: Transaction<DB>, owner: string) {
 			select id, enrollment_id, step_order, owner_user_id, recipient_email, subject, scheduled_for, status,
 				${outreachSendHoldReason(sql.ref("step_order"), sql.ref("status"), sql.ref("personalized_at"))} as hold_reason
 			from lead_outreach_send where owner_user_id = ${owner}
-				and scheduled_for >= ${today} and scheduled_for < ${tomorrow}
+				and scheduled_for < ${tomorrow}
+				and case when status in ('queued', 'dispatched') then true else scheduled_for >= ${today} end
 			order by scheduled_for, id
 		`.execute(tx),
 		sql<{ sent: number; bounced: number }>`

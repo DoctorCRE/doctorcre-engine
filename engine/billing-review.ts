@@ -5,6 +5,7 @@ import type { DB } from "./next-database.d.ts";
 
 type Earned = BillingReview["earned"][number];
 type Receipt = BillingReview["receipts"][number];
+type InvoiceEmail = NonNullable<BillingReview["invoice_emails"]>[number];
 
 async function earnedWork(db: Transaction<DB>) {
 	// An imported invoice with no linked installment cannot tell us the remaining balance.
@@ -44,6 +45,21 @@ async function earnedWork(db: Transaction<DB>) {
 		});
 	}
 	return earned.sort((a, b) => a.triggered_on.localeCompare(b.triggered_on));
+}
+
+async function capturedInvoiceEmails(db: Transaction<DB>) {
+	const { rows } = await sql<InvoiceEmail>`
+		select i.id as invoice_id, i.deal_name, i.client_name, i.property_address,
+			i.email_date::text, i.sender, m.deal_id, m.payment_id,
+			case when m.payment_id is null then 'unmatched' else 'candidate' end as status
+		from invoice_email i left join lateral invoice_email_target(i) m on true
+		where i.status = 'captured' and not exists (
+			select from deal d where d.id = any(array[i.deal_id, m.deal_id])
+				and d.owner_user_id is distinct from knowledge_partner()
+		)
+		order by i.email_date desc, i.occurred_at desc, i.id
+	`.execute(db);
+	return rows;
 }
 
 type ReceiptMatch = Omit<Receipt, "status"> & {
@@ -101,5 +117,5 @@ export async function readBillingReview(
 			payment_id: status === "candidate" ? row.payment_id : null,
 		};
 	});
-	return { earned, receipts };
+	return { earned, receipts, invoice_emails: await capturedInvoiceEmails(db) };
 }
