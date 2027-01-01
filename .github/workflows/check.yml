@@ -58,7 +58,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
       - id: shards
@@ -77,7 +77,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - &setup-engine
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: npm
@@ -250,7 +250,7 @@ jobs:
         run: node scripts/database-check.ts "$ENGINE_TEST_MODE"
       - name: Publish engine JUnit
         if: always() && matrix.files[0] && hashFiles('out/engine-results/junit.xml') != ''
-        uses: mikepenz/action-junit-report@4a26df3e2ae132254ba12a53f65a388d0961e786 # v6.7.0
+        uses: mikepenz/action-junit-report@a16be3a69023e9bd7e748ede768b3282ea7b30ce # v6.7.1
         with:
           report_paths: out/engine-results/junit.xml
           exclude_sources: /build/, /__pycache__/, /node_modules/
@@ -265,7 +265,7 @@ jobs:
           check_name: Engine JUnit (shard ${{ matrix.shard }})
       - name: Upload engine JUnit artifact
         if: always() && matrix.files[0] && hashFiles('out/engine-results/junit.xml') != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: engine-results-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
           path: out/engine-results/junit.xml
@@ -304,7 +304,7 @@ jobs:
     steps:
       - *checkout
       - &setup-app
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.12.1
           cache: npm
@@ -395,7 +395,7 @@ jobs:
         run: python3 scripts/browser-results.py out/browser-results/junit.xml --files "$TEST_FILES"
       - name: Publish native JUnit
         if: always() && matrix.lane == 'shard' && matrix.files[0]
-        uses: mikepenz/action-junit-report@4a26df3e2ae132254ba12a53f65a388d0961e786 # v6.7.0
+        uses: mikepenz/action-junit-report@a16be3a69023e9bd7e748ede768b3282ea7b30ce # v6.7.1
         with:
           report_paths: app/out/browser-results/junit.xml
           test_files_prefix: app/
@@ -411,14 +411,14 @@ jobs:
           comment: false
       - name: Retain execution evidence
         if: always() && matrix.lane == 'shard' && matrix.files[0]
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: browser-results-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
           path: app/out/browser-results/
           if-no-files-found: error
           retention-days: 3
       - if: ${{ !cancelled() && matrix.lane == 'shard' && matrix.files[0] && github.event_name == 'pull_request' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: deal-items-${{ github.sha }}-${{ matrix.shard }}
           path: app/out/test-artifacts/deal-items/*.png
@@ -432,7 +432,7 @@ jobs:
           node_modules/.bin/playwright test --project=fixtures
           node_modules/.bin/e2e run
       - if: failure() && matrix.lane == 'journeys'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-report
           include-hidden-files: true
@@ -452,7 +452,7 @@ jobs:
           mapfile -t -d '' files < <(jq -j '.[] + "\u0000"' <<< "$TEST_FILES")
           node_modules/.bin/e2e run --config e2e.regressions.config.ts --target "$E2E_TARGET" -- "${files[@]}"
       - if: failure() && matrix.lane == 'regressions'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-regressions-report-${{ matrix.shard }}
           include-hidden-files: true
@@ -468,7 +468,7 @@ jobs:
         env:
           PERFORMANCE_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       - if: ${{ !cancelled() && matrix.lane == 'performance' && steps.performance-check.outcome == 'failure' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: performance-${{ github.sha }}-${{ github.run_attempt }}
           path: app/test-artifacts/performance/
@@ -487,7 +487,7 @@ jobs:
         if: ${{ !cancelled() && matrix.lane == 'journeys' }}
         run: node_modules/.bin/playwright test --project=live
       - if: failure() && steps.live.outcome == 'failure'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: live-journeys-${{ github.sha }}-${{ github.run_attempt }}
           include-hidden-files: true
@@ -566,7 +566,7 @@ jobs:
             .node-version
             scripts/check-pr-body.ts
       - if: github.event_name == 'pull_request'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
       # Rerunning a failed check replays the old event, even after the body was fixed.
