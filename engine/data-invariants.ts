@@ -33,21 +33,18 @@ async function unfiledThreadEmails(tx: Tx) {
 	);
 }
 
-// Previews have no conversation ID. Match a filed subject or a participant on an active deal.
+// Previews lack a conversation ID, so a reply from someone added later can go undetected.
 const droppedReplies = sql<string[]>`array(
-	with active as (select deal_id from deal_state state where ${activeOpenDeal}),
-	previews as (
-		select message_id, sender, ${threadSubject("p.subject")} as subject
-		from first_time_sender_email p
-		where state = 'new' and received_at >= now() - interval '14 days'
-			and not exists (select from email where message_id = p.message_id)
-	)
-	select message_id from previews
-	where sender in (select address from active join deal_party using (deal_id) join party_email using (party_id))
-		or (length(subject) >= 6 and subject in (
-			select ${threadSubject("e.subject")} from active
-			join activity_about using (deal_id) join email e using (activity_id)
-		))
+	select p.message_id from first_time_sender_email p
+	where p.state = 'new' and p.received_at >= now() - interval '14 days'
+		and not exists (select from email where message_id = p.message_id)
+		and exists (
+			select from email_recipient r join email e using (activity_id)
+			join activity a on a.id = e.activity_id
+			where r.address = p.sender and a.happened_at < p.received_at
+				and e.conversation_id is not null
+				and ${threadSubject("e.subject")} = nullif(${threadSubject("p.subject")}, '')
+		)
 )`;
 
 async function partnerHealth(tx: Tx, owner: string) {

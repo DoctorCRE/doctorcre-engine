@@ -36,6 +36,7 @@ async function fixture(t: TestContext) {
 	const deal = await quietDeal(db, owner);
 	const filed = await quietEmail(db, deal, owner, "thread", {
 		subject: "FW: Site plans",
+		to: ["new@example.test"],
 	});
 	const check = async (counts: Partial<typeof clean> = {}, bindings = {}) => {
 		const response = await request(caller, path, {}, bindings);
@@ -113,17 +114,47 @@ test("only unfiled human mail past intake on a live deal thread counts", async (
 	await check();
 });
 
-test("new previews match by subject or participant once across mailboxes", async (t) => {
-	const { seed, check, owner, other, deal, filed } = await fixture(t);
+test("a reply to a partner's stored thread counts before the thread has a deal", async (t) => {
+	const { seed, check, owner } = await fixture(t);
+	const sent = randomUUID();
+	await seed(`insert into party_email(party_id,address,label) values ('${owner}','one@example.test','work');
+		insert into activity(id,kind,happened_at) values ('${sent}','email',now()-interval '20 days');
+		insert into activity_about(activity_id,party_id) values ('${sent}','${owner}');
+		insert into email(activity_id,message_id,sender,subject,body,conversation_id)
+			values ('${sent}','sent','one@example.test','FW: Tour','Example','partner-thread');
+		insert into email_mailbox(activity_id,user_id) values ('${sent}','${owner}');
+		insert into email_recipient(activity_id,position,address,kind) values ('${sent}',0,'guest@example.test','to');
+		insert into first_time_sender_email(mailbox_user_id,message_id,sender,subject,preview,received_at) values
+			('${owner}','reply','guest@example.test',' Re: Fwd: TOUR ','Example',now()),
+			('${owner}','old','guest@example.test','Tour','Example',now()-interval '15 days')`);
+	await check({ dropped_thread_replies: 1 });
+	await seed(
+		`update email set conversation_id=null where activity_id='${sent}'`,
+	);
+	await check();
+	await seed(`update email set conversation_id='partner-thread', subject='FW:' where activity_id='${sent}';
+		update first_time_sender_email set subject='Re:' where message_id='reply'`);
+	await check();
+});
+
+test("a deal subject or participant alone does not make cold mail a dropped reply", async (t) => {
+	const { seed, check, owner, deal } = await fixture(t);
+	await seed(`insert into first_time_sender_email(mailbox_user_id,message_id,sender,subject,preview,received_at) values
+		('${owner}','cold','stranger@example.test','Re: Site plans','Example',now()),
+		('${owner}','participant','${deal}@example.test','Other','Example',now())`);
+	await check();
+});
+
+test("new replies from earlier recipients count once across mailboxes", async (t) => {
+	const { seed, check, owner, other, filed } = await fixture(t);
 	await seed(`insert into first_time_sender_email(mailbox_user_id,message_id,sender,subject,preview,received_at,state) values
 		('${owner}','subject','new@example.test',' Re: fwd: SITE PLANS ','Example',now(),'new'),
 		('${other}','subject','new@example.test','Re: Fwd: Site plans','Example',now(),'new'),
-		('${other}','participant','${deal}@example.test','Other','Example',now(),'new'),
+		('${other}','before','new@example.test','Site plans','Example',now()-interval '13 days','new'),
 		('${other}','${filed}@example.test','new@example.test','Site plans','Example',now(),'new'),
-		('${owner}','old','new@example.test','Site plans','Example',now()-interval '15 days','new'),
 		('${owner}','ignored','new@example.test','Site plans','Example',now(),'not_ours'),
 		('${owner}','unrelated','new@example.test','Other','Example',now(),'new')`);
-	await check({ dropped_thread_replies: 2 });
+	await check({ dropped_thread_replies: 1 });
 	await seed(
 		`update first_time_sender_email set state='kept' where mailbox_user_id='${other}'`,
 	);
