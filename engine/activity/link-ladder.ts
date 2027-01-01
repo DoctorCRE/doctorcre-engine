@@ -95,17 +95,15 @@ export function existingLink({
 		return { outcome: "review", reason: "remembered_decision" };
 
 	const on = Date.parse(item.occurred_on);
-	const prior =
+	const siblings =
 		item.conversation_id === null
 			? []
-			: conversation.filter((row) => {
-					const age = on - Date.parse(row.occurred_on);
-					return (
-						row.mailbox === item.mailbox &&
-						age >= 0 &&
-						age <= CONVERSATION_WINDOW
-					);
-				});
+			: conversation.filter(
+					(row) =>
+						Math.abs(on - Date.parse(row.occurred_on)) <= CONVERSATION_WINDOW,
+				);
+	const earlier = siblings.filter((row) => row.occurred_on <= item.occurred_on);
+	const prior = earlier.length ? earlier : siblings;
 	const [threadDeal, anotherThreadDeal] = new Set(
 		prior.map((row) => row.deal_id),
 	);
@@ -218,7 +216,11 @@ const direction = [
 	...Object.values(directions),
 ].join("|");
 const STREET_ADDRESS = new RegExp(
-	`\\b\\d{1,6}[ \\t]+(?:${streetWord}[ \\t]+){1,5}?(?:${streetTypes})\\b(?:\\.?[ \\t]+(?:${direction})\\b)?`,
+	`\\b\\d{1,6}[ \\t]+(?!\\d+\\b)(?:${streetWord}[ \\t]+){1,5}?(?:${streetTypes})\\b(?:\\.?[ \\t]+(?:${direction})\\b)?`,
+	"giu",
+);
+const FILENAME_STREET = new RegExp(
+	`\\b\\d{1,6}(?:-(?!\\d+\\b)[\\p{L}\\d'’]+){1,5}?-(?:${streetTypes})\\b(?:-(?:${direction})\\b)?`,
 	"giu",
 );
 const sentenceBreak = new RegExp(
@@ -240,10 +242,16 @@ const words = (text: string) =>
 		.split(/\s+/)
 		.filter(Boolean);
 
+function streetAddresses(text: string) {
+	const spaced = text.match(STREET_ADDRESS) ?? [];
+	const joined = text.replaceAll("_", "-").match(FILENAME_STREET) ?? [];
+	return [...spaced, ...joined.map((address) => address.replaceAll("-", " "))];
+}
+
 function normalizedStreet(address: string) {
 	const [street = ""] = address.split(",");
 	const addressLine =
-		street.match(STREET_ADDRESS)?.[0] ?? street.replace(UNIT_DESIGNATOR, "");
+		streetAddresses(street)[0] ?? street.replace(UNIT_DESIGNATOR, "");
 	return words(addressLine.replace(/\b([ns])\.([ew])$/i, "$1$2"))
 		.map((word) => directions[word] ?? STREET_TYPES[word] ?? word)
 		.join(" ");
@@ -306,6 +314,7 @@ function bareAlias(line: string, aliases: ReadonlySet<string>) {
 	const building = name.replace(buildingSuffix, "");
 	return (
 		aliases.has(name) ||
+		aliases.has(dealAlias(line)) ||
 		aliases.has(building) ||
 		aliases.has(building.replace(/ leasing$/, ""))
 	);
@@ -398,6 +407,13 @@ function personAliases(client: Client, subject: string) {
 	return aliases;
 }
 
+function dealAlias(name: string) {
+	const parts = words(name.replace(LEGAL_SUFFIX, " "));
+	if (parts.at(-1) === "trust") parts.pop();
+	const meaningful = parts.filter((word) => !/^(?:the|and|of)$/.test(word));
+	return meaningful.length >= 2 ? parts.join(" ") : words(name).join(" ");
+}
+
 function aliasesOf(deal: FilingDealOption, subject: string) {
 	const clients =
 		deal.clients ??
@@ -408,9 +424,7 @@ function aliasesOf(deal: FilingDealOption, subject: string) {
 		deal.name,
 		...clients.filter((c) => c.kind === "company").map((c) => c.name),
 	];
-	const brands = names
-		.map((name) => words(name.replace(LEGAL_SUFFIX, " ")).join(" "))
-		.filter(distinctive);
+	const brands = names.map(dealAlias).filter(distinctive);
 	const buildings = deal.properties
 		.flatMap((p) =>
 			brandAliases(p.name).map((name) => name.replace(buildingSuffix, "")),
@@ -437,7 +451,7 @@ function parsePassage(text: string): Passage {
 	return {
 		text,
 		normalized: ` ${words(text).join(" ")} `,
-		streets: [...text.matchAll(STREET_ADDRESS)].map(([address]) => ({
+		streets: streetAddresses(text).map((address) => ({
 			address,
 			street: normalizedStreet(address),
 		})),
@@ -493,7 +507,7 @@ function recordChoice(
 function newSiteChoices(passages: Passage[], known: Set<string>) {
 	return passages.flatMap((p) =>
 		p.streets.flatMap(({ address, street }) => {
-			if (known.has(street)) return [];
+			if (address.length < 8 || known.has(street)) return [];
 			known.add(street);
 			return [
 				{

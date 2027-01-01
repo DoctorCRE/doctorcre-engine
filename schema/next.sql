@@ -6452,7 +6452,7 @@ $$;
 revoke execute on function mail_sender_vendors from public;
 grant execute on function mail_sender_vendors to engine;
 
-create or replace function queue_email_filing(email_id uuid) returns void
+create or replace function queue_email_filing(email_id uuid, extra_deal_ids uuid[] default '{}'::uuid[]) returns void
 language sql security definer as $$
 	with source as (
 		select e.*, m.user_id from email e join email_mailbox m using (activity_id)
@@ -6470,6 +6470,9 @@ language sql security definer as $$
 		join activity_about a on a.activity_id = t.activity_id
 		where a.deal_id is not null and coalesce((select phase from deal_phase_change
 			where deal_id = a.deal_id order by happened_at desc limit 1), '') not in ('closed', 'dead')
+		union
+		select d.deal_id, null::uuid from source cross join deal_state d
+		where d.deal_id = any(extra_deal_ids) and d.cohort = 'open' and not d.parked
 		union
 		select null::uuid, v.party_id from source s cross join mail_sender_vendors(s.activity_id) v(party_id)
 	), allowed as (

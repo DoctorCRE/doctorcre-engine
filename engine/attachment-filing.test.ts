@@ -3,7 +3,10 @@ import { test } from "node:test";
 import state from "../docs/deal-capture-plan-linking/replay-starting-state.json" with {
 	type: "json",
 };
-import { attachmentDispositions } from "./attachment-filing.ts";
+import {
+	attachmentDispositions,
+	mailDocumentKind,
+} from "./attachment-filing.ts";
 
 const { joe, dell } = state.partners;
 const { deal_id } = state.deals.cedar;
@@ -58,4 +61,27 @@ test("attachments wait until exactly one distinct deal is linked", () => {
 		attachmentDispositions({ ...input, linked_deal_ids: [deal_id, deal_id] }),
 		attachmentDispositions(input),
 	);
+});
+
+test("mail filenames take precedence over subject hints and drafts stay unsigned", () => {
+	for (const [name, subject, kind] of [
+		["Offer_LOI.pdf", "Lease", "loi"],
+		["Executed-Lease.pdf", "", "lease"],
+		["Lease_Amendment.pdf", "", "amendment"],
+		[
+			"Signed_Representation-Agreement.pdf",
+			"",
+			"signed_representation_agreement",
+		],
+		[
+			"Draft Representation Agreement.pdf",
+			"Signed",
+			"representation_agreement",
+		],
+		["Scan.pdf", "Executed PSA", "purchase_agreement"],
+		["Plan.pdf", "Floor plan", "floor_plan"],
+		["Proposal.pdf", "", "proposal"],
+		["Misc.pdf", "", "other"],
+	] as const)
+		assert.equal(mailDocumentKind(name, subject), kind, name);
 });

@@ -3373,7 +3373,7 @@ select * from jsonb_to_recordset($ontology_catalog$[
 {"kind":"function_privilege","object":"next.mail_sender_vendors(email_id uuid)","name":"engine","binding":{"privilege":"EXECUTE","security_definer":false}},
 {"kind":"function_privilege","object":"next.merge_party(duplicate uuid, survivor uuid)","name":"engine","binding":{"privilege":"EXECUTE","security_definer":true}},
 {"kind":"function_privilege","object":"next.npi_check_digit_holds(npi text)","name":"engine","binding":{"privilege":"EXECUTE","security_definer":false}},
-{"kind":"function_privilege","object":"next.queue_email_filing(email_id uuid)","name":"engine","binding":{"privilege":"EXECUTE","security_definer":true}},
+{"kind":"function_privilege","object":"next.queue_email_filing(email_id uuid, extra_deal_ids uuid[])","name":"engine","binding":{"privilege":"EXECUTE","security_definer":true}},
 {"kind":"function_privilege","object":"next.queue_email_split(email_id uuid)","name":"engine","binding":{"privilege":"EXECUTE","security_definer":true}},
 {"kind":"function_privilege","object":"next.queue_email_summary(email_id uuid)","name":"engine","binding":{"privilege":"EXECUTE","security_definer":true}},
 {"kind":"function_privilege","object":"next.queue_introduction(email_id uuid)","name":"engine","binding":{"privilege":"EXECUTE","security_definer":true}},

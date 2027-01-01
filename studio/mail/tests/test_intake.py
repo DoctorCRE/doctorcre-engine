@@ -160,6 +160,33 @@ class MailBatchTests(unittest.TestCase):
         self.assertFalse(worker.failed)
         self.assertTrue(all("outcome" not in row for row in worker.files.values()))
 
+    def test_pdf_kinds_follow_the_filename_then_the_subject(self):
+        data = pdf("Example")
+        mail = message("classified", subject="Signed representation agreement")
+        names = ["Lease_Amendment.pdf", "Signed-LOI.pdf", "Lease.pdf", "Representation Agreement Draft.pdf",
+                 "Signed Representation Agreement.pdf", "Scan.pdf", "Floor_plan.pdf", "PSA.pdf", "Proposal.pdf"]
+        attachments = [{"id": n, "message_id": mail["id"], "name": name, "size": len(data),
+                        "name_verified": True, "path": name} for n, name in enumerate(names)]
+        door = Engine(**{f"/jobs/files/{sha256(data).hexdigest()}": {}})
+        worker = self.intake({}, door)
+        worker.upload_attachments(snapshot(mail, attachments=attachments), lambda _: data)
+        self.assertEqual([row["request"]["kind"] for row in worker.files.values()],
+                         ["amendment", "loi", "lease", "representation_agreement", "signed_representation_agreement",
+                          "signed_representation_agreement", "floor_plan", "purchase_agreement", "proposal"])
+
+    def test_bulk_headers_reach_capture_without_forwarding_unrelated_headers(self):
+        mail = message("bulk", headers={"List-Unsubscribe": "<mailto:off@example.test>", "X-Other": "ignored"})
+        worker = self.intake({}, self.fail)
+        worker.stage(snapshot(mail), {}, Counter())
+        self.assertEqual(worker.emails[mail["message_id"]]["request"]["email"]["headers"],
+                         {"list-unsubscribe": "<mailto:off@example.test>"})
+
+    def test_snapshot_can_supply_raw_bulk_headers(self):
+        mail = message("raw", headers="Subject: Example\r\nPrecedence: bulk\r\n")
+        worker = self.intake({}, self.fail)
+        worker.stage(snapshot(mail), {}, Counter())
+        self.assertEqual(worker.emails[mail["message_id"]]["request"]["email"]["headers"], {"precedence": "bulk"})
+
     def test_incomplete_attachment_receipt_keeps_request_and_files_sibling(self):
         data = pdf("LEASE AGREEMENT")
         mail = message("attachments")

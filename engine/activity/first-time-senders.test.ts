@@ -106,6 +106,20 @@ test("a first-time sender is kept privately and files nothing", async () => {
 	assert.match(item?.preview ?? "", /^We are opening a second clinic/);
 });
 
+for (const body of [
+	"Just listed: 4,000 SF at 123 Main Street",
+	"Dinner Friday at 45 Elm Street?",
+]) {
+	test(`a new street alone keeps first-time mail private: ${body}`, async () => {
+		const { receipt, message_id } = await deliver({
+			sender: `new-${randomUUID()}@example.org`,
+			body,
+		});
+		assert.deepEqual(await filedRows(message_id), []);
+		assert.equal(receipt.first_time_sender, true);
+	});
+}
+
 test("the split authored text becomes the preview, flattened and cut to 280 characters", () => {
 	assert.equal(mailPreview("  Hi,\n\n  there\t"), "Hi, there");
 	const long = mailPreview("word ".repeat(100));
@@ -141,7 +155,7 @@ test("the other partner cannot read a partner's first-time senders", async () =>
 	assert.equal(refused, 404);
 });
 
-test("the daily line counts what was recorded in today's Central day", async () => {
+test("unreviewed senders remain visible across Central midnight", async () => {
 	const [, before] = await senders(dell);
 	const fresh = before.count as number;
 	const today = await deliver({
@@ -167,19 +181,19 @@ test("the daily line counts what was recorded in today's Central day", async () 
 	const shown = (after.items as { message_id: string }[]).map(
 		(row) => row.message_id,
 	);
-	assert.equal(after.count, fresh + 2);
+	assert.equal(after.count, fresh + 3);
 	assert.ok(shown.includes(today.message_id));
 	assert.ok(shown.includes(early.message_id));
-	assert.ok(!shown.includes(late.message_id));
+	assert.ok(shown.includes(late.message_id));
 	const { rows } = await db.query<{ day: string }>(
 		"select (now() at time zone 'America/Chicago')::date::text as day",
 	);
 	assert.equal(after.day, rows[0]?.day);
 });
 
-test("a day with no new senders reads a zero count and no items", async () => {
+test("senders age out after seven Central days", async () => {
 	await db.query(
-		`update first_time_sender_email set recorded_at = recorded_at - interval '2 days'
+		`update first_time_sender_email set recorded_at = recorded_at - interval '7 days'
 		where mailbox_user_id = '${second}'`,
 	);
 	const [, feed] = await senders(dell);
@@ -205,8 +219,12 @@ test("after Not ours that sender's mail no longer appears", async () => {
 		state: "not_ours",
 		party_id: null,
 	});
-	const later = await deliver({ sender });
+	const later = await deliver({
+		sender,
+		body: "New listing at 123 Main Street",
+	});
 	assert.equal(later.status, 201);
+	assert.deepEqual(await filedRows(later.message_id), []);
 	const [, feed] = await senders();
 	const shown = (feed.items as { sender: string }[]).map((row) => row.sender);
 	assert.ok(!shown.includes(sender));
@@ -296,6 +314,10 @@ for (const [name, mail] of [
 	],
 	["a hosted mail filter notice", { sender: "notice@example.mimecast.com" }],
 	["a quarantine notice", { sender: "quarantine@example.test" }],
+	["a system digest", { sender: "salesforceadmin@example.test" }],
+	["a campaign", { sender: "emails@pro.example.test" }],
+	["a listing blast", { sender: "eblasts@example.test" }],
+	["a search alert", { sender: "updates@search.example.test" }],
 	["a spam digest", { sender: "digest@example.test" }],
 	[
 		"mail that does not address the partner",
@@ -305,6 +327,14 @@ for (const [name, mail] of [
 		},
 	],
 	["a blind copy", { sender: "blind@example.test", recipients: [] }],
+	[
+		"a blind-copied listing",
+		{
+			sender: "listing@example.test",
+			recipients: [],
+			body: "Just listed at 123 Main Street",
+		},
+	],
 ] as const) {
 	test(`bulk mail stays off the line: ${name}`, async () => {
 		const { status, receipt, message_id } = await deliver(mail);

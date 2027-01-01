@@ -25,7 +25,7 @@ const deals = ambiguity_deals.map((deal) => ({
 }));
 const conversation = {
 	item: conversation_item,
-	conversation: conversation_rows,
+	conversation: conversation_rows.slice(0, 1),
 	deals: [],
 	decisions: [],
 	reviewed_deal_id: null,
@@ -43,6 +43,13 @@ test("links.same_mailbox_conversation", () => {
 		deal_id: cedar.deal_id,
 		rule: "conversation",
 	});
+});
+
+test("conflicting filings across partner mailboxes need review", () => {
+	assert.deepEqual(
+		linkLadder({ ...conversation, conversation: conversation_rows }),
+		{ outcome: "review", reason: "several_deals" },
+	);
 });
 
 test("a document for another deal conflicts with a conversation", () => {
@@ -95,23 +102,23 @@ test("links.reviewed_conflict", () => {
 	);
 });
 
-test("conversation uses the preceding 180 days from the acting mailbox", () => {
+test("conversation uses either partner's messages within 180 days in either direction", () => {
 	const [parent, foreign] = conversation_rows;
 	assert.ok(parent && foreign);
-	for (const occurred_on of ["2026-06-03", "2026-11-30"]) {
+	for (const occurred_on of ["2026-06-03", "2026-11-30", "2026-12-01"]) {
 		assert.deepEqual(
 			linkLadder({
 				...conversation,
-				conversation: [{ ...parent, occurred_on }, foreign],
+				conversation: [{ ...parent, mailbox: foreign.mailbox, occurred_on }],
 			}),
 			{ outcome: "linked", rule: "conversation", deal_id: cedar.deal_id },
 		);
 	}
-	for (const occurred_on of ["2026-06-02", "2026-12-01"]) {
+	for (const occurred_on of ["2026-06-02", "2027-06-01"]) {
 		assert.deepEqual(
 			linkLadder({
 				...conversation,
-				conversation: [{ ...parent, occurred_on }, foreign],
+				conversation: [{ ...parent, mailbox: foreign.mailbox, occurred_on }],
 			}),
 			{ outcome: "review", reason: "no_match" },
 		);
@@ -716,4 +723,101 @@ test("a shared work domain keeps competing practices in review", () => {
 		outcome: "review",
 		reason: "several_deals",
 	});
+});
+
+test("numbers before a street stay out of the filing address", () => {
+	const deal = {
+		deal_id: "ridge",
+		name: "Fable Ortho",
+		client_name: null,
+		properties: [
+			{ address: "999 Oak Ridge Ln", name: null },
+			{ address: "4627 Opa Locka Ln", name: null },
+		],
+	};
+	for (const subject of [
+		"Amendment 2 - 999 Oak Ridge Ln",
+		"2026-11-20 - 999 Oak Ridge Ln LOI",
+		"Invoice 4471 - 999 Oak Ridge Ln",
+		"Invoice 4471 999 Oak Ridge Ln",
+		"Suite 100 - 999 Oak Ridge Ln",
+		"995-999 Oak Ridge Ln",
+		"2026-11-20_999-Oak-Ridge-Ln_LOI.pdf",
+		"4627-Opa-Locka-Ln_Non-Binding-LOI.pdf",
+		"PSA Draft 4627-Opa-Locka-Lane",
+	]) {
+		const choices = rankFilingChoices({
+			...franchise,
+			deals: [deal],
+			text: "",
+			subject,
+		});
+		assert.deepEqual(
+			choices.map((c) => c.id),
+			["ridge"],
+			subject,
+		);
+	}
+	const sites = rankFilingChoices({
+		...franchise,
+		deals: [],
+		text: "",
+		subject: "2026-11-20_999-Oak-Ridge-Ln_LOI.pdf",
+	});
+	assert.deepEqual(
+		sites.map((c) => c.name),
+		["999 Oak Ridge Ln"],
+	);
+});
+
+test("a common word or a title before a dash cannot file unrelated mail", () => {
+	for (const [name, subject] of [
+		["Community Trust", "Your community newsletter"],
+		["Community & Trust", "Your community newsletter"],
+		["The Community Trust", "The community newsletter"],
+		["Community LLC", "Your community newsletter"],
+		["Renewal - Fable Ortho", "Renewal of your subscription"],
+		["Springfield - Fable Ortho", "Springfield market report"],
+		["Springfield Market - Fable Ortho", "Springfield market report"],
+	] as const) {
+		const deal = { deal_id: "fable", name, client_name: null, properties: [] };
+		const rank = (title: string) =>
+			rankFilingChoices({
+				...franchise,
+				deals: [deal],
+				text: "",
+				subject: title,
+			});
+		assert.deepEqual(rank(subject), [], name);
+		assert.equal(rank(name)[0]?.id, deal.deal_id, name);
+	}
+});
+
+test("filename streets and shortened trust names identify the same deal", () => {
+	const deal = {
+		deal_id: "ridge",
+		name: "Oakridge Bank Trust",
+		client_name: "Fable Bank & Trust",
+		properties: [{ address: "999 Oak Ridge Ln", name: null }],
+	};
+	for (const subject of [
+		"Fully Executed LOI - 999-Oak-Ridge-Ln_Non-Binding-LOI.pdf",
+		"PSA Draft 999-Oak-Ridge-Lane",
+		"LOI_999_Oak_Ridge_Ln.pdf",
+		"Oakridge Bank LOI Draft",
+		"Fable Bank proposal",
+	]) {
+		const choices = rankFilingChoices({
+			deals: [deal],
+			leads: [],
+			vendors: [],
+			text: "",
+			subject,
+		});
+		assert.deepEqual(
+			choices.map((c) => c.id),
+			["ridge"],
+			subject,
+		);
+	}
 });

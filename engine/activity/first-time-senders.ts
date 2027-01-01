@@ -30,6 +30,7 @@ type Captured = {
 	subject: string;
 	body: string;
 	split?: { authored: string };
+	bulk?: boolean;
 };
 
 const PREVIEW_LENGTH = 280;
@@ -53,7 +54,7 @@ export async function recordFirstTimeSender(
 	email: Captured,
 	received_at: string,
 ) {
-	if (bulkMailSender(email.sender)) return false;
+	if (email.bulk || bulkMailSender(email.sender)) return false;
 	const addressed = email.recipients.map(({ address }) => address);
 	const {
 		rows: [result],
@@ -82,12 +83,12 @@ export async function readFirstTimeSenders(
 	tx: Transaction<DB>,
 ): Promise<FirstTimeSenders> {
 	const day = homeDayAt();
-	const start = sql`(${day}::timestamp at time zone 'America/Chicago')`;
+	const start = sql`((${day} - 6)::timestamp at time zone 'America/Chicago')`;
 	const end = sql`((${day} + 1)::timestamp at time zone 'America/Chicago')`;
 	const {
 		rows: [feed],
-	} = await sql<FirstTimeSenders>`
-		select ${day}::text as day, count(f.message_id)::int as count,
+	} = await sql<Omit<FirstTimeSenders, "count">>`
+		select ${day}::text as day,
 			coalesce(json_agg(json_build_object(
 				'message_id', f.message_id, 'sender', f.sender, 'sender_name', f.sender_name,
 				'subject', f.subject, 'preview', f.preview, 'received_at', ${isoMillis(sql.ref("f.received_at"))}
@@ -98,7 +99,8 @@ export async function readFirstTimeSenders(
 			and not exists (select from party_email p where p.address = f.sender)
 	`.execute(tx);
 	if (!feed) throw new Error("The new senders read returns one row");
-	return feed;
+	const items = feed.items.filter((item) => !bulkMailSender(item.sender));
+	return { ...feed, count: items.length, items };
 }
 
 async function sourceSender(tx: Transaction<DB>, message_id: string) {

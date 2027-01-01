@@ -1926,7 +1926,7 @@ test("a job names itself and a partner the engine knows", async () => {
 
 const otherMailbox = { ...MAIL_CAPTURE, "Engine-For-User": "dell" };
 
-test("a conversation link requires an earlier message from the acting mailbox", async () => {
+test("a conversation link is shared across partner mailboxes", async (t) => {
 	const conversation_id = "mailbox-scoped-thread";
 	const parent = await viaJob(
 		mail(
@@ -1947,11 +1947,12 @@ test("a conversation link requires an earlier message from the acting mailbox", 
 		rule: "conversation",
 	});
 	assert.deepEqual(same.body.about, [{ deal_id: DEAL }, { party_id: CASEY }]);
-	assert.deepEqual(foreign.body.link, {
-		outcome: "review",
-		reason: "no_match",
+	t.after(async () => {
+		await db.query(`begin; set local engine.job = 'old_system';
+			delete from email_mailbox where activity_id='${foreign.body.activity_id}'; commit`);
 	});
-	assert.deepEqual(foreign.body.about, [{ party_id: CASEY }]);
+	assert.deepEqual(foreign.body.link, same.body.link);
+	assert.deepEqual(foreign.body.about, same.body.about);
 });
 
 test("a reviewed deal defeats a conflicting job link and leaves partner saves available", async () => {
@@ -3066,6 +3067,7 @@ test("capture distinguishes street directions and transaction text from a signat
 		site = randomUUID();
 	await db.query(`begin; set local engine.job='old_system';
 		insert into deal(id,name,owner_user_id) values ('${target}','Silverwing Annex','${JOE}');
+		insert into deal(name,owner_user_id) values ('Oakridge Bank Trust','${JOE}'), ('Bellavista PLLC','${JOE}');
 		insert into property(id,address,name) values ('${site}','742 Fable Road NW','Meadowlark Medical Plaza');
 		insert into deal_property(deal_id,property_id) values ('${target}','${site}'); commit`);
 	for (const [subject, body, reason] of [
@@ -3086,6 +3088,32 @@ test("capture distinguishes street directions and transaction text from a signat
 			assert.equal(result.status, 201);
 			assert.deepEqual(result.body.link, { outcome: "review", reason });
 			assert.deepEqual(result.body.about, [{ party_id: CASEY }]);
+		});
+	}
+	for (const name of ["Oakridge Bank Trust", "Bellavista PLLC"]) {
+		const fields = {
+			subject: "Lunch plans",
+			body: `See you then.\n\nAlex Example\n${name}\nalex@broker.test`,
+		};
+		await t.test(`known contact signing with ${name}`, async () => {
+			const { status, body } = await viaJob(mail(randomUUID(), fields));
+			assert.equal(status, 201);
+			assert.deepEqual(body.about, [{ party_id: CASEY }]);
+			assert.deepEqual(body.link, { outcome: "review", reason: "no_match" });
+		});
+		await t.test(`stranger signing with ${name}`, async () => {
+			const message = mail(randomUUID(), {
+				...fields,
+				sender: "stranger@example.test",
+			});
+			const { status, body } = await viaJob(message);
+			assert.equal(status, 201);
+			assert.partialDeepStrictEqual(body, {
+				activity_id: null,
+				about: [],
+				first_time_sender: true,
+			});
+			assert.deepEqual(await stored(message.email.message_id), []);
 		});
 	}
 });
