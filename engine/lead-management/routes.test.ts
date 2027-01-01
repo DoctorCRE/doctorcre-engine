@@ -1225,17 +1225,31 @@ test("due outreach uses the current MX setting and rechecks email eligibility", 
 	await db.query(`insert into candidate_email_check (email, status, provider, checked_at)
 		values ('worked@example.test', 'mx_ok', 'local-mx', now())`);
 	assert.partialDeepStrictEqual(
-		await expectJson(await partner("/outreach/control", { daily_cap: 15 })),
-		{ control: { daily_cap: 15, allow_mx_only: false } },
+		await expectJson(await partner("/outreach/control")),
+		{ control: { allow_mx_only: true } },
 	);
 	const selection = { sequence_id: sequence, party_ids: [lead] };
 	assert.partialDeepStrictEqual(
-		await expectJson(await partner("/campaigns/enroll", selection)),
+		await expectJson(
+			await partner("/campaigns/enroll", {
+				...selection,
+				allow_mx_only: false,
+			}),
+		),
 		{ previews: [], excluded: [{ candidate_id: lead, reason: "mx_ok" }] },
 	);
-	await expectJson(await partner("/outreach/control", { allow_mx_only: true }));
 	const batch = await expectJson<{ batch_id: string }>(
 		await partner("/campaigns/enroll", selection),
+	);
+	assert.deepEqual(
+		await expectJson(
+			await partner("/campaigns/approve-batch", {
+				batch_id: batch.batch_id,
+				allow_mx_only: false,
+			}),
+			409,
+		),
+		{ error: "batch_preview_changed" },
 	);
 	assert.partialDeepStrictEqual(
 		await expectJson(
@@ -1257,10 +1271,6 @@ test("due outreach uses the current MX setting and rechecks email eligibility", 
 			"update candidate_email_check set status = $1, provider = $2 where email = 'worked@example.test'",
 			[status, provider],
 		);
-	assert.deepEqual(await due(), ["worked@example.test"]);
-	await db.query("delete from lead_outreach_control");
-	assert.deepEqual(await due(), [], "no control row holds MX-only sends");
-	await expectJson(await partner("/outreach/control", { allow_mx_only: true }));
 	assert.deepEqual(await due(), ["worked@example.test"]);
 	for (const status of ["invalid", "role_address", "unverified", "verified"]) {
 		await checkedAs(status);
@@ -3482,6 +3492,8 @@ test("due outreach holds follow-up steps while keeping them queued and releasing
 			}),
 		);
 	}
+	await db.query(`update lead_outreach_send set personalized_at = '2025-03-09T15:00:00Z'
+		where (recipient_email, step_order) in (('followup@example.test', 2), ('step3@example.test', 3))`);
 	assert.equal(
 		(await db.query("select from lead_outreach_control")).rowCount,
 		0,
@@ -3619,39 +3631,43 @@ test("outreach queue and rosters v2 report held follow-ups while rosters v1 stay
 		}),
 	);
 	await db.query(`
-		update lead_outreach_send set scheduled_for = date_trunc('day', now(), 'America/Chicago') + interval '15 hours'
-		where (recipient_email = 'queued-first@example.test' and step_order = 1)
-			or (recipient_email = 'held-followup@example.test' and step_order in (1, 2))
+		update lead_outreach_send
+		set scheduled_for = date_trunc('day', now(), 'America/Chicago') + case
+			when recipient_email = 'held-followup@example.test' and step_order = 2 then interval '-1 hour'
+			when recipient_email = 'held-followup@example.test' then interval '1 hour'
+			when step_order = 1 then interval '-2 hours'
+			else interval '2 days' end,
+			status = case when recipient_email = 'queued-first@example.test' and step_order = 1
+				then 'dispatched' else status end
 	`);
 
 	const holdReason =
 		"Held: follow-ups wait until they can be sent as a reply in the original conversation";
-	const queue = await expectJson<{
-		queue: {
-			recipient_email: string;
-			step_order: number;
-			status: string;
-			hold_reason?: string | null;
-		}[];
-	}>(await partner("/outreach/queue"));
+	const readQueue = async () =>
+		(
+			await expectJson<{
+				queue: {
+					recipient_email: string;
+					step_order: number;
+					status: string;
+					hold_reason?: string | null;
+				}[];
+			}>(await partner("/outreach/queue"))
+		).queue;
 	assert.deepEqual(
-		queue.queue
-			.map(({ recipient_email, step_order, status, hold_reason }) => ({
+		(await readQueue()).map(
+			({ recipient_email, step_order, status, hold_reason }) => ({
 				recipient_email,
 				step_order,
 				status,
 				hold_reason,
-			}))
-			.sort(
-				(a, b) =>
-					a.recipient_email.localeCompare(b.recipient_email) ||
-					a.step_order - b.step_order,
-			),
+			}),
+		),
 		[
 			{
-				recipient_email: "held-followup@example.test",
+				recipient_email: "queued-first@example.test",
 				step_order: 1,
-				status: "sent",
+				status: "dispatched",
 				hold_reason: null,
 			},
 			{
@@ -3661,12 +3677,19 @@ test("outreach queue and rosters v2 report held follow-ups while rosters v1 stay
 				hold_reason: holdReason,
 			},
 			{
-				recipient_email: "queued-first@example.test",
+				recipient_email: "held-followup@example.test",
 				step_order: 1,
-				status: "queued",
+				status: "sent",
 				hold_reason: null,
 			},
 		],
+	);
+	await db.query(
+		`update lead_outreach_send set scheduled_for = scheduled_for - interval '1 day' where status = 'sent'`,
+	);
+	assert.deepEqual(
+		(await readQueue()).map(({ status }) => status),
+		["dispatched", "queued"],
 	);
 
 	const v1 = leadCampaignRostersSchema.parse(

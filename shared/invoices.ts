@@ -48,6 +48,19 @@ export type BillingReview = {
 		status: "candidate" | "unmatched" | "recorded" | "conflict";
 		payment_id: string | null;
 	}[];
+	invoice_emails?: (Pick<
+		HeldInvoices["invoices"][number],
+		| "invoice_id"
+		| "deal_name"
+		| "client_name"
+		| "property_address"
+		| "email_date"
+		| "sender"
+	> & {
+		status: "candidate" | "unmatched" | "recorded";
+		deal_id: string | null;
+		payment_id: string | null;
+	})[];
 };
 
 export type InvoiceTracker = {

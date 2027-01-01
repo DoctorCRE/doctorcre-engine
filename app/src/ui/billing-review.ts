@@ -2,6 +2,7 @@ import type { BillingReview, InvoiceTracker } from "../../../shared/invoices.ts"
 
 type Earned = BillingReview["earned"][number];
 type Receipt = BillingReview["receipts"][number];
+type InvoiceEmail = NonNullable<BillingReview["invoice_emails"]>[number];
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const reasons = {
   recorded: "Payment already recorded",
@@ -9,7 +10,12 @@ const reasons = {
   unmatched: "No single matching installment",
   candidate: "Check the invoice and receipt",
 };
-const text = (value: unknown) => typeof value === "string" && value.trim().length > 0;
+const invoiceEmailReasons = {
+  candidate: "Check the invoice email",
+  unmatched: reasons.unmatched,
+  recorded: "Invoice already recorded",
+};
+const text = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 const amount = (value: unknown) => typeof value === "string" && /^\d{1,12}\.\d{2}$/.test(value) && Number(value) > 0;
 const day = (value: unknown) =>
   typeof value === "string" &&
@@ -77,6 +83,30 @@ function receiptGroups(doc: Document, snapshot: InvoiceTracker, receipts: Receip
   return { possible, review };
 }
 
+function invoiceEmailItems(doc: Document, emails: BillingReview["invoice_emails"]) {
+  if (!Array.isArray(emails)) return [];
+  return emails
+    .filter(
+      (item: InvoiceEmail) =>
+        item && text(item.deal_name) && day(item.email_date) && Object.hasOwn(invoiceEmailReasons, item.status),
+    )
+    .map((item: InvoiceEmail) => {
+      const description = [
+        item.client_name,
+        item.property_address,
+        `Email dated ${item.email_date}`,
+        invoiceEmailReasons[item.status],
+      ]
+        .filter(text)
+        .join(" · ");
+      const href =
+        item.status !== "unmatched" && text(item.deal_id)
+          ? `/deals?deal=${encodeURIComponent(item.deal_id)}`
+          : undefined;
+      return billingItem(doc, item.deal_name, description, href);
+    });
+}
+
 export function renderBillingReview(host: HTMLDetailsElement | null, snapshot: InvoiceTracker | null) {
   if (!host) return;
   if (!snapshot) host.open = false;
@@ -96,7 +126,8 @@ export function renderBillingReview(host: HTMLDetailsElement | null, snapshot: I
     );
   });
   const { possible, review } = receiptGroups(doc, snapshot, data.receipts);
-  const count = earned.length + possible.length + review.length;
+  const invoiceEmails = invoiceEmailItems(doc, data.invoice_emails);
+  const count = earned.length + possible.length + review.length + invoiceEmails.length;
   if (!count) return;
   const summary = doc.createElement("summary");
   summary.textContent = `Your billing review (${count}) · All accounts`;
@@ -105,6 +136,7 @@ export function renderBillingReview(host: HTMLDetailsElement | null, snapshot: I
     ["Awaiting billing", earned],
     ["Possible receipts", possible],
     ["Needs review", review],
+    ["Invoice emails to review", invoiceEmails],
   ] as const) {
     if (!items.length) continue;
     const heading = doc.createElement("h3");
