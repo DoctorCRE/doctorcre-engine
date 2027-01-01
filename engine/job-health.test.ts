@@ -4,12 +4,17 @@ import { registerHooks } from "node:module";
 import { after, before, mock, type TestContext, test } from "node:test";
 import { readOntologyCatalog } from "../scripts/ontology-catalog.ts";
 import type { SystemJobs } from "../shared/system-jobs.ts";
-import { checkStoppedJobsAndAlert, runTrackedJob } from "./job-health.ts";
+import { dispatchDocBackup } from "./doc-backup.ts";
+import {
+	checkDocQueues,
+	checkStoppedJobsAndAlert,
+	runTrackedJob,
+} from "./job-health.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
 const { db, setup, cleanup, request, save, writerUrl } = doorTest();
-const [joe, dell] = [randomUUID(), randomUUID()];
+const [joe, dell, sender] = [randomUUID(), randomUUID(), randomUUID()];
 const T = Date.parse("2026-12-01T15:00:00.000Z");
 const at = (minutes: number) => new Date(T + minutes * 60_000);
 const iso = (minutes: number) => at(minutes).toISOString();
@@ -19,7 +24,8 @@ before(async () => {
 	await setup();
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
-			('${joe}', 'person', 'Joe Example'), ('${dell}', 'person', 'Dell Example');
+			('${joe}', 'person', 'Joe Example'), ('${dell}', 'person', 'Dell Example'),
+			('${sender}', 'person', 'Example Sender');
 		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into party_email (party_id, address, label, is_primary) values
 			('${joe}', 'joe@example.test', 'work', true), ('${dell}', 'dell@example.test', 'work', true);
@@ -624,6 +630,128 @@ test("a stopped job emails Joe alone, waits six hours before repeating, and send
 	]);
 });
 
+async function queueDocJobs(
+	t: TestContext,
+	owner: string,
+	waiting: { judgment?: number; work?: number },
+) {
+	const [activity, event] = [randomUUID(), randomUUID()];
+	const old = (sql: string) =>
+		db.query(`begin; set local engine.job = 'old_system'; ${sql} commit;`);
+	t.after(() =>
+		old(`delete from doc_work where event_id = '${event}';
+			delete from doc_event where id = '${event}';
+			delete from doc_judgment_job where activity_id = '${activity}';`),
+	);
+	if (waiting.judgment !== undefined)
+		await old(`
+			insert into activity (id, kind, happened_at) values ('${activity}', 'email', '${iso(0)}');
+			insert into activity_about (activity_id, party_id) values ('${activity}', '${sender}');
+			insert into email (activity_id, message_id, sender, subject, body)
+				values ('${activity}', '${activity}', 'sender@example.test', 'Example', 'Example body');
+			insert into email_mailbox (activity_id, user_id) values ('${activity}', '${owner}');
+			insert into doc_judgment_job (owner_user_id, activity_id, idempotency_key, kind, created_at)
+				values ('${owner}', '${activity}', gen_random_uuid(), 'email_summary', '${iso(-waiting.judgment)}');`);
+	if (waiting.work !== undefined)
+		await old(`
+			insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+				values ('${event}', '${event}', 'weekly_practice_list', '${owner}', 'practice', '${owner}', '1');
+			insert into doc_work (event_id, owner_user_id, run_ceiling_seconds, spend_ceiling_cents, created_at)
+				values ('${event}', '${owner}', 60, 0, '${iso(-waiting.work)}');`);
+	return { activity, event };
+}
+
+const queueHealth = async () =>
+	(await health())
+		.filter(({ job_name }) => job_name.startsWith("doc_"))
+		.map(({ job_name, owner, last_outcome }) => [job_name, owner, last_outcome])
+		.sort();
+
+test("a partner's Doc queue turns unhealthy once mail waits two hours or work waits a day", async (t) => {
+	await emptyLedger();
+	await queueDocJobs(t, joe, { judgment: 119, work: 24 * 60 - 1 });
+	await queueDocJobs(t, dell, { judgment: 121, work: 24 * 60 + 1 });
+	await checkDocQueues(writerUrl, at(0), 240);
+	assert.deepEqual(await queueHealth(), [
+		["doc_judgment_queue", "dell", "failed"],
+		["doc_judgment_queue", "joe", "ok"],
+		["doc_work_queue", "dell", "failed"],
+		["doc_work_queue", "joe", "ok"],
+	]);
+});
+
+test("a stalled Doc queue emails Joe which partner's Mac to check, even while the backup dispatch runs cleanly", async (t) => {
+	await emptyLedger();
+	const { activity } = await queueDocJobs(t, dell, { judgment: 9 * 24 * 60 });
+	await runTrackedJob(
+		writerUrl,
+		{ jobName: "doc_backup", expectedIntervalMinutes: 240, now: () => at(0) },
+		() => dispatchDocBackup({ DOC_BACKUP: "false" }),
+	);
+	const sent: Mail[] = [];
+	const env = mailEnv(sent, new Set());
+	await checkDocQueues(writerUrl, at(0), 240);
+	await checkStoppedJobsAndAlert(env, at(0));
+	assert.equal(sent[0]?.to, "joe@example.test");
+	assert.equal(sent[0]?.subject, "DoctorCRE: Doc mail queue stopped");
+	assert.match(
+		sent[0]?.text ?? "",
+		/- Doc mail queue for Dell \(Engine\): a job has waited more than 2 hours\. Check that Dell's Mac is on and Doc is running\./,
+	);
+	mock.timers.enable({ apis: ["Date"], now: T });
+	t.after(() => mock.timers.reset());
+	const response = await request({ user: "dell" }, "job-runs/system", {
+		method: "GET",
+	});
+	const { jobs } = (await response.json()) as SystemJobs;
+	assert.deepEqual(
+		jobs.map(({ label, owner_slug, status }) => [label, owner_slug, status]),
+		[
+			["Doc backup dispatch", null, "healthy"],
+			["Doc mail queue", "dell", "failing"],
+			["Doc mail queue", "joe", "healthy"],
+			["Doc work queue", "dell", "healthy"],
+			["Doc work queue", "joe", "healthy"],
+		],
+	);
+
+	await db.query("delete from doc_judgment_job where activity_id = $1", [
+		activity,
+	]);
+	await checkDocQueues(writerUrl, at(15), 240);
+	await checkStoppedJobsAndAlert(env, at(15));
+	assert.equal(sent[1]?.subject, "DoctorCRE: Doc mail queue is running again");
+});
+
+test("a claim its Mac abandoned counts as waiting, and a retried job waits from its last failure", async (t) => {
+	await emptyLedger();
+	const abandoned = await queueDocJobs(t, joe, { judgment: 180 });
+	await db.query(
+		`update doc_judgment_job set state = 'working', claim_id = uuidv7(),
+			claim_until = $2, claim_source_hash = '\\x00' where activity_id = $1`,
+		[abandoned.activity, iso(5)],
+	);
+	const retried = await queueDocJobs(t, dell, { judgment: 180 });
+	await db.query(
+		`insert into job_run (job_name, source, owner_user_id, started_at, finished_at, outcome, failure_kind)
+		select 'doc_judgment.' || id, 'mac_job', owner_user_id, $2, $2, 'failed', 'judgment_failed'
+		from doc_judgment_job where activity_id = $1`,
+		[retried.activity, iso(-60)],
+	);
+	const mail = async () =>
+		(await queueHealth()).filter(([name]) => name === "doc_judgment_queue");
+	await checkDocQueues(writerUrl, at(0), 240);
+	assert.deepEqual(await mail(), [
+		["doc_judgment_queue", "dell", "ok"],
+		["doc_judgment_queue", "joe", "ok"],
+	]);
+	await checkDocQueues(writerUrl, at(6), 240);
+	assert.deepEqual(await mail(), [
+		["doc_judgment_queue", "dell", "ok"],
+		["doc_judgment_queue", "joe", "failed"],
+	]);
+});
+
 test("overlapping ticks email a stopped job once", async () => {
 	await emptyLedger();
 	const warn = mock.method(console, "warn", () => {});
@@ -725,7 +853,28 @@ test("the scheduled sweep records every tracked Engine job and then checks for s
 	await db.query(`insert into job_health (job_name, source, last_started_at, last_finished_at, last_outcome,
 			last_failure_kind, consecutive_failures, expected_interval_minutes)
 		values ('studio.backup', 'mac_job', now() - interval '1 hour', now() - interval '1 hour', 'failed', 'unknown', 2, 60)`);
+	const { activity } = await queueDocJobs(t, joe, { judgment: 180 });
+	await db.query(
+		"update doc_judgment_job set state = 'failed' where activity_id = $1",
+		[activity],
+	);
+	await db.query(
+		`insert into job_run (job_name, source, owner_user_id, started_at, finished_at, outcome, failure_kind)
+		select 'doc_judgment.' || id, 'mac_job', owner_user_id, now() - interval '20 minutes',
+			now() - interval '20 minutes', 'failed', 'judgment_failed'
+		from doc_judgment_job where activity_id = $1`,
+		[activity],
+	);
 	await tick("2026-12-22T16:00:00Z");
+	assert.deepEqual(
+		(
+			await db.query(
+				"select state from doc_judgment_job where activity_id = $1",
+				[activity],
+			)
+		).rows,
+		[{ state: "queued" }],
+	);
 	assert.deepEqual(
 		(
 			await db.query(
@@ -737,10 +886,15 @@ test("the scheduled sweep records every tracked Engine job and then checks for s
 			"contract_date_warnings",
 			"direct_publisher",
 			"doc_backup",
+			"doc_judgment_queue",
+			"doc_judgment_queue",
+			"doc_judgment_retries",
 			"doc_morning_lists",
 			"doc_question_files",
 			"doc_standing_jobs",
 			"document_extractions",
+			"doc_work_queue",
+			"doc_work_queue",
 			"marketing_publisher",
 			"marketing_review_close",
 			"meta_sync",

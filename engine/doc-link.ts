@@ -9,6 +9,7 @@ import {
 import type { Json } from "./database.d.ts";
 import { type DocFolderReport, docFolderReport } from "./doc-file-binding.ts";
 import {
+	type DocCatalog,
 	type DocLiveReady,
 	type DocProvider,
 	defaultDocChoices,
@@ -242,6 +243,17 @@ export async function issueDocLink(
 	return { credential };
 }
 
+// A Mac that stopped checking in cannot still be ready. Its last sign-in or plan problem stays visible.
+function withoutStaleReady<T extends DocCatalog[number]>(report: T): T {
+	const last = (value: DocLinkReadiness | null) =>
+		value === "ready" ? null : value;
+	return {
+		...report,
+		readiness: last(report.readiness),
+		mail_readiness: last(report.mail_readiness),
+	};
+}
+
 export async function docLinkPresence(
 	tx: Transaction<DB>,
 	owner: string,
@@ -265,7 +277,9 @@ export async function docLinkPresence(
 		(current && (await docLinkOnline(binding, current.credential_hash, false)));
 	const status =
 		link.status === "mac_off" && settings && online ? "ready" : link.status;
-	const providers = await readDocCatalog(tx, owner);
+	const connected = status !== "not_set_up" && status !== "mac_off";
+	const catalog = await readDocCatalog(tx, owner);
+	const providers = connected ? catalog : catalog.map(withoutStaleReady);
 	const publicReason = settings ? reportedDocLinkReason(reason) : reason;
 	const folderLink =
 		settings &&
@@ -280,7 +294,7 @@ export async function docLinkPresence(
 		status,
 		readiness_code: status === "ready" ? "doc_ready" : link.readiness_code,
 		...(publicReason && { reason: publicReason }),
-		connected: status !== "not_set_up" && status !== "mac_off",
+		connected,
 		...(settings &&
 			link.issued_at && {
 				protocol: {

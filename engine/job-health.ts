@@ -7,6 +7,8 @@ import {
 	type PortalMailSenderBindings,
 	portalMailSender,
 } from "./client-portal/mail.ts";
+import { docLinkOwnerTransaction } from "./doc-link.ts";
+import { judgmentRun } from "./doc-queue-judgment.ts";
 import { failureKind } from "./failure.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
@@ -19,6 +21,7 @@ const ENGINE_JOB_LABELS = {
 	contract_date_warnings: "Contract date warnings",
 	direct_publisher: "Direct publisher",
 	doc_backup: "Doc backup dispatch",
+	doc_judgment_retries: "Doc mail retries",
 	doc_morning_lists: "Doc morning lists",
 	doc_question_files: "Doc question file cleanup",
 	doc_standing_jobs: "Doc standing job dispatch",
@@ -34,9 +37,21 @@ const ENGINE_JOB_LABELS = {
 	workflow_suggestions: "Deal workflow suggestions",
 } as const;
 type EngineJob = keyof typeof ENGINE_JOB_LABELS;
-const engineJobLabels = new Map<string, string>(
-	Object.entries(ENGINE_JOB_LABELS),
+const DOC_QUEUES = {
+	doc_judgment_queue: { label: "Doc mail queue", hours: 2 },
+	doc_work_queue: { label: "Doc work queue", hours: 24 },
+} as const;
+type DocQueue = keyof typeof DOC_QUEUES;
+const docQueueHours = new Map<string, number>(
+	Object.entries(DOC_QUEUES).map(([name, { hours }]) => [name, hours]),
 );
+const engineJobLabels = new Map<string, string>([
+	...Object.entries(ENGINE_JOB_LABELS),
+	...Object.entries(DOC_QUEUES).map(([name, { label }]): [string, string] => [
+		name,
+		label,
+	]),
+]);
 
 const JOB_NAME = /^[a-z0-9][a-z0-9_.-]{0,79}$/;
 const FAILURE_KIND = /^[A-Za-z0-9_.:-]{1,80}$/;
@@ -249,7 +264,9 @@ const lastGoodRun = (job: JobHealth) =>
 	Date.parse(job.last_ok_at ?? job.last_started_at);
 
 function jobStatus(job: JobHealth, now: number): SystemJobStatus {
-	if (job.consecutive_failures >= FAILING_AFTER) return "failing";
+	// A queue fails its check only after hours of waiting, so one reading is enough.
+	const failingAfter = docQueueHours.has(job.job_name) ? 1 : FAILING_AFTER;
+	if (job.consecutive_failures >= failingAfter) return "failing";
 	const interval = job.expected_interval_minutes;
 	if (interval && now - lastGoodRun(job) > interval * 60_000 * OVERDUE_GRACE)
 		return "overdue";
@@ -312,10 +329,17 @@ function jobTitle(job: JobHealth) {
 	return `${jobLabel(job.job_name)}${owner} (${source})`;
 }
 
+function failingProblem(job: JobHealth) {
+	const hours = docQueueHours.get(job.job_name);
+	if (hours === undefined)
+		return `failed ${job.consecutive_failures} runs in a row. Reason: ${job.last_failure_kind}.`;
+	return `a job has waited more than ${hours} hours. Check that ${capitalized(job.owner_slug ?? "the partner")}'s Mac is on and Doc is running.`;
+}
+
 function stoppedLine(job: JobHealth, now: number) {
 	const problem =
 		jobStatus(job, now) === "failing"
-			? `failed ${job.consecutive_failures} runs in a row. Reason: ${job.last_failure_kind}.`
+			? failingProblem(job)
 			: `no good run for ${duration(now - lastGoodRun(job))}; it should run every ${duration((job.expected_interval_minutes ?? 0) * 60_000)}.`;
 	const commit = job.commit_sha ? ` Commit ${job.commit_sha.slice(0, 7)}.` : "";
 	return `- ${jobTitle(job)}: ${problem}${commit}`;
@@ -354,6 +378,61 @@ function alertEmail(
 			`System health: ${origin}/status`,
 		].join("\n"),
 	};
+}
+
+// A queued job, or one whose claim lapsed, is waiting. A retried judgment waits from its last failure.
+function readStalledQueues(writer: string, owner: string, now: Date) {
+	return docLinkOwnerTransaction(writer, owner, async (tx) => {
+		const waiting = sql`owner_user_id = ${owner}
+			and (state = 'queued' or (state = 'working' and claim_until <= ${now}))`;
+		const before = (queue: DocQueue) =>
+			sql`${now}::timestamptz - ${DOC_QUEUES[queue].hours} * interval '1 hour'`;
+		const { rows } = await sql<Record<DocQueue, boolean>>`
+			select exists (
+				select from doc_judgment_job j where ${waiting} and coalesce((
+					select max(r.finished_at) from job_run r where r.job_name = ${judgmentRun(sql`j.id`)}
+				), j.created_at) < ${before("doc_judgment_queue")}
+			) as doc_judgment_queue, exists (
+				select from doc_work where ${waiting} and created_at < ${before("doc_work_queue")}
+			) as doc_work_queue`.execute(tx);
+		return rows[0];
+	});
+}
+
+// Each partner's queue has its own health row, so a clean or switched-off backup dispatch cannot hide a stall.
+export async function checkDocQueues(
+	writer: string,
+	now: Date,
+	expectedIntervalMinutes: number,
+) {
+	const partners = await nextTransaction(writer, "job", (tx) =>
+		tx
+			.selectFrom("app_user")
+			.select(["id", "slug"])
+			.where("is_account_partner", "=", true)
+			.orderBy("slug")
+			.execute(),
+	);
+	for (const { id, slug } of partners) {
+		const stalled = await readStalledQueues(writer, id, now);
+		for (const queue of ["doc_judgment_queue", "doc_work_queue"] as const)
+			await saveJobRun(
+				writer,
+				{ ...HEALTH_STAMP, for_user: slug },
+				{
+					jobName: queue,
+					source: "engine_cron",
+					startedAt: now,
+					finishedAt: now,
+					outcome: stalled?.[queue] ? "failed" : "ok",
+					failureKind: stalled?.[queue]
+						? `waiting_over_${DOC_QUEUES[queue].hours}_hours`
+						: null,
+					commitSha: null,
+					expectedIntervalMinutes,
+				},
+			);
+	}
 }
 
 function healthTransaction<T>(

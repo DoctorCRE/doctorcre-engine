@@ -10,10 +10,12 @@ import {
 	fileWithoutJudgment,
 	finishDocJudgment,
 	type JudgmentInput,
+	retryFailedJudgments,
 	saveDocJudgment,
 	splitBody,
 	validateJudgment,
 } from "./doc-queue-judgment.ts";
+import type { LiveChannelBinding } from "./live/session.ts";
 import { copyTest } from "./test-copy.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
@@ -62,7 +64,7 @@ before(async () => {
 });
 afterEach(() =>
 	db.query(
-		"begin; select set_config('engine.job', 'old_system', true); delete from doc_judgment_job; commit;",
+		"begin; select set_config('engine.job', 'old_system', true); delete from doc_judgment_job; delete from job_run; commit;",
 	),
 );
 after(cleanup);
@@ -833,4 +835,161 @@ test("saveDocJudgment returns 422 on invalid email_filing result and falls back 
 	assert.deepEqual(fallbackProposals, [
 		{ kind: "possible_new_deal", status: "pending", filing_scope: "deal" },
 	]);
+});
+
+const claimMail = () =>
+	docLinkOwnerTransaction(connectionString, JOE, (tx) =>
+		claimDocWork(tx, JOE, "mac_with_judgment"),
+	);
+async function failNextMail() {
+	const work = await claimMail();
+	assert.ok(work && work.kind !== "turn");
+	assert.equal(
+		await docLinkOwnerTransaction(connectionString, JOE, (tx) =>
+			saveDocJudgment(tx, JOE, work.claim_id, { kind: "failed" }),
+		),
+		204,
+	);
+}
+const jobState = async (activity: string) =>
+	(
+		await db.query(
+			"select state from doc_judgment_job where activity_id = $1",
+			[activity],
+		)
+	).rows.map(({ state }) => state);
+const ageFailures = (minutes: number) =>
+	db.query(
+		`update job_run set started_at = started_at - make_interval(mins => $1),
+			finished_at = finished_at - make_interval(mins => $1)`,
+		[minutes],
+	);
+const retry = () => retryFailedJudgments(connectionString);
+
+test("a failed judgment returns to the queue after 15 minutes, then after an hour, and stops at three attempts", async () => {
+	const activity = await seedEmail(200);
+	await asJob("mail_capture", JOE, [
+		["select queue_email_summary($1)", [activity]],
+	]);
+
+	await failNextMail();
+	await ageFailures(14);
+	await retry();
+	assert.deepEqual(await jobState(activity), ["failed"]);
+	await ageFailures(1);
+	await retry();
+	assert.deepEqual(await jobState(activity), ["queued"]);
+
+	await failNextMail();
+	await ageFailures(59);
+	await retry();
+	assert.deepEqual(await jobState(activity), ["failed"]);
+	await ageFailures(1);
+	await retry();
+	assert.deepEqual(await jobState(activity), ["queued"]);
+
+	await failNextMail();
+	await ageFailures(30 * 24 * 60);
+	await retry();
+	assert.deepEqual(await jobState(activity), ["failed"]);
+});
+
+test("a retried judgment can still be answered", async () => {
+	const activity = await seedEmail(201);
+	await asJob("mail_capture", JOE, [
+		["select queue_email_summary($1)", [activity]],
+	]);
+	await failNextMail();
+	await ageFailures(15);
+	await retry();
+	const work = await claimMail();
+	assert.ok(work?.kind === "email_summary");
+	assert.equal(
+		await docLinkOwnerTransaction(connectionString, JOE, (tx) =>
+			saveDocJudgment(tx, JOE, work.claim_id, {
+				kind: "answered",
+				result: {
+					summary: "Lease terms need review",
+					action_title: null,
+					quote: "Please review the lease terms by Friday.",
+				},
+			}),
+		),
+		204,
+	);
+	await ageFailures(24 * 60);
+	await retry();
+	assert.deepEqual(await jobState(activity), ["answered"]);
+});
+
+test("a judgment that could never run and a filing already handed to the partner are not retried", async () => {
+	const nobodyNamed = await seedEmail(202);
+	await asJob("mail_capture", JOE, [
+		["select queue_introduction($1)", [nobodyNamed]],
+	]);
+	assert.equal(
+		await docLinkOwnerTransaction(connectionString, JOE, (tx) =>
+			claimDocWork(tx, JOE, "mac_with_introduction"),
+		),
+		null,
+	);
+	const handedOver = await seedEmail(203);
+	await queueFilingJob(handedOver, [{ deal_id: DEAL_A }]);
+	await failNextMail();
+	await ageFailures(24 * 60);
+	await retry();
+	assert.deepEqual(await jobState(nobodyNamed), ["failed"]);
+	assert.deepEqual(await jobState(handedOver), ["failed"]);
+});
+
+test("a requeued judgment wakes the partner's Mac", async () => {
+	const activity = await seedEmail(204);
+	await asJob("mail_capture", JOE, [
+		["select queue_email_summary($1)", [activity]],
+	]);
+	await failNextMail();
+	await ageFailures(15);
+	const requests: unknown[] = [];
+	const channel: LiveChannelBinding = {
+		getByName: () => ({
+			fetch: async (request) => {
+				requests.push(await request.json());
+				return Response.json({});
+			},
+		}),
+	};
+	await retryFailedJudgments(connectionString, channel);
+	const {
+		rows: [job],
+	} = await db.query("select id from doc_judgment_job where activity_id = $1", [
+		activity,
+	]);
+	assert.match(
+		JSON.stringify(requests),
+		new RegExp(`"user_mac","userId":"${JOE}"`),
+	);
+	assert.match(JSON.stringify(requests), new RegExp(job.id));
+});
+
+test("a poll that fails an expired judgment still claims the next one", async () => {
+	const [expired, next] = [await seedEmail(205), await seedEmail(206)];
+	await asJob("mail_capture", JOE, [
+		["select queue_email_summary($1)", [expired]],
+	]);
+	assert.ok(await claimMail());
+	await db.query(
+		"update doc_judgment_job set claim_id = uuidv7(interval '-181 seconds') where activity_id = $1",
+		[expired],
+	);
+	await db.query(
+		"update doc_judgment_job set claim_until = uuid_extract_timestamp(claim_id) + interval '180 seconds' where activity_id = $1",
+		[expired],
+	);
+	await asJob("mail_capture", JOE, [
+		["select queue_email_summary($1)", [next]],
+	]);
+	const work = await claimMail();
+	assert.ok(work?.kind === "email_summary");
+	assert.equal(work.activity_id, next);
+	assert.deepEqual(await jobState(expired), ["failed"]);
 });

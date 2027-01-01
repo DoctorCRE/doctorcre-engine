@@ -24,8 +24,10 @@ import {
 	type judgmentClaimSchema,
 	type MailRecipients,
 } from "./doc-judgment-prompt.ts";
-import { recordDocPoll } from "./doc-link.ts";
-import { recordDocWorkReady } from "./live/doc-notices.ts";
+import { docLinkOwnerTransaction, recordDocPoll } from "./doc-link.ts";
+import { DocNotices, recordDocWorkReady } from "./live/doc-notices.ts";
+import type { LiveChannelBinding } from "./live/session.ts";
+import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
 
@@ -188,6 +190,7 @@ export async function failJudgment(
 		.where(eligible)
 		.returning([
 			"id",
+			"owner_user_id",
 			"kind",
 			"activity_id",
 			sql<
@@ -201,8 +204,70 @@ export async function failJudgment(
 		await fileWithoutJudgment(tx, failed);
 		// The next claim in this poll needs the partner's access.
 		await sql`select set_config('engine.job', '', true)`.execute(tx);
-	}
+	} else if (failed) await recordFailedAttempt(tx, failed);
 	return failed;
+}
+
+// The job table has no attempt count, so the run ledger holds one row for each failed attempt.
+export const judgmentRun = (id: RawBuilder<unknown>) =>
+	sql<string>`'doc_judgment.' || ${id}`;
+const MAX_ATTEMPTS = 3;
+const FIRST_RETRY_MINUTES = 15;
+
+async function recordFailedAttempt(
+	tx: Transaction<DB>,
+	job: { id: string; owner_user_id: string },
+) {
+	await sql`select set_config('engine.job', 'job_health', true)`.execute(tx);
+	await sql`
+		insert into job_run (job_name, source, owner_user_id, started_at, finished_at, outcome, failure_kind)
+		values (${judgmentRun(sql`${job.id}::text`)}, 'mac_job', ${job.owner_user_id},
+			statement_timestamp(), statement_timestamp(), 'failed', 'judgment_failed')
+		on conflict do nothing
+	`.execute(tx);
+	await sql`select set_config('engine.job', '', true)`.execute(tx);
+}
+
+// Retries wait 15 minutes, then an hour. A job with no recorded attempt could never run, so it stays failed.
+async function requeueFailedJudgments(tx: Transaction<DB>, owner: string) {
+	const { rows } = await sql<{ id: string }>`
+		update doc_judgment_job j set state = 'queued'
+		from (
+			select job_name, count(*)::int as attempts, max(finished_at) as failed_at
+			from job_run where owner_user_id = ${owner} and starts_with(job_name, 'doc_judgment.')
+			group by job_name
+		) run
+		where j.owner_user_id = ${owner} and j.state = 'failed' and run.job_name = ${judgmentRun(sql`j.id`)}
+			and run.attempts < ${MAX_ATTEMPTS}
+			and run.failed_at <= statement_timestamp()
+				- ${FIRST_RETRY_MINUTES} * interval '1 minute' * power(4, run.attempts - 1)
+		returning j.id
+	`.execute(tx);
+	for (const { id } of rows) recordDocWorkReady(tx, id, "mail");
+}
+
+export async function retryFailedJudgments(
+	connection: string,
+	binding?: LiveChannelBinding,
+) {
+	const partners = await nextTransaction(connection, "job", (tx) =>
+		tx
+			.selectFrom("app_user")
+			.select("id")
+			.where("is_account_partner", "=", true)
+			.orderBy("id")
+			.execute(),
+	);
+	for (const { id } of partners) {
+		const live = new DocNotices(binding);
+		await live.afterCommit(
+			docLinkOwnerTransaction(
+				connection,
+				id,
+				live.watch((tx) => requeueFailedJudgments(tx, id)),
+			),
+		);
+	}
 }
 
 export async function fileWithoutJudgment(

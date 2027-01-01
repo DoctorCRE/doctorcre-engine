@@ -222,20 +222,21 @@ def main(argv=None):
         else:
             captured = run_intake(config, door) if args.job == "intake" else True
             routed = run_router(config, door)
-            succeeded = captured and routed
+            unfinished = [phase for phase, done in (("intake", captured), ("routing", routed)) if not done]
+            failure = f"{'_and_'.join(unfinished)}_failed" if unfinished else None
             job_name, interval = JOB_HEARTBEAT[args.job]
             report_job_heartbeat(
                 config.credentials,
                 job_name=job_name,
-                outcome="ok" if succeeded else "failed",
-                failure_kind=None if succeeded else "incomplete",
+                outcome="failed" if failure else "ok",
+                failure_kind=failure,
                 expected_interval_minutes=interval,
                 started_at=started,
                 finished_at=now(),
                 for_user=config.owner,
             )
-            print(f"outlook-{args.job} {'completed' if succeeded else 'incomplete; pending work retained'}", flush=True)
-            return 0 if succeeded else 1
+            print(f"outlook-{args.job} {f'incomplete: {failure}; pending work retained' if failure else 'completed'}", flush=True)
+            return 1 if failure else 0
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         if config is not None and args.job in JOB_HEARTBEAT:
             job_name, interval = JOB_HEARTBEAT[args.job]
