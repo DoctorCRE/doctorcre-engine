@@ -192,6 +192,15 @@ export function docLinkOwnerTransaction<T>(
 	});
 }
 
+export function readDocPartners(connection: string) {
+	return nextTransaction(connection, "job", async (tx) => {
+		const { rows } = await sql<{ partners: { id: string; slug: string }[] }>`
+			select coalesce(jsonb_agg(jsonb_build_object('id', id, 'slug', slug) order by slug), '[]') as partners
+			from app_user where is_account_partner`.execute(tx);
+		return rows[0]?.partners ?? [];
+	});
+}
+
 async function closeCurrentDocLink(
 	tx: Transaction<DB>,
 	owner: string,

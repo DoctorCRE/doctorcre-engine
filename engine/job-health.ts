@@ -7,7 +7,7 @@ import {
 	type PortalMailSenderBindings,
 	portalMailSender,
 } from "./client-portal/mail.ts";
-import { docLinkOwnerTransaction } from "./doc-link.ts";
+import { docLinkOwnerTransaction, readDocPartners } from "./doc-link.ts";
 import { judgmentRun } from "./doc-queue-judgment.ts";
 import { failureKind } from "./failure.ts";
 import { nextTransaction } from "./next-connection.ts";
@@ -405,15 +405,7 @@ export async function checkDocQueues(
 	now: Date,
 	expectedIntervalMinutes: number,
 ) {
-	const partners = await nextTransaction(writer, "job", (tx) =>
-		tx
-			.selectFrom("app_user")
-			.select(["id", "slug"])
-			.where("is_account_partner", "=", true)
-			.orderBy("slug")
-			.execute(),
-	);
-	for (const { id, slug } of partners) {
+	for (const { id, slug } of await readDocPartners(writer)) {
 		const stalled = await readStalledQueues(writer, id, now);
 		for (const queue of ["doc_judgment_queue", "doc_work_queue"] as const)
 			await saveJobRun(

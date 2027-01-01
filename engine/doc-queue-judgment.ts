@@ -24,10 +24,13 @@ import {
 	type judgmentClaimSchema,
 	type MailRecipients,
 } from "./doc-judgment-prompt.ts";
-import { docLinkOwnerTransaction, recordDocPoll } from "./doc-link.ts";
+import {
+	docLinkOwnerTransaction,
+	readDocPartners,
+	recordDocPoll,
+} from "./doc-link.ts";
 import { DocNotices, recordDocWorkReady } from "./live/doc-notices.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
-import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
 
@@ -230,35 +233,24 @@ async function recordFailedAttempt(
 
 // Retries wait 15 minutes, then an hour. A job with no recorded attempt could never run, so it stays failed.
 async function requeueFailedJudgments(tx: Transaction<DB>, owner: string) {
-	const { rows } = await sql<{ id: string }>`
-		update doc_judgment_job j set state = 'queued'
-		from (
-			select job_name, count(*)::int as attempts, max(finished_at) as failed_at
-			from job_run where owner_user_id = ${owner} and starts_with(job_name, 'doc_judgment.')
-			group by job_name
-		) run
-		where j.owner_user_id = ${owner} and j.state = 'failed' and run.job_name = ${judgmentRun(sql`j.id`)}
-			and run.attempts < ${MAX_ATTEMPTS}
-			and run.failed_at <= statement_timestamp()
-				- ${FIRST_RETRY_MINUTES} * interval '1 minute' * power(4, run.attempts - 1)
-		returning j.id
-	`.execute(tx);
-	for (const { id } of rows) recordDocWorkReady(tx, id, "mail");
+	const requeued = await completeJudgment(tx, "queued", null)
+		.where("owner_user_id", "=", owner)
+		.where("state", "=", "failed")
+		.where(sql<boolean>`exists (
+			select from job_run r where r.job_name = ${judgmentRun(sql`doc_judgment_job.id`)}
+			having count(*) < ${MAX_ATTEMPTS} and max(r.finished_at) <= statement_timestamp()
+				- ${FIRST_RETRY_MINUTES} * interval '1 minute' * power(4, count(*) - 1)
+		)`)
+		.returning("id")
+		.execute();
+	for (const { id } of requeued) recordDocWorkReady(tx, id, "mail");
 }
 
 export async function retryFailedJudgments(
 	connection: string,
 	binding?: LiveChannelBinding,
 ) {
-	const partners = await nextTransaction(connection, "job", (tx) =>
-		tx
-			.selectFrom("app_user")
-			.select("id")
-			.where("is_account_partner", "=", true)
-			.orderBy("id")
-			.execute(),
-	);
-	for (const { id } of partners) {
+	for (const { id } of await readDocPartners(connection)) {
 		const live = new DocNotices(binding);
 		await live.afterCommit(
 			docLinkOwnerTransaction(
