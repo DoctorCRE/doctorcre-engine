@@ -1544,6 +1544,16 @@ test("a new quiet spell after a reply queues one fresh reminder per deal and una
 		...pair(first, "expired"),
 		...pair(second, "queued"),
 	]);
+	await db.query(`update doc_work set state='rejected', reject_reason='already_handled',
+		title='Handled', why_now='Example', finished_at=now(), decided_at=now(), decided_by_user_id=owner_user_id
+		where state='queued' and event_id in (select id from doc_event where kind in ('deal_quiet','email_unanswered'))`);
+	await mail("18", true);
+	const third = await mail("19");
+	assert.deepEqual(await reminders("24"), [
+		...pair(first, "expired"),
+		...pair(second, "rejected"),
+		...pair(third, "queued"),
+	]);
 });
 
 test("parallel sweeps queue just the newest unanswered message per deal conversation", async (t) => {
