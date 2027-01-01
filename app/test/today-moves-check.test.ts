@@ -61,6 +61,7 @@ const moves: [field: string, value: unknown, expected: string][] = [
   ["next_step", "Review terms", "Set the next step to Review terms"],
   ["next_step", "internal_value_123", "Changed the next step"],
   ["next_date", "2026-10-05", "Set the next date to Oct 5"],
+  ["next_date", "2027-10-05", "Set the next date to Oct 5, 2027"],
   ["next_date", "not a date", "Changed the next date"],
   ["closed_on", "2026-10-05", "Set the closing date to Oct 5"],
   ["invoiced_on", "2026-10-05", "Set the invoice date to Oct 5"],
@@ -103,8 +104,10 @@ const moves: [field: string, value: unknown, expected: string][] = [
   ["unknown_internal_field", "internal_value_123", "Updated the deal"],
 ];
 for (const [field, value, expected] of moves)
-  test(`Today says what changed for ${field}: ${JSON.stringify(value)}`, () =>
-    assert.equal(todayMove(move(field, value), now).action, expected));
+  test(`Today says what changed for ${field}: ${JSON.stringify(value)}`, (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now });
+    assert.equal(todayMove(move(field, value), now).action, expected);
+  });
 
 test("client name is shown when the feed supplies it", () => {
   assert.equal(
