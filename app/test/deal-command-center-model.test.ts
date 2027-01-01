@@ -1354,10 +1354,9 @@ test("attention skips a step the page already lists and keeps distinct waiting r
     deal_summary: waiting(title),
   });
   assert.deepEqual(attention(dealCommandCenter(scenario)), []);
-  assert.deepEqual(
-    attention(dealCommandCenter({ ...scenario, deal_summary: waiting("Demo review the lease") })),
-    [["court", "Waiting on Joe", "Demo review the lease"]],
-  );
+  assert.deepEqual(attention(dealCommandCenter({ ...scenario, deal_summary: waiting("Demo review the lease") })), [
+    ["court", "Waiting on Joe", "Demo review the lease"],
+  ]);
   const warning = `${title} was due Dec 1`;
   const missed = { ...waiting(title), open_issues: [warning] };
   assert.deepEqual(attention(dealCommandCenter({ ...scenario, next_actions: [], deal_summary: missed })), [
@@ -1391,7 +1390,11 @@ test("a waiting partner shows by first name alone and opens the step they hold",
         deal_summary: { ...brief, open_issues: [], waiting_on: { name, role, reason } },
         proposal_ball_holders: [{ display_name: firstName }],
         next_actions: [
-          ...Array.from({ length: 6 }, (_, n) => ({ id: `step-${n}`, display_title: `Demo step ${n}`, status: "open" })),
+          ...Array.from({ length: 6 }, (_, n) => ({
+            id: `step-${n}`,
+            display_title: `Demo step ${n}`,
+            status: "open",
+          })),
           { id: "held", display_title: "Review the counter", status: "open" },
         ],
       }),
@@ -1442,7 +1445,9 @@ test("Where we stand drops a leading Next segment from context_line when Next st
 });
 
 test("the brief may sit on the deal, and a bare holder has no item to open", () => {
-  const nested = dealCommandCenter(input({ deal: { ...input().deal, deal_summary: { ...brief, waiting_on: null, open_issues: [] } } }));
+  const nested = dealCommandCenter(
+    input({ deal: { ...input().deal, deal_summary: { ...brief, waiting_on: null, open_issues: [] } } }),
+  );
   assert.equal(nested.stand.lastNote, "Landlord holds the rate if the build-out drops");
   assert.deepEqual(nested.stand.attention, []);
   const none = dealCommandCenter(input({ proposal_ball_holders: [{ display_name: "Sample Avery Agent" }] }));

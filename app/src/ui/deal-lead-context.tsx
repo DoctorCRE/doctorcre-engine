@@ -94,46 +94,46 @@ export function DealLeadContext({
             </h2>
           </div>
           <div className="dcc-fold-body" hidden={!history.open}>
-          {highlights.length > 0 && (
-            <ul style={list}>
-              {highlights.map(({ id, kind, text, occurred_at }) => (
-                <li className="v2-card" key={id}>
-                  <span className="v2-row-title">{text}</span>
-                  <span className="v2-row-meta">
-                    {kindLabel[kind]} · {formatCentralDate(occurred_at)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {documents.length > 0 && (
-            <>
-              <h3>Files</h3>
+            {highlights.length > 0 && (
               <ul style={list}>
-                {documents.map(({ id, name, href }) => (
-                  <li key={id}>
-                    <ContextLink href={href}>{name}</ContextLink>
+                {highlights.map(({ id, kind, text, occurred_at }) => (
+                  <li className="v2-card" key={id}>
+                    <span className="v2-row-title">{text}</span>
+                    <span className="v2-row-meta">
+                      {kindLabel[kind]} · {formatCentralDate(occurred_at)}
+                    </span>
                   </li>
                 ))}
               </ul>
-            </>
-          )}
-          {findings.length > 0 && (
-            <>
-              <h3>Research</h3>
-              <ul style={list}>
-                {findings.map(({ id, text, source_name, source_url, date, anchor }) => (
-                  <li className="v2-card" key={id} id={anchor} tabIndex={anchor ? -1 : undefined}>
-                    {text && <div className="v2-card-title">{text}</div>}
-                    <div className="v2-card-meta" style={{ flexWrap: "wrap" }}>
-                      <Source name={source_name} url={source_url} />
-                      {date && <time dateTime={date}>{formatCentralDate(`${date}T12:00:00Z`)}</time>}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
+            )}
+            {documents.length > 0 && (
+              <>
+                <h3>Files</h3>
+                <ul style={list}>
+                  {documents.map(({ id, name, href }) => (
+                    <li key={id}>
+                      <ContextLink href={href}>{name}</ContextLink>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {findings.length > 0 && (
+              <>
+                <h3>Research</h3>
+                <ul style={list}>
+                  {findings.map(({ id, text, source_name, source_url, date, anchor }) => (
+                    <li className="v2-card" key={id} id={anchor} tabIndex={anchor ? -1 : undefined}>
+                      {text && <div className="v2-card-title">{text}</div>}
+                      <div className="v2-card-meta" style={{ flexWrap: "wrap" }}>
+                        <Source name={source_name} url={source_url} />
+                        {date && <time dateTime={date}>{formatCentralDate(`${date}T12:00:00Z`)}</time>}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
           </div>
         </section>
       )}
@@ -145,20 +145,20 @@ export function DealLeadContext({
             </h2>
           </div>
           <div className="dcc-fold-body" hidden={!radar.open}>
-          <ul style={list}>
-            {radar_matches.map(({ id, title, stage, source_name, source_url, date, href }) => {
-              const anchor = anchorFor("radar", id);
-              return (
-                <li className="v2-card" key={id} id={anchor} tabIndex={anchor ? -1 : undefined}>
-                  <ContextLink href={href}>{title}</ContextLink>
-                  <div className="v2-card-meta">
-                    {RADAR_STAGE_LABELS[stage]} · <time dateTime={date}>{formatCentralDate(date)}</time>
-                  </div>
-                  <Source name={source_name} url={source_url} />
-                </li>
-              );
-            })}
-          </ul>
+            <ul style={list}>
+              {radar_matches.map(({ id, title, stage, source_name, source_url, date, href }) => {
+                const anchor = anchorFor("radar", id);
+                return (
+                  <li className="v2-card" key={id} id={anchor} tabIndex={anchor ? -1 : undefined}>
+                    <ContextLink href={href}>{title}</ContextLink>
+                    <div className="v2-card-meta">
+                      {RADAR_STAGE_LABELS[stage]} · <time dateTime={date}>{formatCentralDate(date)}</time>
+                    </div>
+                    <Source name={source_name} url={source_url} />
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         </section>
       )}

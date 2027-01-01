@@ -394,7 +394,12 @@ function dense() {
     unanswered_email: { activity_id: unansweredEmail, happened_at: "2026-12-03T15:00:00Z", draft_id: null },
     proposal_ball_holders: denseAsks
       .slice(0, 6)
-      .map((_, n) => ({ proposal_id: ask(n), user_id: id(1), display_name: n === 5 ? "Dell" : "Joe", routing_revision: "1" })),
+      .map((_, n) => ({
+        proposal_id: ask(n),
+        user_id: id(1),
+        display_name: n === 5 ? "Dell" : "Joe",
+        routing_revision: "1",
+      })),
     workflow_suggestions: denseAsks.map((what, n) => ({ proposal_id: ask(n), what })),
     participants: Array.from({ length: 8 }, (_, n) => ({
       role: "client_contact",
@@ -1290,7 +1295,9 @@ for (const [width, height] of [
         };
         return {
           page: document.documentElement.scrollHeight - innerHeight,
-          columns: [...document.querySelectorAll(".dcc-col")].map((column) => column.scrollHeight - column.clientHeight),
+          columns: [...document.querySelectorAll(".dcc-col")].map(
+            (column) => column.scrollHeight - column.clientHeight,
+          ),
           outside: [
             ...document.querySelectorAll(
               ".dcc-phase, .dcc-date, .dcc-col > section, .dcc-step, .dcc-actions .btn, .dcc-offer, .dcc-chip, .dcc-col h2",

@@ -121,126 +121,126 @@ export function DealCommission({
         )}
       </div>
       <div className="dcc-fold-body" hidden={!fold.open}>
-      <p className="dcc-strong">{card.basis}</p>
-      {card.feeRate && <p>{card.feeRate}</p>}
-      {card.warning && <p>{card.warning}</p>}
-      {card.rows.length > 0 && (
-        <ul>
-          {card.rows.map((row) => (
-            <li key={row.key}>
-              <span>{row.name}</span>
-              <span>{row.percent}</span>
-              <strong>{row.amount}</strong>
-            </li>
-          ))}
-        </ul>
-      )}
-      {save && draft !== undefined && (
-        <form onSubmit={submit}>
-          <fieldset disabled={saving}>
-            <label>
-              Fee rate (%)
-              <input {...positivePercent} name="fee_rate" defaultValue={percentInput(draft?.fee_rate)} />
-            </label>
-            <label>
-              Expected commission ($)
-              <input {...dollars} name="expected" defaultValue={draft?.expected ?? ""} />
-            </label>
-            <p className="dcc-caption">
-              Leave expected commission blank to calculate it from the fee rate and deal terms.
-            </p>
-            <label>
-              Gross commission ($)
-              <input {...dollars} name="gross" defaultValue={draft?.gross ?? ""} />
-            </label>
-            <fieldset>
-              <legend>Outside shares</legend>
-              {rows.map((row) => (
-                <div key={row.id}>
-                  <label>
-                    Recipient
-                    <select
-                      className="v2-field"
-                      required
-                      value={row.party_id}
-                      onChange={(event) => editOutside(row.id, { party_id: event.target.value })}
+        <p className="dcc-strong">{card.basis}</p>
+        {card.feeRate && <p>{card.feeRate}</p>}
+        {card.warning && <p>{card.warning}</p>}
+        {card.rows.length > 0 && (
+          <ul>
+            {card.rows.map((row) => (
+              <li key={row.key}>
+                <span>{row.name}</span>
+                <span>{row.percent}</span>
+                <strong>{row.amount}</strong>
+              </li>
+            ))}
+          </ul>
+        )}
+        {save && draft !== undefined && (
+          <form onSubmit={submit}>
+            <fieldset disabled={saving}>
+              <label>
+                Fee rate (%)
+                <input {...positivePercent} name="fee_rate" defaultValue={percentInput(draft?.fee_rate)} />
+              </label>
+              <label>
+                Expected commission ($)
+                <input {...dollars} name="expected" defaultValue={draft?.expected ?? ""} />
+              </label>
+              <p className="dcc-caption">
+                Leave expected commission blank to calculate it from the fee rate and deal terms.
+              </p>
+              <label>
+                Gross commission ($)
+                <input {...dollars} name="gross" defaultValue={draft?.gross ?? ""} />
+              </label>
+              <fieldset>
+                <legend>Outside shares</legend>
+                {rows.map((row) => (
+                  <div key={row.id}>
+                    <label>
+                      Recipient
+                      <select
+                        className="v2-field"
+                        required
+                        value={row.party_id}
+                        onChange={(event) => editOutside(row.id, { party_id: event.target.value })}
+                      >
+                        <option value="">Choose a recipient</option>
+                        {[...recipients].map(([id, name]) => (
+                          <option value={id} key={id}>
+                            {name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Kind
+                      <select
+                        className="v2-field"
+                        value={row.kind}
+                        onChange={(event) => {
+                          const selected = outsideKinds.find(({ kind }) => kind === event.target.value);
+                          if (selected) editOutside(row.id, { kind: selected.kind });
+                        }}
+                      >
+                        {outsideKinds.map(({ kind, label }) => (
+                          <option key={kind} value={kind}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Share (% of gross)
+                      <input
+                        {...positivePercent}
+                        required
+                        value={row.share}
+                        onChange={(event) => editOutside(row.id, { share: event.target.value })}
+                      />
+                    </label>
+                    <button
+                      className="dcc-link"
+                      type="button"
+                      onClick={() => setOutside(rows.filter(({ id }) => id !== row.id))}
                     >
-                      <option value="">Choose a recipient</option>
-                      {[...recipients].map(([id, name]) => (
-                        <option value={id} key={id}>
-                          {name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Kind
-                    <select
-                      className="v2-field"
-                      value={row.kind}
-                      onChange={(event) => {
-                        const selected = outsideKinds.find(({ kind }) => kind === event.target.value);
-                        if (selected) editOutside(row.id, { kind: selected.kind });
-                      }}
-                    >
-                      {outsideKinds.map(({ kind, label }) => (
-                        <option key={kind} value={kind}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Share (% of gross)
-                    <input
-                      {...positivePercent}
-                      required
-                      value={row.share}
-                      onChange={(event) => editOutside(row.id, { share: event.target.value })}
-                    />
-                  </label>
-                  <button
-                    className="dcc-link"
-                    type="button"
-                    onClick={() => setOutside(rows.filter(({ id }) => id !== row.id))}
-                  >
-                    Remove share
-                  </button>
-                </div>
-              ))}
-              {recipients.size === 0 && <p className="dcc-caption">Add a deal contact to choose a recipient.</p>}
-              <button
-                className="dcc-link"
-                type="button"
-                disabled={recipients.size === 0}
-                onClick={() =>
-                  setOutside([...rows, { id: crypto.randomUUID(), party_id: "", kind: "referral", share: "" }])
-                }
-              >
-                Add outside share
+                      Remove share
+                    </button>
+                  </div>
+                ))}
+                {recipients.size === 0 && <p className="dcc-caption">Add a deal contact to choose a recipient.</p>}
+                <button
+                  className="dcc-link"
+                  type="button"
+                  disabled={recipients.size === 0}
+                  onClick={() =>
+                    setOutside([...rows, { id: crypto.randomUUID(), party_id: "", kind: "referral", share: "" }])
+                  }
+                >
+                  Add outside share
+                </button>
+              </fieldset>
+              <details>
+                <summary>This deal only</summary>
+                <p className="dcc-caption">Leave blank to use the usual split.</p>
+                <label>
+                  Partner share (% of gross)
+                  <input {...percent} name="partner" max="100" defaultValue={card.partner} />
+                </label>
+                <label>
+                  Brokerage share (% of remainder)
+                  <input {...percent} name="brokerage" max="99.999" defaultValue={card.brokerage} />
+                </label>
+              </details>
+              <button type="submit" className="btn">
+                Save commission
               </button>
             </fieldset>
-            <details>
-              <summary>This deal only</summary>
-              <p className="dcc-caption">Leave blank to use the usual split.</p>
-              <label>
-                Partner share (% of gross)
-                <input {...percent} name="partner" max="100" defaultValue={card.partner} />
-              </label>
-              <label>
-                Brokerage share (% of remainder)
-                <input {...percent} name="brokerage" max="99.999" defaultValue={card.brokerage} />
-              </label>
-            </details>
-            <button type="submit" className="btn">
-              Save commission
-            </button>
-          </fieldset>
-        </form>
-      )}
-      <p role="status" className="dcc-caption">
-        {notice}
-      </p>
+          </form>
+        )}
+        <p role="status" className="dcc-caption">
+          {notice}
+        </p>
       </div>
     </section>
   );
