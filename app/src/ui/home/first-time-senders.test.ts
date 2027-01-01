@@ -115,14 +115,14 @@ async function mount(answer: (call: Call) => { status: number; body: unknown }, 
   };
 }
 
-test("the line names the day's count and a lead starts from the sender's name", () => {
-  assert.equal(newSendersLine(1), "1 email from new senders today");
-  assert.equal(newSendersLine(4), "4 emails from new senders today");
+test("the line names the seven-day count and a lead starts from the sender's name", () => {
+  assert.equal(newSendersLine(1), "1 email from new senders in the last 7 days");
+  assert.equal(newSendersLine(4), "4 emails from new senders in the last 7 days");
   assert.equal(leadName({ sender: "pat@example.invalid", sender_name: " Pat Example " }), "Pat Example");
   assert.equal(leadName({ sender: "pat@example.invalid", sender_name: null }), "pat");
 });
 
-test("Home shows nothing when no new sender wrote today", async () => {
+test("Home shows nothing when there are no recent new senders", async () => {
   const home = await mount(() => ({ status: 200, body: feed([]) }));
   assert.equal(home.text(), "");
   await home.unmount();
@@ -144,7 +144,7 @@ test("one quiet line opens the list, each email opens to its preview, and Not ou
     throw new Error(`unexpected ${method} ${path}`);
   });
   assert.equal(home.all(".home-handled-trigger").length, 1, "one line, not a card per email");
-  assert.match(home.text(), /^2 emails from new senders today/);
+  assert.match(home.text(), /^2 emails from new senders in the last 7 days/);
   assert.equal(home.all("[hidden]").length, 1, "the list starts closed");
   await home.click(".home-handled-trigger");
   assert.equal(home.all("[hidden]").length, 0);
@@ -153,7 +153,7 @@ test("one quiet line opens the list, each email opens to its preview, and Not ou
   assert.match(home.text(), /Sender 2 · sender2@example\.invalid/);
   await home.press("Not ours", 1);
   assert.equal(home.all("li").length, 1);
-  assert.match(home.text(), /^1 email from new senders today/);
+  assert.match(home.text(), /^1 email from new senders in the last 7 days/);
   await home.unmount();
 });
 

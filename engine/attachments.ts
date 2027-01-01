@@ -14,6 +14,7 @@ import type {
 import { checkFields, optionalWaitUntil, Refusal, refuse } from "./answer.ts";
 import {
 	acceptedAttachmentDeal,
+	mailDocumentKind,
 	objectDiscrepancy,
 } from "./attachment-filing.ts";
 import type { JsonObject } from "./database.d.ts";
@@ -556,16 +557,10 @@ attachmentFiles.get("/documents/:id", async (c) => {
 
 async function tieAttachment(
 	tx: Transaction<DB>,
-	given: StoredFile & DealVersion,
+	fields: StoredFile & DealVersion,
 	activityId: string | undefined,
 	upload: UploadCheck,
 ) {
-	// Studio sends every mail attachment as "other", so the name decides its kind.
-	const fields = {
-		...given,
-		kind:
-			given.kind === "other" ? documentKindFromName(given.name) : given.kind,
-	};
 	const filed = await lockedDealFiles(tx, fields.deal_id, fields.sha256);
 	const prior = await filed
 		.select(["id as document_id", "supersedes_id"])
@@ -639,7 +634,12 @@ async function tieNamedDeal(c: Context<AttachmentEnv>) {
 				throw new SaveRefusal(new Refusal(409, "email_not_stored"));
 			const tied = await tieAttachment(
 				tx,
-				{ sha256, name, deal_id, kind },
+				{
+					sha256,
+					name,
+					deal_id,
+					kind: kind === "other" ? documentKindFromName(name) : kind,
+				},
 				email?.activity_id,
 				checked,
 			);
@@ -654,8 +654,8 @@ async function tieNamedDeal(c: Context<AttachmentEnv>) {
 async function mailAttachmentSource(tx: Transaction<DB>, messageId: string) {
 	const {
 		rows: [source],
-	} = await sql<{ activity_id: string; deal_ids: string[] }>`
-		select e.activity_id, array(select deal_id from activity_about a
+	} = await sql<{ activity_id: string; deal_ids: string[]; subject: string }>`
+		select e.activity_id, e.subject, array(select deal_id from activity_about a
 			where a.activity_id = e.activity_id and a.deal_id is not null) as deal_ids
 		from email e join email_mailbox m using (activity_id)
 		where e.message_id = ${messageId} and m.user_id = ${ACTING_USER}
@@ -663,6 +663,7 @@ async function mailAttachmentSource(tx: Transaction<DB>, messageId: string) {
 	if (!source) throw new SaveRefusal(new Refusal(409, "email_not_stored"));
 	return {
 		activity_id: source.activity_id,
+		subject: source.subject,
 		deal_id: acceptedAttachmentDeal(source.deal_ids),
 	};
 }
@@ -744,7 +745,7 @@ export const attachments = new Hono<AttachmentEnv>().post(
 			const metadata = await verifyMailObject(bucket, sha256, bytes);
 			let documentId: string | undefined;
 			const filed = await asCaller(c, async (tx) => {
-				const { activity_id, deal_id } = await mailAttachmentSource(
+				const { activity_id, deal_id, subject } = await mailAttachmentSource(
 					tx,
 					message_id,
 				);
@@ -753,9 +754,14 @@ export const attachments = new Hono<AttachmentEnv>().post(
 					tx,
 					{ stamp, verb: "attachment", args: request },
 					async () => {
+						const inferred = mailDocumentKind(name, subject);
+						const selected =
+							kind === "other" || kind === inferred
+								? ((await knownDocumentKind(tx, inferred))?.slug ?? "other")
+								: kind;
 						const tied = await tieAttachment(
 							tx,
-							{ name, sha256, deal_id, kind },
+							{ name, sha256, deal_id, kind: selected },
 							activity_id,
 							{ metadata },
 						);
@@ -836,13 +842,16 @@ function requireDealDocumentBucket(c: Context<AttachmentEnv>) {
 	return bucket;
 }
 
-async function verifyDocumentKind(tx: Transaction<DB>, kind: string) {
-	const knownKind = await tx
+function knownDocumentKind(tx: Transaction<DB>, kind: string) {
+	return tx
 		.selectFrom("document_kind")
 		.select("slug")
 		.where("slug", "=", kind)
 		.executeTakeFirst();
-	if (!knownKind)
+}
+
+async function verifyDocumentKind(tx: Transaction<DB>, kind: string) {
+	if (!(await knownDocumentKind(tx, kind)))
 		throw new SaveRefusal(
 			new Refusal(400, "invalid_field_value", { fields: ["kind"] }),
 		);

@@ -21,7 +21,7 @@ async function sessionRequest(url: string, init: RequestInit = {}): Promise<Resp
 }
 
 export function newSendersLine(count: number) {
-  return `${count} ${count === 1 ? "email" : "emails"} from new senders today`;
+  return `${count} ${count === 1 ? "email" : "emails"} from new senders in the last 7 days`;
 }
 
 /** The name a lead starts with: the sender's display name, else the address before the @. */
@@ -190,7 +190,7 @@ export function FirstTimeSenders({
           ))}
         </ul>
       ) : (
-        feed.isSuccess && <p role="status">No emails from new senders today.</p>
+        feed.isSuccess && <p role="status">No emails from new senders in the last 7 days.</p>
       )}
     </>
   );

@@ -53,7 +53,12 @@ import {
 import { askWhereToFile } from "./filing-judgment.ts";
 import { recordFirstTimeSender } from "./first-time-senders.ts";
 import { introductionMail } from "./introduction-judgment.ts";
-import { existingLink, type LinkResult, linkLadder } from "./link-ladder.ts";
+import {
+	existingLink,
+	type LinkFacts,
+	type LinkResult,
+	linkLadder,
+} from "./link-ladder.ts";
 
 type Email = Omit<
 	CapturedActivityEmail,
@@ -63,6 +68,7 @@ type Email = Omit<
 type CapturedEmail = Email & {
 	split?: { authored: string; history: string };
 	sent_capture?: SentActivityCapture;
+	bulk?: boolean;
 };
 type ActivityFields = Required<
 	Pick<RecordActivityRequest, "kind" | "summary" | "from_party_id" | "reached">
@@ -199,9 +205,23 @@ export function parseCapturedEmail(
 	allowSentCapture = false,
 ): CapturedEmail | undefined {
 	if (!isArguments(value)) return undefined;
-	const { authored, history, sent_capture, ...fields } = value;
+	const { authored, history, sent_capture, headers, ...fields } = value;
 	const email: CapturedEmail | undefined = parseEmail(fields);
 	if (!email) return undefined;
+	if (headers !== undefined) {
+		if (
+			!allowSentCapture ||
+			!isArguments(headers) ||
+			!Object.values(headers).every(isText)
+		)
+			return undefined;
+		email.bulk = Object.entries(headers).some(
+			([name, value]) =>
+				/^list-unsubscribe$/i.test(name) ||
+				(/^precedence$/i.test(name) &&
+					/^(bulk|list|junk)$/i.test(String(value).trim())),
+		);
+	}
 	if (sent_capture !== undefined) {
 		if (!allowSentCapture) return undefined;
 		const capture = parseSentCapture(sent_capture);
@@ -533,10 +553,10 @@ export async function recordEmail(
 			(!email.sent_capture?.binding_id && (await isNewSelfNote(tx, email))));
 	let link: LinkResult | undefined;
 	let withheld: string | undefined;
-	let relevant = false;
+	let facts: LinkFacts | undefined;
 	if (autoFile && !(stored && selfNote)) {
 		const explicit = records.find((record) => "deal_id" in record);
-		const facts = await linkFacts(tx, {
+		facts = await linkFacts(tx, {
 			...email,
 			authored: email.split?.authored ?? null,
 			addresses,
@@ -558,12 +578,12 @@ export async function recordEmail(
 			)
 				link = { outcome: "review", reason: "no_match" };
 		}
-		relevant =
-			selfNote ||
-			(!facts.excluded &&
-				(!!facts.internal || !!facts.choices?.some((c) => c.kind === "deal")));
 		if (link.outcome === "linked") {
-			if (!stored && !explicit && !(await mailFilingAllowed(tx))) {
+			if (
+				!explicit &&
+				link.rule !== "reviewed" &&
+				!(await mailFilingAllowed(tx))
+			) {
 				withheld = link.deal_id;
 				link = { outcome: "review", reason: "always_ask" };
 			} else about.push({ deal_id: link.deal_id });
@@ -576,13 +596,22 @@ export async function recordEmail(
 			const prior = existingLink(facts);
 			if (prior.outcome === "linked") withheld = prior.deal_id;
 		}
-		if (!stored && !selfNote && !explicit && facts.conversation.length === 0) {
+		if (
+			!stored &&
+			!facts.excluded &&
+			!selfNote &&
+			!explicit &&
+			facts.conversation.length === 0
+		) {
 			const vendor = await firstDeliveryVendor(tx, sender);
 			if (vendor) about.push(vendor);
 		}
 	}
-	const links = autoFile && stored ? [] : about;
-	let retainedForFiling = !!withheld;
+	const rankedDeals =
+		facts?.choices?.flatMap((c) => (c.kind === "deal" && c.id ? [c.id] : [])) ??
+		[];
+	const newSite = facts?.choices?.some((c) => c.kind === "new_engagement");
+	let links = autoFile && stored ? [] : about;
 	if (
 		!stored &&
 		!links.length &&
@@ -591,9 +620,17 @@ export async function recordEmail(
 		!(await keepUnfiledTrustedAccountingMail(tx, sender))
 	) {
 		// A bound Sent observation without a record settles through its release.
-		if (!autoFile || email.sent_capture?.binding_id || !relevant)
+		if (
+			!autoFile ||
+			email.sent_capture?.binding_id ||
+			facts?.excluded ||
+			(!selfNote &&
+				!facts?.internal &&
+				!rankedDeals.length &&
+				!newSite &&
+				!(await partnerConversation(tx, email.conversation_id)))
+		)
 			throw new UnfiledEmail(unmatched, link);
-		retainedForFiling = true;
 	}
 	const [from, another] = owners.filter((owner) => owner.address === sender);
 	const from_party_id =
@@ -606,6 +643,13 @@ export async function recordEmail(
 		split: email.split,
 		created: !stored,
 	});
+	if (
+		stored &&
+		mailboxAdded &&
+		link?.outcome === "linked" &&
+		!email.sent_capture?.binding_id
+	)
+		links = await secondMailboxLinks(tx, activity_id, link.deal_id);
 	const reason =
 		!email.sent_capture &&
 		link?.outcome === "linked" &&
@@ -616,26 +660,26 @@ export async function recordEmail(
 	const filedAbout = await linkActivity(tx, activity_id, links, reason);
 	if (!stored && selfNote && !links.length)
 		await askWhereToFile(tx, activity_id, "both");
-	else if (withheld)
+	else if (!stored && withheld)
 		await requestDealFiling(tx, activity_id, withheld, filingReviewEvidence);
 	if (email.sent_capture)
 		await recordSentCapture(tx, email, activity_id, stored !== undefined);
-	if (
-		autoFile &&
-		mailboxAdded &&
-		(stored || links.length || email.sent_capture || retainedForFiling)
-	) {
+	if (autoFile && mailboxAdded) {
 		const {
 			rows: [storage],
 		} = await sql<{
 			installed: boolean;
 			split: boolean;
 			introduction: boolean;
+			filing: boolean;
+			ranked: boolean;
 		}>`
 			select to_regclass('next.doc_judgment_job') is not null
 				and to_regprocedure('next.queue_email_summary(uuid)') is not null as installed,
 				to_regprocedure('next.queue_email_split(uuid)') is not null as split,
-				to_regprocedure('next.queue_introduction(uuid)') is not null as introduction
+				to_regprocedure('next.queue_introduction(uuid)') is not null as introduction,
+				to_regprocedure('next.queue_email_filing(uuid)') is not null as filing,
+				to_regprocedure('next.queue_email_filing(uuid,uuid[])') is not null as ranked
 		`.execute(tx);
 		if (storage?.split)
 			await sql`select queue_email_split(${activity_id})`.execute(tx);
@@ -645,13 +689,23 @@ export async function recordEmail(
 			(await introductionMail(tx, activity_id))
 		)
 			await sql`select queue_introduction(${activity_id})`.execute(tx);
-		if (queueFiling && !selfNote) {
-			const {
-				rows: [filing],
-			} = await sql<{ installed: boolean }>`
-				select to_regprocedure('next.queue_email_filing(uuid)') is not null as installed
-			`.execute(tx);
-			if (filing?.installed)
+		if (
+			!stored &&
+			!selfNote &&
+			!withheld &&
+			!email.sent_capture?.binding_id &&
+			link?.outcome === "review" &&
+			(newSite || rankedDeals.length) &&
+			(facts?.internal || !links.length || queueFiling) &&
+			!(queueFiling && storage?.ranked && rankedDeals.length)
+		)
+			await askWhereToFile(tx, activity_id, "deal");
+		if (queueFiling && !selfNote && !facts?.excluded) {
+			if (storage?.ranked)
+				await sql`select queue_email_filing(${activity_id}, ${rankedDeals}::uuid[])`.execute(
+					tx,
+				);
+			else if (storage?.filing)
 				await sql`select queue_email_filing(${activity_id})`.execute(tx);
 		}
 		if (storage?.installed) {
@@ -679,6 +733,39 @@ export async function recordEmail(
 		unmatched,
 		...(link && { link }),
 	};
+}
+
+async function secondMailboxLinks(
+	tx: Transaction<DB>,
+	activity: string,
+	deal_id: string,
+) {
+	// A generic question raised at capture can be answered by the other copy.
+	const {
+		rows: [initial],
+	} = await sql<{ id: string }>`
+		select p.id from proposal p join activity a on a.id=p.activity_id
+		where p.activity_id=${activity} and p.kind='possible_new_deal' and p.status='pending'
+			and p.proposed_by_job='mail_capture' and p.filing_scope='deal'
+			and p.created_at=a.changed_at and p.routing_revision=0
+			and p.ball_user_id=a.changed_for_user_id
+	`.execute(tx);
+	return eligibleMailLinks(tx, activity, [{ deal_id }], false, initial?.id);
+}
+
+async function partnerConversation(
+	tx: Transaction<DB>,
+	conversation: string | null,
+) {
+	if (!conversation) return false;
+	return tx
+		.selectFrom("email")
+		.innerJoin("email_mailbox as m", "m.activity_id", "email.activity_id")
+		.innerJoin("app_user as u", "u.id", "m.user_id")
+		.where("u.is_account_partner", "=", true)
+		.where("email.conversation_id", "=", conversation)
+		.select("email.activity_id")
+		.executeTakeFirst();
 }
 
 async function isNewSelfNote(

@@ -181,6 +181,12 @@ class MailBatchTests(unittest.TestCase):
         self.assertEqual(worker.emails[mail["message_id"]]["request"]["email"]["headers"],
                          {"list-unsubscribe": "<mailto:off@example.test>"})
 
+    def test_snapshot_can_supply_raw_bulk_headers(self):
+        mail = message("raw", headers="Subject: Example\r\nPrecedence: bulk\r\n")
+        worker = self.intake({}, self.fail)
+        worker.stage(snapshot(mail), {}, Counter())
+        self.assertEqual(worker.emails[mail["message_id"]]["request"]["email"]["headers"], {"precedence": "bulk"})
+
     def test_incomplete_attachment_receipt_keeps_request_and_files_sibling(self):
         data = pdf("LEASE AGREEMENT")
         mail = message("attachments")

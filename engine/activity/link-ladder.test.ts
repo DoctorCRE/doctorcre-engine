@@ -45,6 +45,13 @@ test("links.same_mailbox_conversation", () => {
 	});
 });
 
+test("conflicting filings across partner mailboxes need review", () => {
+	assert.deepEqual(
+		linkLadder({ ...conversation, conversation: conversation_rows }),
+		{ outcome: "review", reason: "several_deals" },
+	);
+});
+
 test("a document for another deal conflicts with a conversation", () => {
 	const item = { ...conversation.item, corroborators: ["document"] };
 	assert.deepEqual(

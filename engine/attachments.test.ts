@@ -1722,6 +1722,8 @@ test("mail capture files an attachment sent as other under the kind its name say
 	);
 	const missing = await fileByMail("no catalog entry", "Floor_plan.pdf");
 	assert.equal((await stored(missing.document_id))[0].kind, "other");
+	const unavailable = await fileByMail("missing base kind", "Invoice.pdf");
+	assert.equal((await stored(unavailable.document_id))[0].kind, "other");
 });
 
 test("partners can list a deal's documents with App parity and fetch deal-scoped original bytes", async (t) => {

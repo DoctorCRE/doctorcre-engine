@@ -1,3 +1,24 @@
+import { documentKindFromName } from "../shared/document-intake.ts";
+
+function attachmentKind(value: string) {
+	const text = value.toLowerCase().replace(/[^a-z0-9]+/g, " ");
+	if (/\b(?:representation|rep) agreement\b/.test(text))
+		return /\b(?:signed|executed)\b/.test(text) &&
+			!/\b(?:draft|unsigned|not signed|not executed)\b/.test(text)
+			? "signed_representation_agreement"
+			: "representation_agreement";
+	if (/\b(?:psa|purchase (?:and sale )?agreement)\b/.test(text))
+		return "purchase_agreement";
+	if (/\bfloor ?plan\b/.test(text)) return "floor_plan";
+	if (/\bproposal\b/.test(text)) return "proposal";
+	return documentKindFromName(text);
+}
+
+export function mailDocumentKind(name: string, subject: string) {
+	const kind = attachmentKind(name);
+	return kind === "other" ? attachmentKind(subject) : kind;
+}
+
 type ObjectFacts = { sha256: string; bytes: number; content_type: string };
 type Attachment = ObjectFacts & {
 	attachment_key: string;

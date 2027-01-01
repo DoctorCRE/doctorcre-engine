@@ -1,6 +1,7 @@
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from email.parser import HeaderParser
 from hashlib import sha256
 from html import unescape
 import io
@@ -45,6 +46,24 @@ def attachment_display_name(filename: str) -> str:
     stem = re.sub(r"\s+-\s*|-\s+", " - ", stem.replace("_", " "))
     stem = " ".join(re.sub(r"\.{2,}", ".", stem).split())
     return stem + extension if stem else original
+
+
+def attachment_kind(filename, subject):
+    for value in (filename, subject):
+        text = re.sub(r"[^a-z0-9]+", " ", value.lower())
+        if re.search(r"\b(?:representation|rep) agreement\b", text):
+            if re.search(r"\b(?:signed|executed)\b", text) and not re.search(r"\b(?:draft|unsigned|not signed|not executed)\b", text):
+                return "signed_representation_agreement"
+            return "representation_agreement"
+        for kind, pattern in (
+            ("purchase_agreement", r"psa|purchase (?:and sale )?agreement"),
+            ("floor_plan", r"floor ?plan"), ("proposal", "proposal"),
+            ("amendment", "amendment|amended|addendum"), ("counter", "counter|counteroffer|counter offer"),
+            ("invoice", "invoice|bill"), ("loi", "loi|letter of intent"), ("lease", "lease|sublease"),
+        ):
+            if re.search(rf"\b(?:{pattern})\b", text):
+                return kind
+    return "other"
 
 
 def full_text(mail):
@@ -379,6 +398,14 @@ class Intake:
             body = clean_links(mail.get("body") or mail.get("preview") or "")
             email = {"message_id": mid, "sender": sender, "recipients": recipients,
                      "subject": mail.get("subject") or "", "body": body}
+            headers = mail.get("headers")
+            if isinstance(headers, str):
+                headers = dict(HeaderParser().parsestr(headers).items())
+            if isinstance(headers, dict):
+                bulk = {key.lower(): value for key, value in headers.items()
+                        if key.lower() in {"list-unsubscribe", "precedence"} and isinstance(value, str)}
+                if bulk:
+                    email["headers"] = bulk
             for name in ("sender_name", "conversation_id"):
                 if mail.get(name):
                     email[name] = mail[name]
@@ -574,7 +601,8 @@ class Intake:
             self.files[ident] = {"sent": mail["sent_unix"], "content_type": "application/pdf" if is_pdf else None,
                                  "request": {
                                      "idempotency_key": self.identity("attachment", mid, attachment_key, digest),
-                                     "sha256": digest, "name": attachment_display_name(attachment["name"]), "kind": "other",
+                                     "sha256": digest, "name": attachment_display_name(attachment["name"]),
+                                     "kind": attachment_kind(attachment["name"], mail.get("subject") or ""),
                                      "message_id": mid, "attachment_key": attachment_key, "bytes": len(data),
                                  }}
             self.save()

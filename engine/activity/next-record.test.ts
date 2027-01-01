@@ -1926,7 +1926,7 @@ test("a job names itself and a partner the engine knows", async () => {
 
 const otherMailbox = { ...MAIL_CAPTURE, "Engine-For-User": "dell" };
 
-test("a conversation link is shared across partner mailboxes", async () => {
+test("a conversation link is shared across partner mailboxes", async (t) => {
 	const conversation_id = "mailbox-scoped-thread";
 	const parent = await viaJob(
 		mail(
@@ -1947,6 +1947,10 @@ test("a conversation link is shared across partner mailboxes", async () => {
 		rule: "conversation",
 	});
 	assert.deepEqual(same.body.about, [{ deal_id: DEAL }, { party_id: CASEY }]);
+	t.after(async () => {
+		await db.query(`begin; set local engine.job = 'old_system';
+			delete from email_mailbox where activity_id='${foreign.body.activity_id}'; commit`);
+	});
 	assert.deepEqual(foreign.body.link, same.body.link);
 	assert.deepEqual(foreign.body.about, same.body.about);
 });

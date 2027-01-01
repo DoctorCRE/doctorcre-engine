@@ -8,7 +8,7 @@ export type FirstTimeSenderEmail = {
 	received_at: string;
 };
 
-/** The emails from new senders recorded in one Central day and still waiting on the partner. */
+/** The emails from new senders recorded in the last seven Central days and still waiting on the partner. */
 export type FirstTimeSenders = {
 	day: string;
 	count: number;

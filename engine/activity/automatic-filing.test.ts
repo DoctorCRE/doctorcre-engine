@@ -2156,7 +2156,7 @@ test("a new site starts a filing review and the other mailbox retains the entire
 	const thread = randomUUID();
 	const address = "originator@team.example.test";
 	await db.query(`begin; set local engine.job='old_system';
-		insert into party_email(party_id,address,label) values ('${partnerA}','${address}','work'); commit`);
+		insert into party_email(party_id,address,label) values ('${partnerA}','${address}','work'), ('${partnerB}','recipient@team.example.test','work'); commit`);
 	const outbound = mail(randomUUID(), thread);
 	outbound.email.sender = address;
 	outbound.email.recipients = [{ address: "unknown@outside.test", kind: "to" }];
@@ -2165,7 +2165,9 @@ test("a new site starts a filing review and the other mailbox retains the entire
 	const reply = mail(randomUUID(), thread);
 	reply.email.sender = "unknown@outside.test";
 	reply.email.body = "The full reply. ".repeat(50);
-	reply.email.recipients = [{ address, kind: "to" }];
+	reply.email.recipients = [
+		{ address: "recipient@team.example.test", kind: "to" },
+	];
 	const received = await store(reply, secondMailbox);
 	assert.deepEqual(
 		(
@@ -2186,6 +2188,12 @@ test("a new site starts a filing review and the other mailbox retains the entire
 		0,
 	);
 	assert.equal((await cards(...(await filingProposals(sent)))).length, 1);
+	const copy = await store(
+		{ ...outbound, idempotency_key: randomUUID(), about: [{ deal_id: deal }] },
+		secondMailbox,
+	);
+	assert.deepEqual(copy.about, [{ deal_id: deal }]);
+	assert.deepEqual(await filingProposals(sent), []);
 });
 
 test("a ranked deal and a new street reach judgment without any previous deal filing", async () => {
@@ -2214,7 +2222,7 @@ test("a second mailbox copy can inherit a later sibling's filing without changin
 		secondMailbox,
 	);
 	assert.equal(copy.activity_id, first.activity_id);
-	assert.deepEqual(copy.about, [{ deal_id: deal }, { party_id: contact }]);
+	assert.deepEqual(copy.about, [{ party_id: contact }, { deal_id: deal }]);
 });
 
 test("automated senders and bulk headers cannot file on a matching thread", async () => {

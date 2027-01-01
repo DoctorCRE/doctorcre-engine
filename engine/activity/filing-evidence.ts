@@ -139,15 +139,6 @@ export function pendingFilingReviewEligible(alias: string) {
 	const deal = sql.ref<string | null>(`${alias}.deal_id`);
 	return sql<boolean>`case
 		when ${filedDealRequest(alias)} then false
-		when ${kind} in ('file_to_deal', 'possible_new_deal') and exists (
-			select from email sent join party_email pe on pe.address = sent.sender
-			join app_user u on u.id = pe.party_id and u.is_account_partner
-			where sent.activity_id = ${activity}
-		) and not (
-			${kind} = 'possible_new_deal' and coalesce(${filingScope(alias)}, 'deal') = 'both'
-			and ${sql.ref(`${alias}.proposed_by_job`)} is not distinct from 'mail_capture'
-			and ${storedSelfNote(activity, sql.ref(`${alias}.changed_for_user_id`))}
-		) then false
 		when ${kind} = 'file_to_deal'
 			and not (${filingReviewNeeded(activity, deal)}) then false
 		when ${kind} = 'possible_new_deal' and (
@@ -235,6 +226,7 @@ type MessageFacts = {
 	addresses: string[];
 	explicit_deal_id: string | null;
 	selfNote?: boolean;
+	bulk?: boolean;
 };
 
 export async function linkFacts(
@@ -253,12 +245,10 @@ export async function linkFacts(
 			internal: boolean;
 			lead: boolean;
 			body: string;
-			happened_at: string;
 		}
 	>`
 		select ${ACTING_USER}::text as mailbox,
 			${day(sql.ref("captured.happened_at"))}::text as occurred_on,
-			captured.happened_at::text as happened_at,
 			case when e.activity_id is null then ${message.conversation_id} else e.conversation_id end as conversation_id,
 			source_mail.sender, case when e.activity_id is null then ${message.authored} else e.authored end as authored,
 			exists (select from party_email pe join app_user u on u.id = pe.party_id where pe.label = 'work' and split_part(pe.address, '@', 2) = split_part(source_mail.sender, '@', 2)) as internal,
@@ -273,24 +263,16 @@ export async function linkFacts(
 		left join activity a on a.id = e.activity_id
 		cross join lateral (select coalesce(e.sender::text, ${message.sender}) as sender) source_mail
 		cross join lateral (select coalesce(a.happened_at, ${message.happened_at}::timestamptz) as happened_at) captured
+		limit 1
 	`.execute(tx);
 	if (!source) throw new Error("Missing mail link facts");
-	const {
-		subject,
-		body,
-		authored,
-		sender,
-		internal,
-		lead,
-		happened_at,
-		...mail
-	} = source;
+	const { subject, body, authored, sender, internal, lead, ...mail } = source;
 	const reviewed_deal_id = activity_id
 		? await reviewedDeal(tx, activity_id)
 		: null;
 	const facts: LinkFacts = {
 		internal: !selfNote && internal,
-		excluded: lead || automatedMailSender(sender),
+		excluded: lead || message.bulk || bulkMailSender(sender),
 		item: { ...mail, explicit_deal_id, corroborators: [] },
 		conversation: [],
 		deals: [],
@@ -320,7 +302,8 @@ export async function linkFacts(
 				${day(sql.ref("a.happened_at"))}::text as occurred_on,
 				${outsideAddresses(emailAddresses)} as external_addresses
 			from email e
-			join email_mailbox m on m.activity_id = e.activity_id and m.user_id = ${ACTING_USER}
+			join email_mailbox m on m.activity_id = e.activity_id
+			join app_user partner on partner.id = m.user_id and partner.is_account_partner
 			join activity a on a.id = e.activity_id
 			join lateral (
 				select direct.deal_id from activity_about direct
@@ -341,10 +324,9 @@ export async function linkFacts(
 					)
 					and not ${partnerUnlinked(sql.ref("e.activity_id"), sql`jsonb_build_object('deal_id', dp.deal_id)`)}
 			) link on true
+			join deal_state state on state.deal_id = link.deal_id and state.cohort = 'open' and not state.parked
 			where e.conversation_id = ${mail.conversation_id}
 				and e.activity_id is distinct from ${activity_id}::uuid
-				and a.happened_at <= ${happened_at}::timestamptz
-				and ${day(sql.ref("a.happened_at"))} between ${mail.occurred_on}::date - 180 and ${mail.occurred_on}::date
 		`.execute(tx);
 		facts.conversation = rows;
 	}
@@ -373,7 +355,7 @@ export async function linkFacts(
 }
 
 const automatedLocalPart =
-	/^(?:no-?reply|do-?not-?reply|auto-?reply|mailer-daemon|postmaster|bounce|notifications|alerts|newsletter|bulk|quarantine|digest)(?:[+._-][^@]*)?@/u;
+	/^(?:no-?reply|do-?not-?reply|auto-?reply|mailer-daemon|postmaster|bounce|notifications|alerts|newsletter|bulk|emails|eblasts|salesforceadmin|quarantine|digest)(?:[+._-][^@]*)?@/u;
 // Security gateways send quarantine notices from any local part.
 const mailGatewayDomain =
 	/(?:^|\.)(?:barracuda\.com|barracudanetworks\.com|mimecast\.com|pphosted\.com|proofpoint\.com|messaging\.microsoft\.com|protection\.outlook\.com)$/u;
@@ -381,7 +363,7 @@ const newsletterDomain =
 	/(?:^|\.)(?:substack\.com|beehiiv\.com|mailchimpapp\.com|mcsv\.net|constantcontact\.com|ccsend\.com|hubspotemail\.net|sendgrid\.net|mailgun\.org|amazonses\.com|linkedin\.com|facebookmail\.com)$/u;
 // Campaign tools send from a subdomain such as news.example.com; a person writes from the bare domain.
 const marketingSubdomain =
-	/^(?:e|em|email|mail|mailer|mailing|news|newsletter|info|marketing|mkt|promo|offers)\d*\.[^.]+\.[^.]+/u;
+	/^(?:e|em|email|mail|mailer|mailing|news|newsletter|info|marketing|mkt|promo|offers|pro|search|notifications|hello|ess)\d*\.[^.]+\.[^.]+/u;
 
 function senderDomain(sender: string) {
 	return sender.slice(sender.lastIndexOf("@") + 1);

@@ -95,17 +95,15 @@ export function existingLink({
 		return { outcome: "review", reason: "remembered_decision" };
 
 	const on = Date.parse(item.occurred_on);
-	const prior =
+	const siblings =
 		item.conversation_id === null
 			? []
-			: conversation.filter((row) => {
-					const age = on - Date.parse(row.occurred_on);
-					return (
-						row.mailbox === item.mailbox &&
-						age >= 0 &&
-						age <= CONVERSATION_WINDOW
-					);
-				});
+			: conversation.filter(
+					(row) =>
+						Math.abs(on - Date.parse(row.occurred_on)) <= CONVERSATION_WINDOW,
+				);
+	const earlier = siblings.filter((row) => row.occurred_on <= item.occurred_on);
+	const prior = earlier.length ? earlier : siblings;
 	const [threadDeal, anotherThreadDeal] = new Set(
 		prior.map((row) => row.deal_id),
 	);
@@ -243,7 +241,8 @@ const words = (text: string) =>
 function normalizedStreet(address: string) {
 	const [street = ""] = address.split(",");
 	const addressLine =
-		street.match(STREET_ADDRESS)?.[0] ?? street.replace(UNIT_DESIGNATOR, "");
+		street.replace(/[-_]/g, " ").match(STREET_ADDRESS)?.[0] ??
+		street.replace(UNIT_DESIGNATOR, "");
 	return words(addressLine.replace(/\b([ns])\.([ew])$/i, "$1$2"))
 		.map((word) => directions[word] ?? STREET_TYPES[word] ?? word)
 		.join(" ");
@@ -256,7 +255,9 @@ function brandAliases(name: string | null) {
 	return [
 		...new Set(
 			[name, brand].map((alias) =>
-				words(alias.replace(LEGAL_SUFFIX, " ")).join(" "),
+				words(alias.replace(LEGAL_SUFFIX, " "))
+					.join(" ")
+					.replace(/ trust$/, ""),
 			),
 		),
 	].filter((alias) => alias.length >= 4);
@@ -408,9 +409,7 @@ function aliasesOf(deal: FilingDealOption, subject: string) {
 		deal.name,
 		...clients.filter((c) => c.kind === "company").map((c) => c.name),
 	];
-	const brands = names
-		.map((name) => words(name.replace(LEGAL_SUFFIX, " ")).join(" "))
-		.filter(distinctive);
+	const brands = names.flatMap(brandAliases).filter(distinctive);
 	const buildings = deal.properties
 		.flatMap((p) =>
 			brandAliases(p.name).map((name) => name.replace(buildingSuffix, "")),
@@ -437,10 +436,12 @@ function parsePassage(text: string): Passage {
 	return {
 		text,
 		normalized: ` ${words(text).join(" ")} `,
-		streets: [...text.matchAll(STREET_ADDRESS)].map(([address]) => ({
-			address,
-			street: normalizedStreet(address),
-		})),
+		streets: [...text.replace(/[-_]/g, " ").matchAll(STREET_ADDRESS)].map(
+			([address]) => ({
+				address,
+				street: normalizedStreet(address),
+			}),
+		),
 	};
 }
 
@@ -493,7 +494,7 @@ function recordChoice(
 function newSiteChoices(passages: Passage[], known: Set<string>) {
 	return passages.flatMap((p) =>
 		p.streets.flatMap(({ address, street }) => {
-			if (known.has(street)) return [];
+			if (address.length < 8 || known.has(street)) return [];
 			known.add(street);
 			return [
 				{
