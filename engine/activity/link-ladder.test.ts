@@ -739,6 +739,7 @@ test("numbers before a street stay out of the filing address", () => {
 		"Amendment 2 - 999 Oak Ridge Ln",
 		"2026-11-20 - 999 Oak Ridge Ln LOI",
 		"Invoice 4471 - 999 Oak Ridge Ln",
+		"Invoice 4471 999 Oak Ridge Ln",
 		"Suite 100 - 999 Oak Ridge Ln",
 		"995-999 Oak Ridge Ln",
 		"2026-11-20_999-Oak-Ridge-Ln_LOI.pdf",
@@ -763,6 +764,7 @@ test("a common word or a title before a dash cannot file unrelated mail", () => 
 	for (const [name, subject] of [
 		["Community Trust", "Your community newsletter"],
 		["Community & Trust", "Your community newsletter"],
+		["The Community Trust", "The community newsletter"],
 		["Community LLC", "Your community newsletter"],
 		["Renewal - Fable Ortho", "Renewal of your subscription"],
 		["Springfield - Fable Ortho", "Springfield market report"],
