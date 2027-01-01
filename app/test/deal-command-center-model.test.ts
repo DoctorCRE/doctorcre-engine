@@ -1630,6 +1630,42 @@ test("the Engine's missed-date issue is hidden wherever the page lists the step 
     assert.deepEqual(attention(dealCommandCenter(scenario, phase)), [["overdue", null, otherIssue]]);
 });
 
+test("a general date or late-step alert gives way to the issue that names the date or step", () => {
+  const title = "Review the example counter";
+  const lateStep = `${title} was due Dec 4`;
+  const shown = (open_issues: string[], next_actions: CommandCenterInput["next_actions"] = []) =>
+    attention(
+      dealCommandCenter(input({ plan: null, next_actions, deal_summary: { ...brief, waiting_on: null, open_issues } })),
+    ).map(([, , text]) => text);
+
+  assert.deepEqual(shown(["Date due within 7d", "Due diligence due Dec 9"]), ["Due diligence due Dec 9"]);
+  assert.deepEqual(shown(["Date due within 7d", "Due diligence due Dec 14"]), ["Due diligence due Dec 14"]);
+  assert.deepEqual(shown(["Late step", lateStep]), [lateStep]);
+  const listed = [{ id: "step-demo", display_title: title, status: "open", due_on: "2026-12-04" }];
+  assert.deepEqual(shown(["Late step", lateStep, "Parking ratio"], listed), ["Parking ratio"]);
+});
+
+test("a general alert stays when no issue names its date or step", () => {
+  const shown = (...open_issues: string[]) =>
+    attention(
+      dealCommandCenter(
+        input({ plan: null, next_actions: [], deal_summary: { ...brief, waiting_on: null, open_issues } }),
+      ),
+    ).map(([, , text]) => text);
+  for (const issues of [
+    ["Date due within 7d"],
+    ["Date due within 7d", "Due diligence due Dec 15"],
+    ["Date due within 7d", "Due diligence due Dec 6"],
+    ["Late step", "Due diligence due Dec 9"],
+    ["Invoice overdue", "Due diligence due Dec 9"],
+  ])
+    assert.deepEqual(shown(...issues).toSorted(), issues.toSorted());
+  assert.deepEqual(shown("Site plan was due Dec 4", "Date due within 7d"), [
+    "Site plan was due Dec 4",
+    "Date due within 7d",
+  ]);
+});
+
 test("closed won deals hide Compare LOIs and use post-close Ask Doc prompts and chips", () => {
   const twoOffers = [
     {

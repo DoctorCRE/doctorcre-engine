@@ -42,6 +42,8 @@ const replyDraft = id(0xe511);
 const openProposal = id(0xe512);
 const partnerProposal = id(0xe513);
 const denseDeal = id(0xd419);
+const skippedDeal = id(0xd420);
+const soleIssueDeal = id(0xd421);
 
 const todo = (key: string, phase: string, label: string, state: "finished" | "current" | "expected", n: number) =>
   state === "finished"
@@ -370,7 +372,7 @@ const longIssue =
   "Example landlord signature on the revised sample letter of intent for the corner suite and both parking bays was due Nov 30";
 const denseAsks = Array.from({ length: 15 }, (_, n) => `Send example vendor ${n + 1} the revised sample floor plan`);
 
-/** Every slot full at once: 15 suggestions, 6 of them held, 4 issues, 8 contacts, 6 properties and an unanswered origin. */
+/** Every slot full at once: 15 suggestions, 6 of them held, 4 issues, 8 contacts, 6 properties, an unanswered origin and both optional rail sections. */
 function dense() {
   const read = negotiating();
   const ask = (n: number) => id(0xe700 + n);
@@ -415,6 +417,55 @@ function dense() {
     })),
     offers: Array.from({ length: 6 }, (_, n) => ({ ...firstOffer, id: id(0xf501 + n), property_id: id(0xf401 + n) })),
     commission: null,
+    before_deal: {
+      activities: [
+        {
+          id: id(0xe901),
+          kind: "call",
+          summary: "Example client called about a second office",
+          body: null,
+          occurred_at: "2026-09-14T15:00:00Z",
+        },
+      ],
+      documents: [],
+      research: [],
+    },
+    radar_matches: [
+      {
+        id: id(0xe902),
+        title: "Example dental permit filed",
+        stage: "permitted",
+        date: "2026-11-30",
+        source_name: "Example permit office",
+        source_url: "https://example.test/permits/1",
+        href: `/territory-radar?view=all&item=${id(0xe902)}`,
+      },
+    ],
+  };
+}
+
+/** The dense deal with nothing finished and 14 template to-dos skipped. */
+function skipping() {
+  const read = dense();
+  const rows = read.plan.rows.filter((row) => !("state" in row && row.state === "finished"));
+  const skipped = Array.from({ length: 14 }, (_, n) => ({
+    ...todo(`skipped_${n}`, "negotiation", `Example purchase to-do ${n + 1}`, "expected", 1),
+    state: "skipped",
+    skip_reason: "Example client is leasing",
+  }));
+  return { ...read, id: skippedDeal, deal_id: skippedDeal, plan: { ...read.plan, rows: [...rows, ...skipped] } };
+}
+
+/** The dense deal with one long issue and nothing else waiting. */
+function soleIssue() {
+  const read = dense();
+  return {
+    ...read,
+    id: soleIssueDeal,
+    deal_id: soleIssueDeal,
+    deal_summary: { ...read.deal_summary, waiting_on: null, open_issues: [longIssue] },
+    proposal_ball_holders: [],
+    workflow_suggestions: [],
   };
 }
 
@@ -641,6 +692,8 @@ async function openDeal(
     [resultDeal, results.read],
     [negotiatingDeal, negotiating],
     [denseDeal, dense],
+    [skippedDeal, skipping],
+    [soleIssueDeal, soleIssue],
     [closedDeal, () => ({ ...bare(), id: closedDeal, deal_id: closedDeal, phase: "closed" })],
     [
       closedWonDeal,
@@ -1345,24 +1398,105 @@ test("a dense deal reads down a phone with a one-line attention bar and no sidew
   }
 });
 
-test("the context column opens one section at a time beside the plan", async (t) => {
+test("the context column opens one section at a time beside the plan and never scrolls", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const { page, errors } = await openDeal(t, browser, denseDeal, { width: 1280, height: 800 });
-  const rail = page.getByRole("complementary", { name: "Deal context" });
-  const fold = (name: string) => rail.getByRole("button", { name, exact: true });
-  await expect(fold("Touchpoints")).toHaveAttribute("aria-expanded", "true");
-  await fold("Relationships").click();
-  await expect(rail.getByRole("radio", { name: "Unanswered" })).toBeVisible();
-  await expect(fold("Touchpoints")).toHaveAttribute("aria-expanded", "false");
-  await rail.getByRole("button", { name: "Edit commission" }).click();
-  await expect(rail.getByLabel("Gross commission ($)")).toBeVisible();
-  await expect(fold("Relationships")).toHaveAttribute("aria-expanded", "false");
-  assert.deepEqual(
-    await rail.evaluate((column) => column.scrollHeight - column.clientHeight),
-    0,
-    "an open section scrolls inside itself",
-  );
+  for (const [width, height] of [
+    [1280, 800],
+    [1440, 900],
+  ] as const)
+    await t.test(`${width}x${height}`, async (t) => {
+      const { page, errors } = await openDeal(t, browser, denseDeal, { width, height });
+      const rail = page.getByRole("complementary", { name: "Deal context" });
+      const folds = ["Relationships", "Commission", "Touchpoints", "Lead history", "Territory Radar"].map((name) =>
+        rail.getByRole("button", { name, exact: true }),
+      );
+      const [relationships, commission, touchpoints, history, radar] = folds;
+      assert.ok(relationships && commission && touchpoints && history && radar);
+      const onlyOpen = async (open: Locator) => {
+        for (const fold of folds) {
+          await expect(fold).toHaveAttribute("aria-expanded", String(fold === open));
+          await expect(fold).toBeInViewport({ ratio: 1 });
+        }
+        assert.equal(
+          await rail.evaluate((column) => column.scrollHeight - column.clientHeight),
+          0,
+          "an open section scrolls inside itself",
+        );
+      };
+      await onlyOpen(touchpoints);
+      await relationships.click();
+      await expect(rail.getByRole("radio", { name: "Unanswered" })).toBeVisible();
+      await onlyOpen(relationships);
+      await rail.getByRole("button", { name: "Edit commission" }).click();
+      await expect(rail.getByLabel("Gross commission ($)")).toBeVisible();
+      await onlyOpen(commission);
+      await history.click();
+      await expect(rail.getByText("Example client called about a second office")).toBeVisible();
+      await onlyOpen(history);
+      await radar.click();
+      await expect(rail.getByRole("link", { name: "Example dental permit filed" })).toBeVisible();
+      await onlyOpen(radar);
+      await page.screenshot({ path: `${shots}/rail-radar-${width}.png` });
+      assert.deepEqual(errors, []);
+    });
+});
+
+test("skipped to-dos open whole inside the plan on a computer and a phone", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [width, height] of [
+    [1440, 900],
+    [1280, 800],
+    [1440, 1000],
+    [390, 844],
+  ] as const)
+    await t.test(`${width}x${height}`, async (t) => {
+      const { page, errors } = await openDeal(t, browser, skippedDeal, { width, height, touch: width === 390 });
+      await page.getByRole("button", { name: "14 skipped" }).press("Enter");
+      const list = page.getByRole("list").filter({ hasText: "Example purchase to-do 1" });
+      await expect(list).toBeInViewport({ ratio: 1 });
+      await page.screenshot({ path: `${shots}/skipped-${width}x${height}.png` });
+      const plan = await page.getByRole("region", { name: "Deal plan" }).boundingBox();
+      const box = await list.boundingBox();
+      assert.ok(plan && box);
+      assert.ok(box.x >= plan.x && box.x + box.width <= plan.x + plan.width, JSON.stringify({ plan, box }));
+      assert.ok(box.y >= plan.y && box.y + box.height <= plan.y + plan.height, JSON.stringify({ plan, box }));
+      const last = list.getByRole("listitem").last();
+      await last.scrollIntoViewIfNeeded();
+      await expect(last).toBeInViewport({ ratio: 1 });
+      await expect(last).toContainText("Example client is leasing");
+      assert.equal((await overflow(page)).horizontal, 0);
+      assert.deepEqual(errors, []);
+    });
+});
+
+test("one long issue with nothing to open still reads in full from its line on a phone", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page, errors } = await openDeal(t, browser, soleIssueDeal, { width: 390, height: 844, touch: true });
+  const bar = page.getByRole("region", { name: "Needs attention" });
+  const box = await bar.boundingBox();
+  assert.ok(box && box.height <= 48, `one touch row, not ${box?.height}px`);
+  await page.screenshot({ path: `${shots}/sole-issue-390.png` });
+  const sheet = page.getByRole("dialog", { name: "To review" });
+  const opener = bar.getByRole("button", { name: longIssue });
+  for (const open of [() => opener.tap(), () => opener.press("Enter")]) {
+    await open();
+    const row = sheet.getByRole("listitem");
+    await expect(row).toHaveText(longIssue);
+    await expect(row).toBeInViewport({ ratio: 1 });
+    const cut = await row.evaluate((item) =>
+      [item, ...item.querySelectorAll("*")].some(
+        (node) => node.scrollWidth > node.clientWidth + 1 && node.clientWidth > 0,
+      ),
+    );
+    assert.equal(cut, false, "the whole issue shows");
+    await page.screenshot({ path: `${shots}/sole-issue-sheet-390.png` });
+    await page.keyboard.press("Escape");
+    await expect(sheet).toBeHidden();
+    await expect(opener).toBeFocused();
+  }
   assert.deepEqual(errors, []);
 });
 
@@ -1747,8 +1881,8 @@ test("a column cut short by a short laptop shows a hairline at its bottom edge u
   const browser = await chromium.launch();
   t.after(() => browser.close());
   for (const [dealId, width, height, theme] of [
-    [negotiatingDeal, 1280, 640, "dark"],
-    [negotiatingDeal, 1280, 640, "light"],
+    [denseDeal, 1280, 640, "dark"],
+    [denseDeal, 1280, 640, "light"],
     [siteDeal, 1440, 900, "light"],
   ] as const)
     await t.test(`${width}x${height} ${theme}`, async (t) => {
@@ -1779,7 +1913,7 @@ test("a column cut short by a short laptop shows a hairline at its bottom edge u
       for (const selector of [".dcc-col.dcc-plan", ".dcc-col:not(.dcc-plan)"]) {
         const rest = await fold(selector);
         if (height === 640 && selector.includes("dcc-plan"))
-          assert.ok(rest.scrollable, "the plan column overflows at 1280x640");
+          assert.ok(rest.scrollable, "each column overflows at 1280x640");
         await expect.poll(async () => (await fold(selector)).shown).toBe(rest.scrollable);
         if (!rest.scrollable) continue;
         const edge = await fold(selector);

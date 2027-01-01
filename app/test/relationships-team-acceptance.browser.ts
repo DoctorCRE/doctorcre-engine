@@ -859,10 +859,17 @@ for (const context of ["client", "vendor", "lead", "deal"] as const) {
   });
 }
 
+/** Beside a deal's plan the record shows only its headline until it is opened. */
+async function openRecord(page: Page) {
+  await expect(page.getByText(recordHeadline)).toBeVisible();
+  const fold = page.getByRole("button", { name: "Relationships", exact: true });
+  if ((await fold.count()) && (await fold.getAttribute("aria-expanded")) === "false") await fold.click();
+}
+
 /** The question may be open on the page or behind its own button. */
 async function chooseDirect(page: Page) {
   const direct = page.getByRole("radio", { name: /direct/i }).or(page.getByRole("button", { name: /direct/i }));
-  await expect(page.getByText(recordHeadline)).toBeVisible();
+  await openRecord(page);
   const ask = page.getByRole("button", { name: originLabel, exact: true });
   if (await ask.count()) await ask.click();
   await direct.first().press("Space");
@@ -886,7 +893,7 @@ for (const context of ["client", "deal"] as const) {
   matrix(`The ${context} record explains why a read-only partner cannot answer`, async ({ page, state, open }) => {
     state.readOnly = true;
     await open(records[context].url);
-    await expect(page.getByText(recordHeadline)).toBeVisible();
+    await openRecord(page);
     const controls = page
       .getByRole("button", { name: originLabel, exact: true })
       .or(page.getByRole("radio", { name: /direct/i }))

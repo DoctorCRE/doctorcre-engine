@@ -1,5 +1,5 @@
 import type { CommandCenterInput } from "./deal-command-center-model.ts";
-import { plainText } from "./deal-plan-model.ts";
+import { dateAfter, dayText, plainText } from "./deal-plan-model.ts";
 
 export type WaitingView = { name: string; role: string; reason: string | null };
 type AttentionAction =
@@ -24,6 +24,18 @@ const ISSUE_STOP_WORDS = new Set(["past", "overdue", "with", "from", "that", "th
 export const nameKey = (name: string) => name.trim().toLowerCase();
 const wordKey = (text: string) => nameKey(text).replace(/\s+/g, " ");
 const missedStep = (issue: string) => /^(.+) was due /i.exec(issue)?.[1] ?? null;
+
+/** The Engine's general alerts, each with the test for an issue that says the same thing by name. */
+const NAMED_BY = new Map<string, (issue: string, today: string) => boolean>([
+  ["Late step", (issue) => missedStep(issue) !== null],
+  [
+    "Date due within 7d",
+    (issue, today) =>
+      Array.from({ length: 8 }, (_, days) => dayText(dateAfter(today, days), today)).some((day) =>
+        issue.endsWith(` due ${day}`),
+      ),
+  ],
+]);
 
 function echoes(issue: string, title: string) {
   const words = (text: string) => {
@@ -85,6 +97,16 @@ function stepAction(input: CommandCenterInput, title: string | null): AttentionA
   return step?.id ? { kind: "step", id: step.id } : null;
 }
 
+function distinctIssues(issues: readonly string[], today: string): string[] {
+  const texts = issues.map((issue) => plainText(issue, Infinity));
+  return texts.filter((text) => {
+    // The unanswered email has its own callout.
+    if (!text || /^Email unanswered · \d+d$/.test(text)) return false;
+    const named = NAMED_BY.get(text);
+    return !named || !texts.some((other) => named(other, today));
+  });
+}
+
 /** Everything on the deal that waits for someone, each proposal or step once, with the most pressing first. */
 export function dealAttention(
   input: CommandCenterInput,
@@ -96,10 +118,7 @@ export function dealAttention(
   const rows = proposalRows(input);
   const waitingOn = waiting && !visible.steps.has(waiting.reason ?? "") && waitingRow(input, waiting, rows);
   if (waitingOn) rows.push(waitingOn);
-  for (const issue of issues) {
-    const text = plainText(issue, Infinity);
-    // The unanswered email has its own callout.
-    if (!text || /^Email unanswered · \d+d$/.test(text)) continue;
+  for (const text of distinctIssues(issues, input.today)) {
     const step = missedStep(text);
     const overdue = OVERDUE_ISSUE.test(text);
     if (step !== null && visible.steps.has(step)) continue;

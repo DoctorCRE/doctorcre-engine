@@ -209,7 +209,7 @@ button.dcc-attention-item { cursor: pointer; }
 .dcc-step[data-state="active"] + .dcc-step { border-block-start: 0; }
 .dcc-step[data-state="active"] .dcc-mark { margin-block-start: 2px; border: 2px solid var(--dcc-phase); }
 .dcc-step[data-state="active"] .dcc-mark::after { content: ""; width: 6px; height: 6px; border-radius: var(--radius-round); background: var(--dcc-phase); }
-.dcc-playbook-foot { display: flex; align-items: center; gap: var(--space-4); min-block-size: 24px; margin-block-start: var(--space-1); padding-inline: var(--space-2); }
+.dcc-playbook-foot { position: relative; display: flex; align-items: center; gap: var(--space-4); min-block-size: 24px; margin-block-start: var(--space-1); padding-inline: var(--space-2); }
 .dcc-done { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; padding: 0; border: 0; background: none; color: var(--fg-2); font: inherit; font-size: var(--font-size-small); font-weight: var(--font-weight-strong); white-space: nowrap; cursor: pointer; }
 .dcc-done .dcc-mark { border-color: var(--ok); background: var(--ok); }
 .dcc-done > .dcc-icon { width: 12px; height: 12px; color: var(--fg-3); }
@@ -251,11 +251,12 @@ button.dcc-attention-item { cursor: pointer; }
 
 .dcc-completed { padding-block: var(--space-1); }
 .dcc-completed:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.dcc-popover-wrap { position: relative; }
+/* The list hangs from the whole foot row, so it stays inside the plan wherever its button sits. */
+.dcc-popover-wrap { margin-inline-start: auto; }
 .dcc-disclose { display: flex; align-items: center; gap: var(--space-2); padding: 0; color: var(--fg-3); font-weight: var(--font-weight-regular); }
 .dcc-disclose .dcc-icon { width: 12px; height: 12px; transition: transform var(--duration-hover) var(--ease-out); }
 .dcc-disclose[aria-expanded="true"] .dcc-icon { transform: rotate(90deg); }
-.dcc-popover { position: absolute; inset-inline-start: 0; bottom: calc(100% + 4px); z-index: 2; min-width: 320px; margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-2); background: var(--bg-overlay); box-shadow: var(--shadow); list-style: none; }
+.dcc-popover { position: absolute; inset-inline-end: 0; bottom: calc(100% + 4px); z-index: 2; box-sizing: border-box; inline-size: max-content; min-width: 320px; max-width: 420px; max-block-size: 200px; overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-2); background: var(--bg-overlay); box-shadow: var(--shadow); list-style: none; }
 .dcc-popover[hidden] { display: none; }
 .dcc-skipped li { display: flex; justify-content: space-between; gap: var(--space-3); padding: 3px 0; color: var(--fg-3); font-size: var(--font-size-small); }
 
@@ -386,8 +387,9 @@ button.dcc-attention-item { cursor: pointer; }
   aside.dcc-col > .dcc-panel + .dcc-panel { padding-block-start: var(--space-2); border-block-start: 1px solid var(--line-1); border-radius: 0; }
   /* Three rows and the top of a fourth, so a longer list shows that it scrolls. */
   aside.dcc-col .dcc-contacts { max-block-size: 142px; overflow-y: auto; scrollbar-width: thin; }
-  /* The open section takes the room that is left. */
-  aside.dcc-col > .dcc-fold:has(> :is(.dcc-fold-body, .relationships-record-body):not([hidden])) { display: flex; flex: 0 1 auto; flex-direction: column; min-block-size: 96px; }
+  /* The open section takes the room that is left; when that runs out, a long contact list shows fewer rows. */
+  aside.dcc-col > .dcc-panel:has(> .dcc-contacts > :nth-child(5)) { display: flex; flex: 0 1 auto; flex-direction: column; min-block-size: 88px; }
+  aside.dcc-col > .dcc-fold:has(> :is(.dcc-fold-body, .relationships-record-body):not([hidden])) { display: flex; flex: 0 99 auto; flex-direction: column; min-block-size: 96px; }
   aside.dcc-col > .dcc-fold > :is(.dcc-fold-body, .relationships-record-body):not([hidden]) { min-block-size: 0; overflow-y: auto; scrollbar-width: thin; }
   aside.dcc-col > .dcc-fold:has(> .dcc-fold-body[hidden]) > .dcc-panel-head { margin-block-end: 0; }
 }
@@ -457,7 +459,8 @@ button.dcc-attention-item { cursor: pointer; }
   /* The phone sheet scrolls, so a note reads whole with its date. */
   .dcc-lines dd:not(:has(ul)) { display: block; -webkit-line-clamp: none; }
   .dcc-offers { grid-template-columns: minmax(0, 1fr); }
-  .dcc-popover { min-width: min(320px, calc(100vw - 32px)); }
+  .dcc-popover-wrap { margin-inline-start: 0; }
+  .dcc-popover { inset-inline: 0; inline-size: auto; min-width: 0; max-width: none; }
   .dcc-panel-head { flex-wrap: wrap; row-gap: 2px; }
   .dcc .dcc-playbook > .dcc-panel-head { flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px var(--space-2); margin-block-end: var(--space-1); }
   .dcc .dcc-playbook > .dcc-panel-head > .dcc-caption { display: inline-flex; align-items: center; flex: none; white-space: nowrap; }

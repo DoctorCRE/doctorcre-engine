@@ -333,16 +333,12 @@ function Attention({
     else if (action.kind === "proposal") ports.openProposal(action.id);
     else ports.openStep(action.id);
   };
-  const row = (item: AttentionItem) => {
+  const openSheet = () => sheet.current?.showModal();
+  const row = (item: AttentionItem, otherwise?: () => void) => {
     const { action, text } = item;
-    return action ? (
-      <button
-        className="dcc-attention-item"
-        type="button"
-        aria-haspopup="dialog"
-        title={text}
-        onClick={() => open(action)}
-      >
+    const onClick = action ? () => open(action) : otherwise;
+    return onClick ? (
+      <button className="dcc-attention-item" type="button" aria-haspopup="dialog" title={text} onClick={onClick}>
         <AttentionText item={item} />
       </button>
     ) : (
@@ -354,14 +350,10 @@ function Attention({
   return (
     <>
       <section className="dcc-attention" aria-label="Needs attention">
-        {lead && row(lead)}
+        {/* The line cuts a long issue short, so one with nothing of its own to open opens the list. */}
+        {lead && row(lead, openSheet)}
         {items.length > (lead ? 1 : 0) && (
-          <button
-            className="dcc-attention-count"
-            type="button"
-            aria-haspopup="dialog"
-            onClick={() => sheet.current?.showModal()}
-          >
+          <button className="dcc-attention-count" type="button" aria-haspopup="dialog" onClick={openSheet}>
             {items.length} to review
             <Icon name="chevron" />
           </button>
