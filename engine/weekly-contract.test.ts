@@ -863,6 +863,7 @@ test("the forward migration installs on the pinned schema, reruns, keeps rows an
 		await prior.db.query(await readSchema("add-job-run-ledger.sql"));
 		await prior.db.query(await readSchema("add-doc-exclusion-rules.sql"));
 		await prior.db.query(await readSchema("add-doc-acts-deal-facts.sql"));
+		await prior.db.query(await readSchema("add-doc-acts-deal-contacts.sql"));
 		await prior.db.query(await readSchema("add-doc-work-failure-detail.sql"));
 		await prior.db.query(await readSchema("enforce-doc-work-failure-code.sql"));
 		await applyReceiptUndoMigration(prior.db);

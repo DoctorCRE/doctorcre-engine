@@ -334,6 +334,9 @@ flowchart LR
 | deal_phase_change (`call_activity_id`, `call_kind`)                        | activity (`id`, `kind`)                                             |
 | deal_phase_change (`call_activity_id`, `deal_id`)                          | activity_about (`activity_id`, `deal_id`)                           |
 | doc_deal_decision (`activity_id`)                                          | activity (`id`)                                                     |
+| doc_handled_deal_contact (`identity_activity_id`)                          | activity (`id`)                                                     |
+| doc_handled_deal_contact (`role_activity_id`)                              | activity (`id`)                                                     |
+| doc_handled_deal_contact (`source_activity_id`)                            | activity (`id`)                                                     |
 | doc_handled_deal_fact (`source_activity_id`)                               | activity (`id`)                                                     |
 | doc_handled_playbook_step (`source_activity_id`)                           | activity (`id`)                                                     |
 | email (`activity_id`, `activity_kind`)                                     | activity (`id`, `kind`)                                             |
@@ -382,7 +385,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Client portal](viewpoint-client-portal.md) (2) · [Deals](viewpoint-deals.md) (6) · [Doc](viewpoint-doc.md) (3) · [Documents](viewpoint-documents.md) (3) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (12) · [Knowledge](viewpoint-knowledge.md) (1) · [Leads](viewpoint-leads.md) (4) · [Offers](viewpoint-offers.md) (7) · [People](viewpoint-people.md) (5) · [Property](viewpoint-property.md) (2) · [Relationships](viewpoint-relationships.md) (2) · [Tours](viewpoint-tours.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (16) · [Weekly call](viewpoint-weekly-call.md) (1) · [Workflows](viewpoint-workflows.md) (1)
+[Client portal](viewpoint-client-portal.md) (2) · [Deals](viewpoint-deals.md) (6) · [Doc](viewpoint-doc.md) (6) · [Documents](viewpoint-documents.md) (3) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (12) · [Knowledge](viewpoint-knowledge.md) (1) · [Leads](viewpoint-leads.md) (4) · [Offers](viewpoint-offers.md) (7) · [People](viewpoint-people.md) (5) · [Property](viewpoint-property.md) (2) · [Relationships](viewpoint-relationships.md) (2) · [Tours](viewpoint-tours.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (16) · [Weekly call](viewpoint-weekly-call.md) (1) · [Workflows](viewpoint-workflows.md) (1)
 
 ## Tables
 

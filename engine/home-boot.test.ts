@@ -14,7 +14,8 @@ const boot = "/api/engine/home/boot";
 const dashboard =
 	"/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6";
 const criticalDates = "/api/engine/calendar/critical-dates";
-const handled = "/api/engine/doc/handled?view=updates&deal_facts=1";
+const handled =
+	"/api/engine/doc/handled?view=updates&deal_facts=1&deal_contacts=1";
 const handledWeek = `${handled}&days=7`;
 const callList = "/api/engine/leads/call-list";
 const watches = "/api/engine/doc/watches?view=decisions";
@@ -343,7 +344,7 @@ test("when today's handled feed has items, boot omits the week's handled read", 
 	assert.equal(handledWeek in body, false);
 });
 
-test("boot's handled updates include automatic deal facts matching doc/handled?view=updates&deal_facts=1", async (t) => {
+test("boot's handled updates include automatic deal facts matching doc/handled?view=updates&deal_facts=1&deal_contacts=1", async (t) => {
 	const { db, partner, read } = await fixture(t);
 	const deal = randomUUID();
 	const sourceMail = randomUUID();

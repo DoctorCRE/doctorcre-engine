@@ -29,6 +29,7 @@ const reasons: Record<HandledItem["reason"], string> = {
   phase_move: "Updated from the call",
   playbook_step: "Marked playbook step done",
   deal_fact: "Updated deal",
+  deal_contact: "Updated deal contacts",
 };
 const unavailable = "Doc's handled updates are unavailable right now.";
 
@@ -36,6 +37,7 @@ type Period = "today" | "yesterday" | "week";
 const periodLabels: Record<Period, string> = { today: "today", yesterday: "yesterday", week: "this week" };
 const periodTabs: Record<Period, string> = { today: "Today", yesterday: "Yesterday", week: "This week" };
 const weekday = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", weekday: "short" });
+const names = new Intl.ListFormat("en-US", { type: "conjunction" });
 type UndoAttempt = { state: "uncertain"; request: UndoHandled } | { state: "saving" | "changed" | "refused" };
 const mailErrors = {
   changed: "This filing changed after Doc handled it. Open the email to review the current filing.",
@@ -61,7 +63,7 @@ async function request(url: string, init: RequestInit): Promise<Response> {
 }
 
 async function readHandled(signal: AbortSignal, range?: { day: string } | { days: "7" }): Promise<HandledFeed> {
-  const params = new URLSearchParams({ view: "updates", deal_facts: "1", ...range });
+  const params = new URLSearchParams({ view: "updates", deal_facts: "1", deal_contacts: "1", ...range });
   const response = await request(`${path}?${params}`, { signal });
   if (!response.ok) throw Error(unavailable);
   const result: HandledFeed = await response.json();
@@ -82,6 +84,8 @@ function effectId(effect: HandledEffect) {
       return `playbook:${effect.id}`;
     case "deal_fact":
       return `deal-fact:${effect.id}`;
+    case "deal_contact":
+      return `deal-contact:${effect.id}`;
   }
 }
 
@@ -196,6 +200,13 @@ function HandledRow({
           <a href={`/deals?deal=${encodeURIComponent(item.destination.deal_id)}`}>{item.destination.name}</a>
         )}
       </div>
+      {item.reason === "deal_contact" && (
+        <p>
+          {item.remains.length
+            ? `${names.format(item.remains)} stayed in your contacts.`
+            : `“${item.evidence_summary}”`}
+        </p>
+      )}
       <div className="home-handled-meta">
         {reasons[item.reason]} · <HandledTime time={item.time} week={week} />
       </div>

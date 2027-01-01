@@ -259,14 +259,16 @@ flowchart LR
   center["Role"]
   n0["Deals (area)"]
   center --- n0
-  n1["Imported deals (area)"]
+  n1["Doc (area)"]
   center --- n1
-  n2["Party role"]
+  n2["Imported deals (area)"]
   center --- n2
-  n3["Users and jobs (area)"]
+  n3["Party role"]
   center --- n3
-  n4["Vendors and territories (area)"]
+  n4["Users and jobs (area)"]
   center --- n4
+  n5["Vendors and territories (area)"]
+  center --- n5
 ```
 
 ### Specialty
@@ -311,6 +313,7 @@ flowchart LR
 | deal_origin (`introduction_id`)                                      | introduction (`id`)                        |
 | deal_party (`party_id`, `client_role`)                               | party_role (`party_id`, `role`)            |
 | deal_party (`role`)                                                  | role (`slug`)                              |
+| doc_handled_deal_contact (`role`)                                    | role (`slug`)                              |
 | doc_judgment_destination (`vendor_id`, `vendor_role`)                | party_role (`party_id`, `role`)            |
 | doc_skill_session (`lead_id`, `lead_role`)                           | party_role (`party_id`, `role`)            |
 | doc_skill_session (`vendor_id`, `vendor_role`)                       | party_role (`party_id`, `role`)            |
@@ -396,7 +399,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (2) · [Clients](viewpoint-clients.md) (5) · [Deals](viewpoint-deals.md) (8) · [Doc](viewpoint-doc.md) (4) · [Home and calendar](viewpoint-home-calendar.md) (4) · [Imported deals](viewpoint-imported-deals.md) (1) · [Knowledge](viewpoint-knowledge.md) (2) · [Leads](viewpoint-leads.md) (5) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (14) · [Property](viewpoint-property.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (42) · [Vendors and territories](viewpoint-vendors-territories.md) (4) · [Workflows](viewpoint-workflows.md) (1)
+[Activity](viewpoint-activity.md) (2) · [Clients](viewpoint-clients.md) (5) · [Deals](viewpoint-deals.md) (8) · [Doc](viewpoint-doc.md) (5) · [Home and calendar](viewpoint-home-calendar.md) (4) · [Imported deals](viewpoint-imported-deals.md) (1) · [Knowledge](viewpoint-knowledge.md) (2) · [Leads](viewpoint-leads.md) (5) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (14) · [Property](viewpoint-property.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (42) · [Vendors and territories](viewpoint-vendors-territories.md) (4) · [Workflows](viewpoint-workflows.md) (1)
 
 ## Tables
 

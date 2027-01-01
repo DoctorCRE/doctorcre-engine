@@ -308,6 +308,7 @@ viewpoints:
       - next.doc_handled_mail
       - next.doc_handled_playbook_step
       - next.doc_handled_deal_fact
+      - next.doc_handled_deal_contact
       - next.doc_voice_curator
       - next.doc_voice_private
       - next.doc_voice_house

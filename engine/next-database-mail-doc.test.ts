@@ -1795,6 +1795,7 @@ test("Doc loop upgrades the existing schema and preserves rows on replay", async
 			"add-doc-work-failure-detail.sql",
 			"enforce-doc-work-failure-code.sql",
 			"fix-proposal-dedupe.sql",
+			"add-doc-acts-deal-contacts.sql",
 		])
 			await promisify(execFile)("psql", [
 				"-X",
@@ -2060,6 +2061,7 @@ test("Doc learning signals accept work references and preserve the existing sour
 			drop_mark: "drop_mark/1",
 			undo_mail_link: "undo_mail_link/1",
 			undo_deal_fact: `undo_deal_fact/${DOC_WORK}`,
+			undo_deal_contact: `undo_deal_contact/${DOC_WORK}`,
 		};
 		for (const [signal, source] of Object.entries(legacySources)) {
 			await db.query(docSignal(signal, null, source));
@@ -2068,6 +2070,10 @@ test("Doc learning signals accept work references and preserve the existing sour
 			[docSignal("rejected_work", null), "doc_preference_signal_source"],
 			[
 				docSignal("undo_deal_fact", null, "undo_deal_fact/1"),
+				"doc_preference_signal_source",
+			],
+			[
+				docSignal("undo_deal_contact", null, "undo_deal_contact/1"),
 				"doc_preference_signal_source",
 			],
 			[

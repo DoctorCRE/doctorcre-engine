@@ -21,9 +21,11 @@ import {
 } from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
 import {
+	addEmail,
+	addPhone,
 	contactOf,
-	lock,
 	lockAddress,
+	lockName,
 	type Phone,
 	phoneNumber,
 } from "./contact.ts";
@@ -107,41 +109,6 @@ async function refuseMalformed(
 		throw new SaveRefusal(new Refusal(400, "invalid_field_value", { fields }));
 }
 
-async function addEmail(
-	tx: Transaction<DB>,
-	party_id: string,
-	address: string,
-) {
-	await tx
-		.insertInto("party_email")
-		.values({
-			party_id,
-			address,
-			label: "work",
-			is_primary: true,
-			changed_at: sql<string>`now()`,
-		})
-		.execute();
-}
-
-async function addPhone(
-	tx: Transaction<DB>,
-	party_id: string,
-	{ number, extension }: Phone,
-) {
-	await tx
-		.insertInto("party_phone")
-		.values({
-			party_id,
-			number,
-			extension,
-			label: "work",
-			is_primary: true,
-			changed_at: sql<string>`now()`,
-		})
-		.execute();
-}
-
 const hasAddress = (eb: ExpressionBuilder<DB, "party">, address: string) =>
 	eb.exists(
 		eb
@@ -168,7 +135,7 @@ async function refuseCandidates(
 }
 
 async function refuseDuplicate(tx: Transaction<DB>, request: NewParty) {
-	await lock(tx, `party name:${request.kind}${request.name.toLowerCase()}`);
+	await lockName(tx, request.kind, request.name);
 	const { email } = request;
 	if (email) await lockAddress(tx, email);
 	if (request.force_new) return;

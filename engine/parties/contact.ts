@@ -27,6 +27,48 @@ export async function lock(db: Transaction<DB>, key: string) {
 export const lockAddress = (db: Transaction<DB>, address: string) =>
 	lock(db, address);
 
+// Every new record takes its name first, then its address.
+export const lockName = (
+	db: Transaction<DB>,
+	kind: "person" | "company",
+	name: string,
+) => lock(db, `party name:${kind}${name.toLowerCase()}`);
+
+export async function addEmail(
+	tx: Transaction<DB>,
+	party_id: string,
+	address: string,
+) {
+	await tx
+		.insertInto("party_email")
+		.values({
+			party_id,
+			address,
+			label: "work",
+			is_primary: true,
+			changed_at: sql<string>`now()`,
+		})
+		.execute();
+}
+
+export async function addPhone(
+	tx: Transaction<DB>,
+	party_id: string,
+	{ number, extension }: Phone,
+) {
+	await tx
+		.insertInto("party_phone")
+		.values({
+			party_id,
+			number,
+			extension,
+			label: "work",
+			is_primary: true,
+			changed_at: sql<string>`now()`,
+		})
+		.execute();
+}
+
 // A person or company with its primary email and phone and, for a person, their current company.
 export function contactOf(db: Transaction<DB>, party_id: string) {
 	return db

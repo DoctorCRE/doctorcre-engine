@@ -5,6 +5,7 @@ import type { Transaction } from "kysely";
 import pg from "pg";
 import { readOntologyCatalog } from "../scripts/ontology-catalog.ts";
 import {
+	allRecordActs,
 	handled,
 	handledDays,
 	handledToday,
@@ -470,7 +471,7 @@ test("the last week of updates names its first day and keeps each update's Undo"
 
 test("an updates day reads its handled sources in one statement and its calls in one more", async (t) => {
 	const [day, sent] = await statements(t, (tx) =>
-		handled(tx, "2000-01-02", true, true, true),
+		handled(tx, "2000-01-02", true, true, allRecordActs),
 	);
 	assert.deepEqual(day, {
 		day: "2000-01-02",
@@ -810,6 +811,7 @@ test("add-doc-acts-playbook.sql replays cleanly twice with zero drift vs schema/
 	await legacy.db.query(migration);
 	await legacy.db.query(migration);
 	await legacy.db.query(await readSchema("add-doc-acts-deal-facts.sql"));
+	await legacy.db.query(await readSchema("add-doc-acts-deal-contacts.sql"));
 	assert.deepEqual(await describe(), fresh);
 });
 
@@ -1128,5 +1130,6 @@ test("add-doc-acts-deal-facts.sql replays cleanly twice with zero drift vs schem
 	const migration = await readSchema("add-doc-acts-deal-facts.sql");
 	await legacy.db.query(migration);
 	await legacy.db.query(migration);
+	await legacy.db.query(await readSchema("add-doc-acts-deal-contacts.sql"));
 	assert.deepEqual(await describe(), fresh);
 });

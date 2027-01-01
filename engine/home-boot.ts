@@ -6,7 +6,12 @@ import { actionableDocAttention } from "./attention-sweeps.ts";
 import { readCalendarMeetings } from "./calendar/range.ts";
 import { readNextCalendarDates } from "./deals/calendar.ts";
 import { readHomeDeals } from "./deals/next-read.ts";
-import { handledDays, handledToday, handledWeek } from "./doc-handled.ts";
+import {
+	allRecordActs,
+	handledDays,
+	handledToday,
+	handledWeek,
+} from "./doc-handled.ts";
 import { docWorkPauseOffers } from "./doc-preference-learning.ts";
 import { readWatches } from "./doc-watches.ts";
 import { listWork } from "./doc-work.ts";
@@ -137,7 +142,7 @@ export const homeBoot = new Hono<
 	const stamp = c.get("stamp");
 	const readOnly = c.get("partnerSession")?.readOnly === true;
 	const at = new Date().toISOString();
-	const handled = "doc/handled?view=updates&deal_facts=1";
+	const handled = "doc/handled?view=updates&deal_facts=1&deal_contacts=1";
 	const inbox = "home-inbox.v6";
 
 	const ownerHead = Promise.withResolvers<OwnerHead | undefined>();
@@ -260,7 +265,7 @@ export const homeBoot = new Hono<
 								[handledToday, handledWeek],
 								true,
 								!readOnly,
-								true,
+								allRecordActs,
 							),
 						false,
 					)) ?? [];

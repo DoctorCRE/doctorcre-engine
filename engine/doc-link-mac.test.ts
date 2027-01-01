@@ -34,6 +34,7 @@ import {
 	docWorkClaimMediaType,
 	docWorkContextHeader,
 	docWorkContextVersion,
+	docWorkDealContact,
 	docWorkDealFactFill,
 	docWorkDealFactsContextHeader,
 	docWorkDealFactsContextVersion,
@@ -2161,7 +2162,7 @@ test("Mac Doc link skips recognition for pasted text, drops forged Doc offsets, 
 	}
 });
 
-test("Mac Doc link prompts for playbook_completions, asks for deal_fact_fills only with missing deal facts, and forwards only non-empty fills", async (t) => {
+test("Mac Doc link prompts for playbook_completions, asks for deal facts and contacts only when the claim offers them, and forwards only non-empty ones", async (t) => {
 	const dealId = "00000000-0000-4000-8000-0000000000d1";
 	const emailId = "00000000-0000-4000-8000-0000000000e1";
 	const workId = "00000000-0000-4000-8000-0000000000f1";
@@ -2187,13 +2188,44 @@ test("Mac Doc link prompts for playbook_completions, asks for deal_fact_fills on
 		evidence: "The client email asks for a lease.",
 	};
 
+	const contactReview = {
+		source_activity_id: emailId,
+		roles: ["listing_agent"],
+		candidates: [{ email: "jane.roe@brokerage.example", name: "Jane Roe" }],
+	};
+	const dealContact = {
+		email: "jane.roe@brokerage.example",
+		name: "Jane Roe",
+		role: "listing_agent",
+		identity: { activity_id: emailId, quote: "Jane Roe" },
+		role_evidence: {
+			activity_id: emailId,
+			quote: "I am the listing agent for the property.",
+		},
+	};
+
 	const documentExcerpt = "Total consideration: $1,250,000.";
 	// A refreshed link must never send deal_fact_fills to an Engine that did not ask for them.
-	for (const { outcome, dealFacts, fills } of [
-		{ outcome: "ready", dealFacts: true, fills: [dealFactFill] },
-		{ outcome: "nothing_to_do", dealFacts: true, fills: [dealFactFill] },
-		{ outcome: "ready", dealFacts: false, fills: [dealFactFill] },
-		{ outcome: "nothing_to_do", dealFacts: true, fills: [] },
+	for (const { outcome, dealFacts, fills, contacts } of [
+		{
+			outcome: "ready",
+			dealFacts: true,
+			fills: [dealFactFill],
+			contacts: [dealContact],
+		},
+		{
+			outcome: "nothing_to_do",
+			dealFacts: true,
+			fills: [dealFactFill],
+			contacts: [dealContact],
+		},
+		{
+			outcome: "ready",
+			dealFacts: false,
+			fills: [dealFactFill],
+			contacts: [dealContact],
+		},
+		{ outcome: "nothing_to_do", dealFacts: true, fills: [], contacts: [] },
 	] as const) {
 		await using scratch = await mkdtempDisposable(
 			join(process.cwd(), ".scratch."),
@@ -2224,6 +2256,7 @@ test("Mac Doc link prompts for playbook_completions, asks for deal_fact_fills on
 							drafts: [],
 							playbook_completions: [completion],
 							deal_fact_fills: fills,
+							deal_contacts: contacts,
 						},
 					};
 				}
@@ -2234,6 +2267,7 @@ test("Mac Doc link prompts for playbook_completions, asks for deal_fact_fills on
 						reason: "Marked signed LOI complete from clear email evidence",
 						playbook_completions: [completion],
 						deal_fact_fills: fills,
+						deal_contacts: contacts,
 					},
 				};
 			},
@@ -2285,6 +2319,7 @@ test("Mac Doc link prompts for playbook_completions, asks for deal_fact_fills on
 								...(dealFacts && {
 									missing_deal_facts: missingDealFacts,
 									deal_fact_options: dealFactOptions,
+									deal_contact_review: contactReview,
 									document_excerpt: documentExcerpt,
 									document_excerpt_truncated: false,
 								}),
@@ -2324,6 +2359,12 @@ test("Mac Doc link prompts for playbook_completions, asks for deal_fact_fills on
 			),
 		);
 		assert.equal(/deal_fact_fills/.test(prompts[0] ?? ""), dealFacts);
+		assert.equal(
+			(prompts[0] ?? "").includes(
+				`Deal contact schema: ${JSON.stringify(docWorkDealContact.toJSONSchema())}`,
+			),
+			dealFacts,
+		);
 		assert.partialDeepStrictEqual(inputs[0], {
 			context: { open_playbook_steps: openPlaybookSteps },
 		});
@@ -2362,6 +2403,10 @@ test("Mac Doc link prompts for playbook_completions, asks for deal_fact_fills on
 		assert.deepEqual(
 			(finishes[0] as { deal_fact_fills?: unknown }).deal_fact_fills,
 			dealFacts && fills.length ? fills : undefined,
+		);
+		assert.deepEqual(
+			(finishes[0] as { deal_contacts?: unknown }).deal_contacts,
+			dealFacts && contacts.length ? contacts : undefined,
 		);
 	}
 });

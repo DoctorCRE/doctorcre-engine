@@ -753,6 +753,31 @@ flowchart LR
   center --- n3
 ```
 
+### Doc handled deal contact
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc handled deal contact"]
+  n0["Activity (area)"]
+  center --- n0
+  n1["Deals (area)"]
+  center --- n1
+  n2["Doc work"]
+  center --- n2
+  n3["People (area)"]
+  center --- n3
+  n4["Relationships (area)"]
+  center --- n4
+  n5["Users and jobs (area)"]
+  center --- n5
+```
+
 ### Doc voice curator
 
 ```mermaid
@@ -809,18 +834,20 @@ flowchart LR
   center["Doc work"]
   n0["Doc event"]
   center --- n0
-  n1["Doc handled deal fact"]
+  n1["Doc handled deal contact"]
   center --- n1
-  n2["Doc handled playbook step"]
+  n2["Doc handled deal fact"]
   center --- n2
-  n3["Email (area)"]
+  n3["Doc handled playbook step"]
   center --- n3
-  n4["Offers (area)"]
+  n4["Email (area)"]
   center --- n4
-  n5["Users and jobs (area)"]
+  n5["Offers (area)"]
   center --- n5
-  n6["Weekly call (area)"]
+  n6["Users and jobs (area)"]
   center --- n6
+  n7["Weekly call (area)"]
+  center --- n7
 ```
 
 ### Doc watch
@@ -973,6 +1000,16 @@ flowchart LR
 | doc_event (`job_id`)                                                                         | doc_work (`id`)                                                                       |
 | doc_exclusion_rule (`owner_user_id`)                                                         | app_user (`id`)                                                                       |
 | doc_grant (`id`, `owner_user_id`, `decision`)                                                | doc_approval_request (`id`, `owner_user_id`, `decision`)                              |
+| doc_handled_deal_contact (`identity_activity_id`)                                            | activity (`id`)                                                                       |
+| doc_handled_deal_contact (`role_activity_id`)                                                | activity (`id`)                                                                       |
+| doc_handled_deal_contact (`source_activity_id`)                                              | activity (`id`)                                                                       |
+| doc_handled_deal_contact (`owner_user_id`, `is_account_partner`)                             | app_user (`id`, `is_account_partner`)                                                 |
+| doc_handled_deal_contact (`undone_by_user_id`)                                               | app_user (`id`)                                                                       |
+| doc_handled_deal_contact (`deal_id`)                                                         | deal (`id`)                                                                           |
+| doc_handled_deal_contact (`doc_work_id`)                                                     | doc_work (`id`)                                                                       |
+| doc_handled_deal_contact (`created_company_id`)                                              | party (`id`)                                                                          |
+| doc_handled_deal_contact (`party_id`)                                                        | party (`id`)                                                                          |
+| doc_handled_deal_contact (`role`)                                                            | role (`slug`)                                                                         |
 | doc_handled_deal_fact (`source_activity_id`)                                                 | activity (`id`)                                                                       |
 | doc_handled_deal_fact (`owner_user_id`, `is_account_partner`)                                | app_user (`id`, `is_account_partner`)                                                 |
 | doc_handled_deal_fact (`undone_by_user_id`)                                                  | app_user (`id`)                                                                       |
@@ -1057,7 +1094,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (3) · [Changes and preferences](viewpoint-changes-preferences.md) (5) · [Deals](viewpoint-deals.md) (7) · [Email](viewpoint-email.md) (7) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Offers](viewpoint-offers.md) (1) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (3) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (27) · [Weekly call](viewpoint-weekly-call.md) (3) · [Workflows](viewpoint-workflows.md) (2)
+[Activity](viewpoint-activity.md) (6) · [Changes and preferences](viewpoint-changes-preferences.md) (5) · [Deals](viewpoint-deals.md) (8) · [Email](viewpoint-email.md) (7) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Offers](viewpoint-offers.md) (1) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (5) · [Relationships](viewpoint-relationships.md) (5) · [Users and jobs](viewpoint-users-jobs.md) (29) · [Weekly call](viewpoint-weekly-call.md) (3) · [Workflows](viewpoint-workflows.md) (2)
 
 ## Tables
 
@@ -1100,6 +1137,7 @@ Numbers count foreign keys between the two areas.
 - doc_handled_mail
 - doc_handled_playbook_step
 - doc_handled_deal_fact
+- doc_handled_deal_contact
 - doc_voice_curator
 - doc_voice_private
 - doc_voice_house
