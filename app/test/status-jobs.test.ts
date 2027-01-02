@@ -57,6 +57,38 @@ test("failing jobs map raw error codes to plain English and omit commit hashes",
   }
 });
 
+for (const [kind, reason] of Object.entries({
+  waiting_over_2_hours: "Waiting more than 2 hours",
+  waiting_over_24_hours: "Waiting more than 24 hours",
+  intake_failed: "Mail intake did not finish",
+  routing_failed: "Mail routing did not finish",
+  intake_and_routing_failed: "Mail intake and routing did not finish",
+  judgment_failed: "Mail judgment failed",
+  job_list_unavailable: "Couldn't load waiting mail work",
+  linkedin_failed: "LinkedIn check failed",
+  unknown_snake_code: "Unexpected error",
+})) {
+  test(`failing job shows the reason for ${kind}`, () => {
+    const rows = systemJobRows({
+      jobs: [
+        {
+          job_name: "example",
+          label: "Example",
+          source: "engine_cron",
+          status: "failing",
+          owner_slug: null,
+          last_run_at: "2026-12-23T15:00:00Z",
+          last_ok_at: null,
+          last_failure_kind: kind,
+          commit_sha: null,
+          consecutive_failures: 1,
+        },
+      ],
+    });
+    assert.equal(rows?.[0]?.detail, `Failing · last run failed · ${reason}`);
+  });
+}
+
 test("Doc weekly scoreboard keeps Drafts and Suggestions and omits builder tuning rows", () => {
   const partner = {
     partner: "joe",
