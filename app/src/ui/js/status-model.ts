@@ -169,6 +169,14 @@ const centralDateTime = (value: string | null) =>
   value && Number.isFinite(parseTimestamp(value)) ? meetingTime(value, BUSINESS_TIME_ZONE, { date: true }) : null;
 
 const FAILURE_KIND_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  waiting_over_2_hours: "Waiting more than 2 hours",
+  waiting_over_24_hours: "Waiting more than 24 hours",
+  intake_failed: "Mail intake did not finish",
+  routing_failed: "Mail routing did not finish",
+  intake_and_routing_failed: "Mail intake and routing did not finish",
+  judgment_failed: "Mail judgment failed",
+  job_list_unavailable: "Could not check scheduled jobs",
+  linkedin_failed: "LinkedIn check failed",
   sunbiz_sftp_refused: "Florida Sunbiz refused the connection",
   sunbiz_login_failed: "Florida Sunbiz sign-in failed",
   sunbiz_host_key_mismatch: "Florida Sunbiz server key changed",
