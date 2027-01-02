@@ -1641,7 +1641,14 @@ test("new filings queue once per mailbox-visible email and deal, without replayi
 	const old = await quietEmail(db, deal, owner, randomUUID());
 	await write(`update activity_about set created_at=now()-interval '90 days' where activity_id='${old}';
 	insert into activity_about(activity_id,deal_id) values ('${mail}','${second}')`);
-	const at = new Date().toISOString();
+	// Round up because JavaScript Date drops PostgreSQL's fractional milliseconds.
+	const {
+		rows: [clock],
+	} = await db.query<{ at: Date }>(
+		"select date_trunc('milliseconds', now()) + interval '1 millisecond' as at",
+	);
+	assert.ok(clock);
+	const at = clock.at.toISOString();
 	await Promise.all([detect(at), detect(at)]);
 	await detect(at);
 	assert.deepEqual(

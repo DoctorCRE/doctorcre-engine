@@ -3152,9 +3152,15 @@ test("filing claims stay on their own deal when one email names two deals", asyn
 		insert into deal (id,name,owner_user_id) values ('${second}','Second site','${f.owner}');
 		insert into activity_about(activity_id,deal_id) values ('${f.mail}','${second}');
 		update activity_about set created_at=now()-interval '90 days' where activity_id <> '${f.mail}'`);
+	const {
+		rows: [clock],
+	} = await f.db.query<{ at: Date }>(
+		"select date_trunc('milliseconds', now()) + interval '1 millisecond' as at",
+	);
+	assert.ok(clock);
 	await nextTransaction(f.connectionString, "save", async (tx) => {
 		await stampNextSave(tx, { job: "doc_work" });
-		await sweepDocEvents(tx, new Date(), []);
+		await sweepDocEvents(tx, clock.at, []);
 	});
 	assert.deepEqual(await f.mac("claim", {}, f.token, 200, dealFactsHeaders), {
 		claim: null,
