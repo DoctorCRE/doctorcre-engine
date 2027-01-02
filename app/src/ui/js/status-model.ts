@@ -175,7 +175,7 @@ const FAILURE_KIND_LABELS: Readonly<Record<string, string>> = Object.freeze({
   routing_failed: "Mail routing did not finish",
   intake_and_routing_failed: "Mail intake and routing did not finish",
   judgment_failed: "Mail judgment failed",
-  job_list_unavailable: "Could not check scheduled jobs",
+  job_list_unavailable: "Couldn't load waiting mail work",
   linkedin_failed: "LinkedIn check failed",
   sunbiz_sftp_refused: "Florida Sunbiz refused the connection",
   sunbiz_login_failed: "Florida Sunbiz sign-in failed",
