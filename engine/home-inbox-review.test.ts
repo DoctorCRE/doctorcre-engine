@@ -6,7 +6,7 @@ import { senderLabel } from "./home-email-thread.ts";
 import { emailSuggestionTitle } from "./home-email-title.ts";
 import { readHomeReviewCards } from "./home-inbox-review.ts";
 import { nextPartnerRead } from "./next-connection.ts";
-import { replacedDraftReason } from "./reply-dismissal.ts";
+import { answeredDraftReason, replacedDraftReason } from "./reply-dismissal.ts";
 import { isArguments } from "./save-door.ts";
 import { doorTest } from "./test-door.ts";
 import { blockedBy } from "./test-lock.ts";
@@ -330,6 +330,32 @@ test("linked reviews show only the recorded disposition once finished", async ()
 			...(reason && { reason }),
 		});
 	}
+});
+
+test("a draft closed by the partner's own reply reads as replaced and teaches no drop reason", async () => {
+	const draft = id(90);
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
+			values ('${draft}', '${id(12)}', '${partner}', 'old_system', 'Floor plan', 'Here it is.', 'Please send the plan.');
+		select set_config('engine.user_id', '${partner}', true);
+		update reply_draft set status = 'dismissed', dismiss_reason = '${answeredDraftReason}'
+			where id in ('${id(21)}', '${draft}');
+		commit;`);
+	const card = await linkedCard(`reply_draft:${draft}`);
+	assert.deepEqual(await card.json(), {
+		item_id: `reply_draft:${draft}`,
+		state: "replaced",
+		reason: answeredDraftReason,
+	});
+	const reasons = await request(
+		{ user: "partner_a" },
+		"home/drop-reasons?category=reply_draft",
+		{ method: "GET" },
+	);
+	assert.deepEqual(await reasons.json(), {
+		category: "reply_draft",
+		reasons: ["Already replied", "No reply needed", "Replying myself"],
+	});
 });
 
 test("another partner's linked reviews look the same as an unknown item", async () => {

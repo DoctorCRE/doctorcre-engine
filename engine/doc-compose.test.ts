@@ -6,11 +6,15 @@ import type {
 	Reserved,
 	WritingClaim,
 } from "../shared/doc-writing.ts";
+import { recordEmail } from "./activity/next-record.ts";
 import { saveKnowledgeDraftConfirmation } from "./doc-knowledge-draft.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import { claimDocWork } from "./doc-queue.ts";
 import { withDocTools } from "./doc-tool-session.ts";
+import { nextTransaction } from "./next-connection.ts";
+import { stampNextSave } from "./next-save.ts";
+import { answeredDraftReason } from "./reply-dismissal.ts";
 import { approveOnSharedMail } from "./test-copy.ts";
 import {
 	complete,
@@ -29,6 +33,7 @@ import {
 	sharedDeal,
 	storeJobDraft,
 } from "./test-doc.ts";
+import { blockedBy } from "./test-lock.ts";
 
 const path = "/email-compositions";
 const send = docClientRequest();
@@ -368,6 +373,59 @@ test("a pending reply wins a confirmation race without saving edits", async () =
 		{ body: "The job's reply." },
 	]);
 });
+test("a confirmation and the capture of the partner's own reply both save on one conversation", async () => {
+	const job = await reserve();
+	assert.equal((await (await started(job)).finish(copy)).status, 204);
+	await db.query("begin");
+	let confirming: Promise<Response>;
+	let capturing: Promise<unknown>;
+	try {
+		await db.query("select lock_reply_review_conversation($1)", [
+			job.conversation,
+		]);
+		confirming = Promise.resolve(job.confirm());
+		const confirmation = await blockedBy(db, confirming);
+		assert.ok(confirmation);
+		capturing = nextTransaction(connectionString, "save", async (tx) => {
+			await stampNextSave(tx, { job: "mail_capture", for_user: "joe" });
+			return recordEmail(
+				tx,
+				{
+					kind: "email",
+					happened_at: new Date(Date.now() + 60_000).toISOString(),
+					summary: null,
+					from_party_id: null,
+					reached: null,
+				},
+				[{ party_id: owner }],
+				{
+					message_id: randomUUID(),
+					conversation_id: job.conversation,
+					sender: "mailbox-owner@example.test",
+					sender_name: null,
+					recipients: [{ address: "sender@example.test", kind: "to" }],
+					subject: "Re: Plan",
+					body: "Thursday works.",
+				},
+			);
+		});
+		assert.ok(await blockedBy(db, capturing, confirmation));
+	} finally {
+		await db.query("commit");
+	}
+	const [confirmed, captured] = await Promise.allSettled([
+		confirming,
+		capturing,
+	]);
+	assert.equal(captured.status, "fulfilled", JSON.stringify(captured));
+	assert.ok(confirmed.status === "fulfilled");
+	assert.equal(confirmed.value.status, 200);
+	assert.deepEqual(
+		(await db.query("select status, dismiss_reason from reply_draft")).rows,
+		[{ status: "dismissed", dismiss_reason: answeredDraftReason }],
+	);
+});
+
 test("clarification and cancelled work never create a reply", async () => {
 	const job = await reserve();
 	assert.equal(

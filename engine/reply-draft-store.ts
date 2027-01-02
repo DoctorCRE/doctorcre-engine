@@ -1,8 +1,14 @@
 import type { Context } from "hono";
-import { sql, type Transaction, type Updateable } from "kysely";
+import {
+	type Expression,
+	sql,
+	type Transaction,
+	type Updateable,
+} from "kysely";
 import { storedSelfNote } from "./activity/filing-evidence.ts";
 import { Refusal } from "./answer.ts";
 import { assignAttentionRelease } from "./attention-sweeps.ts";
+import { partnerAddress } from "./deals/attention.ts";
 import { checkDecisionDraft, decisionDraftRefusal } from "./doc-deal-mail.ts";
 import { learnDraft } from "./doc-preference-learning.ts";
 import {
@@ -12,7 +18,7 @@ import {
 import { nextTransaction } from "./next-connection.ts";
 import type { DB, ReplyDraft } from "./next-database.d.ts";
 import type { NextSaveEnv } from "./next-door.ts";
-import { replacedDraftReason } from "./reply-dismissal.ts";
+import { answeredDraftReason, replacedDraftReason } from "./reply-dismissal.ts";
 import { SaveRefusal } from "./save.ts";
 
 export const fail = (refusal: Refusal): never => {
@@ -154,6 +160,12 @@ export async function lockedForReview(
 
 export type LockedDraft = Awaited<ReturnType<typeof locked>>;
 
+const conversationKey = (
+	ownerUserId: string,
+	conversation: string | Expression<string>,
+) =>
+	sql<string>`'reply draft ' || ${ownerUserId}::text || ' ' || ${conversation}`;
+
 type DraftEmail = { activity_id: string; owner_user_id: string };
 
 export async function lockDraftConversation(
@@ -166,10 +178,21 @@ export async function lockDraftConversation(
 		select conversation_id, pg_advisory_xact_lock(
 			hashtextextended(case when conversation_id is null
 				then 'reply draft email ' || ${owner_user_id}::text || ' ' || activity_id::text
-				else 'reply draft ' || ${owner_user_id}::text || ' ' || conversation_id end, 0))
+				else ${conversationKey(owner_user_id, sql.ref("conversation_id"))} end, 0))
 		from email where activity_id = ${activity_id}
 	`.execute(tx);
 	return source?.conversation_id ?? null;
+}
+
+export async function lockConversationDrafts(
+	tx: Transaction<DB>,
+	ownerUserId: string,
+	conversation: string,
+) {
+	await sql`select pg_advisory_xact_lock(
+		hashtextextended(${conversationKey(ownerUserId, conversation)}, 0))`.execute(
+		tx,
+	);
 }
 
 export async function requireReplySource(
@@ -267,16 +290,11 @@ export async function storeReplyDraft(
 			review_happened_at: observed.happened_at,
 		})
 		.execute();
-	if (
-		"proposed_by_job" in reply &&
-		reply.proposed_by_job === "mail_capture" &&
-		conversation
-	)
-		await dismissOlderDrafts(tx, owner_user_id, conversation);
+	if (conversation) await dismissOlderDrafts(tx, owner_user_id, conversation);
 	return { ...draft, existing: false };
 }
 
-async function dismissOlderDrafts(
+export async function dismissOlderDrafts(
 	tx: Transaction<DB>,
 	owner_user_id: string,
 	conversation: string,
@@ -293,10 +311,58 @@ async function dismissOlderDrafts(
 		.orderBy("activity.id", "desc")
 		.offset(1)
 		.execute();
-	for (const draft of older)
-		await moveDraft(tx, draft, "dismissed", {
-			dismiss_reason: replacedDraftReason,
-		}).execute();
+	await dismissDrafts(tx, older, replacedDraftReason);
+}
+
+// A follow-up is drafted on the partner's own email, for the first outside person it went to.
+export const pendingReplyTo = (draft: "r" | "d", source: "e" | "source") =>
+	sql<string>`coalesce((
+		select er.address from email_recipient er
+		where er.activity_id = ${sql.ref(`${source}.activity_id`)} and er.kind = 'to' and exists (
+			select from party_email pe
+			where pe.party_id = ${sql.ref(`${draft}.owner_user_id`)} and pe.address = ${sql.ref(`${source}.sender`)})
+			and not ${partnerAddress("er.address")}
+		order by er.position limit 1
+	), ${sql.ref(`${source}.sender`)})`;
+
+// A forward, a copy or a note to someone else leaves the person the draft is for still waiting.
+export async function dismissAnsweredDrafts(
+	tx: Transaction<DB>,
+	ownerUserId: string,
+	conversation: string,
+	outboundActivityId: string,
+) {
+	await lockConversationDrafts(tx, ownerUserId, conversation);
+	const { rows } = await sql<PendingReply>`
+		select d.id, d.revision, d.status from reply_draft d
+		join email source on source.activity_id = d.email_activity_id
+		join activity asked on asked.id = source.activity_id
+		join activity outbound on outbound.id = ${outboundActivityId}
+		where d.owner_user_id = ${ownerUserId} and d.status = 'pending'
+			and source.conversation_id = ${conversation}
+			and asked.happened_at <= outbound.happened_at
+			and exists (
+				select from email_recipient answered
+				where answered.activity_id = outbound.id and answered.kind = 'to'
+					-- A cancelled send keeps the recipient its owner chose.
+					and answered.address = coalesce((
+						select history.manifest ->> 'to' from reply_draft_release history
+						where history.draft_id = d.id and history.cancelled_at is not null
+						order by history.approved_revision desc limit 1
+					), ${pendingReplyTo("d", "source")})
+			)
+		order by d.id
+	`.execute(tx);
+	await dismissDrafts(tx, rows, answeredDraftReason);
+}
+
+async function dismissDrafts(
+	tx: Transaction<DB>,
+	drafts: PendingReply[],
+	dismiss_reason: string,
+) {
+	for (const draft of drafts)
+		await moveDraft(tx, draft, "dismissed", { dismiss_reason }).execute();
 }
 
 export function learnReply(

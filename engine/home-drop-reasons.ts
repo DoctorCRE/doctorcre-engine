@@ -5,7 +5,7 @@ import { replacedStepReason } from "./home-inbox-review.ts";
 import type { DB } from "./next-database.d.ts";
 import { replacedNextStepReason } from "./next-steps.ts";
 import type { DatabaseEnv } from "./reader.ts";
-import { replacedDraftReason } from "./reply-dismissal.ts";
+import { systemDraftReasons } from "./reply-dismissal.ts";
 
 // Each category names the stored drops it learns from: dismissed suggestions, cancelled next steps, dropped Home marks, or dismissed reply drafts.
 const dropCategories = {
@@ -110,7 +110,7 @@ async function readDropReasons(
 				${dropChangeId("reply_draft", sql`jsonb_build_object('id', r.id)`, "r", "dismiss_reason")}
 			from reply_draft r
 			where r.status = 'dismissed' and r.owner_user_id = ${userId}
-				and r.dismiss_reason <> ${replacedDraftReason}
+				and r.dismiss_reason <> all(${systemDraftReasons}::text[])
 			union all
 			select coalesce('home_update:' || u.kind, m.item_kind), m.drop_reason, m.changed_at,
 				${dropChangeId(

@@ -6,7 +6,9 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import sendOutcomes from "../fixtures/home-mail-send-outcomes.json" with {
 	type: "json",
 };
+import { answeredDraftReason } from "../reply-dismissal.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
+import { blockedBy } from "../test-lock.ts";
 import { withTestClient } from "../test-pool.ts";
 import app from "../test-worker.ts";
 
@@ -3229,4 +3231,316 @@ test("a partner's new note on a deal queues Doc triage once per deal; other save
 		assert.equal(saved.status, 201, JSON.stringify(saved.body));
 		assert.deepEqual(await triage(saved.body.activity_id), []);
 	}
+});
+
+const joeReply = {
+	sender: "joe@example.com",
+	recipients: [{ address: "casey@example.com", kind: "to" }],
+};
+const at = (hour: number) => ({
+	happened_at: `2026-11-02T${hour}:00:00Z`,
+	about: [{ party_id: CASEY }],
+});
+async function captured(body: object, job: object = MAIL_CAPTURE) {
+	const answer = await viaJob(body, job);
+	assert.equal(answer.status, 201, JSON.stringify(answer.body));
+	return String(answer.body.activity_id);
+}
+const inbound = (conversation_id: string, hour: number, fields = {}) =>
+	captured(mail(randomUUID(), { conversation_id, ...fields }, at(hour)));
+async function pendingDraft(source: string, owner = JOE) {
+	const draft = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
+			values ('${draft}', '${source}', '${owner}', 'old_system', 'Re: Example subject', 'Example reply', 'Example body');
+		commit;`);
+	return draft;
+}
+async function approvedDraft(source: string) {
+	const draft = await pendingDraft(source);
+	await db.query(`begin; set local engine.user_id = '${JOE}';
+		update reply_draft set status = 'approved', to_address = 'casey@example.com', cc_address = '${replyCc}'
+			where id = '${draft}';
+		commit;`);
+	return draft;
+}
+async function delivered(source: string, outcome: string) {
+	const draft = await approvedDraft(source);
+	await db.query(`begin; set local engine.job = 'old_system'; set local engine.user_id = '${JOE}';
+		update reply_draft set ${outcome} where id = '${draft}'; commit;`);
+	return draft;
+}
+async function draftStates(...drafts: string[]) {
+	const { rows } = await db.query<{
+		id: string;
+		status: string;
+		dismiss_reason: string | null;
+	}>(
+		"select id, status, dismiss_reason from reply_draft where id = any($1::uuid[])",
+		[drafts],
+	);
+	return drafts.map((draft) => {
+		const row = rows.find(({ id }) => id === draft);
+		return row?.dismiss_reason ?? row?.status;
+	});
+}
+
+test("a partner's captured reply closes only their own pending drafts it answers", async () => {
+	const thread = "answered-drafts";
+	const [first, second, approved, sent, failed, same, newer] =
+		await Promise.all(
+			[10, 11, 12, 12, 12, 16, 17].map((hour) => inbound(thread, hour)),
+		);
+	assert.ok(first && second && approved && sent && failed && same && newer);
+	const elsewhere = await inbound("answered-drafts-elsewhere", 10);
+	const drafts = [
+		await pendingDraft(first),
+		await pendingDraft(second),
+		await pendingDraft(same),
+		await pendingDraft(newer),
+		await pendingDraft(first, DELL),
+		await pendingDraft(elsewhere),
+		await approvedDraft(approved),
+		await delivered(
+			sent,
+			"status = 'sent', sent_at = now(), sent_item_id = 'answered-drafts-sent'",
+		),
+		await delivered(
+			failed,
+			"status = 'failed', failure_reason = 'attachment_missing'",
+		),
+	];
+	await captured(
+		mail(
+			"answered-drafts-reply",
+			{ conversation_id: thread, ...joeReply },
+			at(16),
+		),
+	);
+	assert.deepEqual(await draftStates(...drafts), [
+		answeredDraftReason,
+		answeredDraftReason,
+		answeredDraftReason,
+		"pending",
+		"pending",
+		"pending",
+		"approved",
+		"sent",
+		"failed",
+	]);
+});
+
+test("a reply closes drafts when it first reaches its sender's mailbox, and never again", async () => {
+	const conversation_id = "answered-mailboxes";
+	const first = await pendingDraft(await inbound(conversation_id, 10));
+	const laterSource = await inbound(conversation_id, 11);
+	const reply = mail(
+		"answered-mailboxes-reply",
+		{ conversation_id, ...joeReply },
+		at(12),
+	);
+	const again = () => ({ ...reply, idempotency_key: randomUUID() });
+	await captured(reply, otherMailbox);
+	assert.deepEqual(await draftStates(first), ["pending"]);
+	// The stored email keeps its conversation when a later copy carries none.
+	await captured({
+		...again(),
+		email: { ...reply.email, conversation_id: null },
+	});
+	assert.deepEqual(await draftStates(first), [answeredDraftReason]);
+	const deliberate = await pendingDraft(laterSource);
+	await captured(again());
+	await captured(again(), otherMailbox);
+	assert.deepEqual(await draftStates(first, deliberate), [
+		answeredDraftReason,
+		"pending",
+	]);
+});
+
+for (const [name, fields, state] of [
+	["a forward", { ...joeReply, subject: " FW: Example subject" }, "pending"],
+	[
+		"a copy",
+		{
+			...joeReply,
+			recipients: [
+				{ address: "pat@example.net", kind: "to" },
+				{ address: "casey@example.com", kind: "cc" },
+			],
+		},
+		"pending",
+	],
+	["the other partner's email", { ...joeReply, sender: replyCc }, "pending"],
+	["a client's email", {}, "pending"],
+	["a reply", joeReply, answeredDraftReason],
+] as const)
+	test(`${name} recorded by the partner leaves their draft ${state === "pending" ? "pending" : "replaced"}`, async () => {
+		const conversation_id = `answered-by ${name}`;
+		const draft = await pendingDraft(
+			await inbound(conversation_id, 10, {
+				recipients: [
+					{ address: "joe@example.com", kind: "to" },
+					{ address: "pat@example.net", kind: "to" },
+				],
+			}),
+		);
+		const saved = await viaApp(
+			mail(
+				`answered-by-${randomUUID()}`,
+				{ conversation_id, ...fields },
+				at(12),
+			),
+		);
+		assert.equal(saved.status, 201, JSON.stringify(saved.body));
+		assert.deepEqual(await draftStates(draft), [state]);
+	});
+
+for (const [name, stored, copy, state] of [
+	[
+		"a forward whose copy lost its subject and recipients",
+		{ ...joeReply, subject: "FW: Plan" },
+		{ ...joeReply, subject: "", recipients: [] },
+		"pending",
+	],
+	[
+		"a reply whose copy reads as a forward",
+		joeReply,
+		{ ...joeReply, subject: "FW: Plan" },
+		answeredDraftReason,
+	],
+	[
+		"a client's email whose copy names the partner as sender",
+		{ ...joeReply, sender: "casey@example.com" },
+		joeReply,
+		"pending",
+	],
+	[
+		"a reply whose copy names another sender",
+		joeReply,
+		{ ...joeReply, sender: "casey@example.com" },
+		answeredDraftReason,
+	],
+] as const)
+	test(`the stored email decides whether ${name} answers a draft`, async () => {
+		const conversation_id = `answered-copies ${name}`;
+		const draft = await pendingDraft(await inbound(conversation_id, 10));
+		const message_id = randomUUID();
+		await captured(
+			mail(message_id, { conversation_id, ...stored }, at(11)),
+			otherMailbox,
+		);
+		assert.deepEqual(await draftStates(draft), ["pending"]);
+		await captured(mail(message_id, { conversation_id, ...copy }, at(11)));
+		assert.deepEqual(await draftStates(draft), [state]);
+	});
+
+test("only an email to the person a follow-up is drafted for closes it", async () => {
+	const conversation_id = "answered-follow-up";
+	const to = (address: string) => [{ address, kind: "to" }];
+	const followUp = await pendingDraft(
+		await inbound(conversation_id, 10, {
+			...joeReply,
+			recipients: [
+				...to(replyCc),
+				{ address: "pat@example.net", kind: "cc" },
+				...joeReply.recipients,
+				...to("lee@example.net"),
+			],
+		}),
+	);
+	for (const other of [replyCc, "pat@example.net", "lee@example.net"]) {
+		await inbound(conversation_id, 11, {
+			...joeReply,
+			recipients: to(other),
+		});
+		assert.deepEqual(await draftStates(followUp), ["pending"], other);
+	}
+	await inbound(conversation_id, 12, joeReply);
+	assert.deepEqual(await draftStates(followUp), [answeredDraftReason]);
+});
+
+test("a draft readdressed before its send was cancelled waits for an email to its new recipient", async () => {
+	const conversation_id = "answered-readdressed";
+	const draft = await pendingDraft(await inbound(conversation_id, 10));
+	const path = `reply-drafts/${draft}`;
+	const approved = await appRequest(`${path}/submission`, {
+		idempotency_key: randomUUID(),
+		version: 1,
+		to: "lee@example.net",
+		cc: replyCc,
+		document_ids: [],
+		delivery_contract: "managed",
+		scheduled_for: "2099-07-06T13:00:00.000Z",
+		...replyText,
+	});
+	assert.equal(approved.status, 200, JSON.stringify(approved.body));
+	const cancelled = await appRequest(`${path}/cancel`, {
+		idempotency_key: randomUUID(),
+		version: approved.body.version,
+	});
+	assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body));
+	await inbound(conversation_id, 11, joeReply);
+	assert.deepEqual(await draftStates(draft), ["pending"]);
+	await inbound(conversation_id, 12, {
+		...joeReply,
+		recipients: [{ address: "lee@example.net", kind: "to" }],
+	});
+	assert.deepEqual(await draftStates(draft), [answeredDraftReason]);
+});
+
+test("a reply from a user who is not an account partner leaves their draft pending", async () => {
+	const assistant = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${assistant}', 'person', 'Sam Example');
+		insert into app_user (id, slug) values ('${assistant}', 'sam');
+		insert into party_email (party_id, address, label) values ('${assistant}', 'sam@example.test', 'work');
+		commit;`);
+	const conversation_id = "answered-assistant";
+	const draft = await pendingDraft(
+		await inbound(conversation_id, 10),
+		assistant,
+	);
+	await captured(
+		mail(
+			"answered-assistant-reply",
+			{ conversation_id, ...joeReply, sender: "sam@example.test" },
+			at(12),
+		),
+		{ ...MAIL_CAPTURE, "Engine-For-User": "sam" },
+	);
+	assert.deepEqual(await draftStates(draft), ["pending"]);
+});
+
+test("a captured reply waits for the draft lock before it takes the review lock", async () => {
+	const conversation_id = "answered-lock-order";
+	const draft = await pendingDraft(await inbound(conversation_id, 10));
+	const reply = mail(
+		"answered-lock-order-reply",
+		{ conversation_id, ...joeReply },
+		at(12),
+	);
+	await captured(reply, otherMailbox);
+	for (const message of [
+		{ ...reply, idempotency_key: randomUUID() },
+		mail("answered-lock-order-new", { conversation_id, ...joeReply }, at(13)),
+	]) {
+		await db.query("begin");
+		await db.query(
+			"select pg_advisory_xact_lock(hashtextextended('reply draft ' || $1 || ' ' || $2, 0))",
+			[JOE, conversation_id],
+		);
+		const capture = captured(message);
+		try {
+			assert.ok(await blockedBy(db, capture));
+			const { rows } = await db.query(
+				"select pg_try_advisory_xact_lock(hashtextextended('reply review conversation ' || $1, 0)) as free",
+				[conversation_id],
+			);
+			assert.deepEqual(rows, [{ free: true }]);
+		} finally {
+			await db.query("commit");
+		}
+		await capture;
+	}
+	assert.deepEqual(await draftStates(draft), [answeredDraftReason]);
 });

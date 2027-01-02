@@ -543,10 +543,26 @@ export async function recordEmail(
 		.selectFrom("email")
 		.select([
 			"activity_id",
+			"conversation_id",
+			"sender",
+			"subject",
 			(autoFile ? existingSelfNote : sql<boolean>`false`).as("self_note"),
 		])
 		.where("email.message_id", "=", message_id)
 		.executeTakeFirst();
+	// A later copy can disagree with the stored email, whose time and recipients decide which drafts it answers.
+	const sent = stored ?? email;
+	const conversation = sent.conversation_id;
+	const replier =
+		conversation && !/^\s*fwd?\s*:/i.test(sent.subject)
+			? await sendingPartner(tx, sent.sender)
+			: undefined;
+	// Deal decisions take the draft lock before the review lock that storing an email takes.
+	if (conversation && replier) {
+		// A static import closes a cycle that loads Doc email before its own rules.
+		const { lockConversationDrafts } = await import("../reply-draft-store.ts");
+		await lockConversationDrafts(tx, replier.id, conversation);
+	}
 	const selfNote =
 		autoFile &&
 		(stored?.self_note ??
@@ -663,6 +679,10 @@ export async function recordEmail(
 		await requestDealFiling(tx, activity_id, withheld, filingReviewEvidence);
 	if (email.sent_capture)
 		await recordSentCapture(tx, email, activity_id, stored !== undefined);
+	if (conversation && replier && mailboxAdded) {
+		const { dismissAnsweredDrafts } = await import("../reply-draft-store.ts");
+		await dismissAnsweredDrafts(tx, replier.id, conversation, activity_id);
+	}
 	if (autoFile && mailboxAdded) {
 		const {
 			rows: [storage],
@@ -732,6 +752,18 @@ export async function recordEmail(
 		unmatched,
 		...(link && { link }),
 	};
+}
+
+// Only a partner's own mailbox settles their drafts, so the other partner's copy names nobody.
+function sendingPartner(tx: Transaction<DB>, sender: string) {
+	return tx
+		.selectFrom("app_user")
+		.innerJoin("party_email", "party_email.party_id", "app_user.id")
+		.select("app_user.id")
+		.where("app_user.id", "=", ACTING_USER)
+		.where("app_user.is_account_partner", "=", true)
+		.where("party_email.address", "=", sender)
+		.executeTakeFirst();
 }
 
 async function secondMailboxLinks(
