@@ -3395,24 +3395,58 @@ for (const [name, fields, state] of [
 		assert.deepEqual(await draftStates(draft), [state]);
 	});
 
-test("a second email to the same person closes the follow-up drafted on the first", async () => {
+test("only an email to the person a follow-up is drafted for closes it", async () => {
 	const conversation_id = "answered-follow-up";
+	const to = (address: string) => [{ address, kind: "to" }];
 	const followUp = await pendingDraft(
 		await inbound(conversation_id, 10, {
 			...joeReply,
 			recipients: [
-				...joeReply.recipients,
+				...to(replyCc),
 				{ address: "pat@example.net", kind: "cc" },
+				...joeReply.recipients,
+				...to("lee@example.net"),
 			],
 		}),
 	);
-	await inbound(conversation_id, 11, {
-		...joeReply,
-		recipients: [{ address: "pat@example.net", kind: "to" }],
-	});
-	assert.deepEqual(await draftStates(followUp), ["pending"]);
+	for (const other of [replyCc, "pat@example.net", "lee@example.net"]) {
+		await inbound(conversation_id, 11, {
+			...joeReply,
+			recipients: to(other),
+		});
+		assert.deepEqual(await draftStates(followUp), ["pending"], other);
+	}
 	await inbound(conversation_id, 12, joeReply);
 	assert.deepEqual(await draftStates(followUp), [answeredDraftReason]);
+});
+
+test("a draft readdressed before its send was cancelled waits for an email to its new recipient", async () => {
+	const conversation_id = "answered-readdressed";
+	const draft = await pendingDraft(await inbound(conversation_id, 10));
+	const path = `reply-drafts/${draft}`;
+	const approved = await appRequest(`${path}/submission`, {
+		idempotency_key: randomUUID(),
+		version: 1,
+		to: "lee@example.net",
+		cc: replyCc,
+		document_ids: [],
+		delivery_contract: "managed",
+		scheduled_for: "2099-07-06T13:00:00.000Z",
+		...replyText,
+	});
+	assert.equal(approved.status, 200, JSON.stringify(approved.body));
+	const cancelled = await appRequest(`${path}/cancel`, {
+		idempotency_key: randomUUID(),
+		version: approved.body.version,
+	});
+	assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body));
+	await inbound(conversation_id, 11, joeReply);
+	assert.deepEqual(await draftStates(draft), ["pending"]);
+	await inbound(conversation_id, 12, {
+		...joeReply,
+		recipients: [{ address: "lee@example.net", kind: "to" }],
+	});
+	assert.deepEqual(await draftStates(draft), [answeredDraftReason]);
 });
 
 test("a reply from a user who is not an account partner leaves their draft pending", async () => {

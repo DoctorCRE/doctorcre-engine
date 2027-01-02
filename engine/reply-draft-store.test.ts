@@ -3,6 +3,12 @@ import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { sql, type Transaction } from "kysely";
 import type { Refusal } from "./answer.ts";
+import { docLinkOwnerTransaction } from "./doc-link.ts";
+import {
+	claimDocWork,
+	finishDocWork,
+	queueDocWorkForEvent,
+} from "./doc-work.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { type Stamp, stampNextSave } from "./next-save.ts";
@@ -17,7 +23,7 @@ import {
 	storeReplyDraft,
 } from "./reply-draft-store.ts";
 import { SaveRefusal } from "./save.ts";
-import { copyTest } from "./test-copy.ts";
+import { copyTest, readSchema } from "./test-copy.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
 const id = (n: number) =>
@@ -67,12 +73,13 @@ before(async () => {
 		insert into activity (id, kind, happened_at)
 			select v.id, 'email', '${day}'::timestamptz from unnest(array[
 				'${id(10)}', '${id(11)}', '${id(20)}', '${id(21)}', '${id(22)}', '${id(23)}', '${id(24)}',
-				'${id(30)}', '${id(31)}', '${id(40)}', '${id(41)}', '${id(42)}'
+				'${id(25)}', '${id(26)}', '${id(30)}', '${id(31)}', '${id(40)}', '${id(41)}', '${id(42)}'
 			]::uuid[]) v(id);
 		insert into email (activity_id, message_id, sender, subject, body, conversation_id)
 			select id, '<' || id || '@example.test>', 'sender@example.test', 'Example', 'Example inquiry',
 				case when id between '${id(20)}' and '${id(22)}' then 'Reuse'
 					when id between '${id(23)}' and '${id(24)}' then 'Confirm'
+					when id between '${id(25)}' and '${id(26)}' then 'Work'
 					when id between '${id(30)}' and '${id(31)}' then 'Replace'
 					when id between '${id(40)}' and '${id(42)}' then 'Evidence' end
 			from activity;
@@ -319,6 +326,47 @@ test("a confirmed draft dismisses an older pending draft it cannot reuse", async
 	const confirmed = await storeConfirmed(24);
 	assert.equal(confirmed.existing, false);
 	await assertReplaced(older.id, confirmed.id);
+});
+
+test("a finished Doc work draft dismisses an older pending draft and keeps its work link", async () => {
+	await db.query(await readSchema("add-doc-preferences.sql"));
+	const older = await store(25);
+	const event = randomUUID();
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+		select $1, 'example-unanswered', 'email_unanswered', $2, 'activity', $3, max(id)::text
+		from stamp, change where table_name = 'email' and record = jsonb_build_object('activity_id', $3::uuid)`,
+		[event, owner, id(26)],
+	);
+	await nextTransaction(connectionString, "save", (tx) =>
+		queueDocWorkForEvent(tx, { id: event }),
+	);
+	const claim = await docLinkOwnerTransaction(connectionString, owner, (tx) =>
+		claimDocWork(tx, owner, "mac"),
+	);
+	assert.ok("claim_id" in claim, JSON.stringify(claim));
+	const finished = await docLinkOwnerTransaction(
+		connectionString,
+		owner,
+		(tx) =>
+			finishDocWork(tx, owner, claim.claim_id, {
+				outcome: "ready",
+				source_version: claim.event.source_version,
+				title: "Answer the inquiry",
+				why_now: "The sender is waiting",
+				proposals: [],
+				drafts: [{ ...proposal, email_activity_id: id(26) }],
+			}),
+	);
+	assert.partialDeepStrictEqual(finished, { state: "ready", dropped: [] });
+	const { rows } = await db.query(
+		`select d.id, w.event_id from reply_draft d join doc_work w on w.id = d.doc_work_id
+		where d.email_activity_id = $1`,
+		[id(26)],
+	);
+	assert.equal(rows[0]?.event_id, event);
+	await assertReplaced(older.id, rows[0]?.id);
 });
 
 test("replyEvidence uses the stored review basis for observed and writing modes and detects a newer reply", async () => {

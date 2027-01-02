@@ -74,7 +74,11 @@ import {
 import { ACTING_USER, saveNextChange, stampNextSave } from "./next-save.ts";
 import { isOpenOrdinaryStep } from "./ordinary-step.ts";
 import { dealNow, phaseMove } from "./proposals.ts";
-import { lockDraftConversation, replyEvidence } from "./reply-drafts.ts";
+import {
+	dismissOlderDrafts,
+	lockDraftConversation,
+	replyEvidence,
+} from "./reply-draft-store.ts";
 import { SaveRefusal, type WriterEnv } from "./save.ts";
 import { replyableSender } from "./superseded-prompts.ts";
 import { findClaimedWeeklySource } from "./weekly-call/media.ts";
@@ -855,7 +859,7 @@ async function draftReply(
 	work: string,
 	d: z.infer<typeof docWorkDraft>,
 ) {
-	await lockDraftConversation(tx, {
+	const conversation = await lockDraftConversation(tx, {
 		activity_id: d.email_activity_id,
 		owner_user_id: owner,
 	});
@@ -880,6 +884,7 @@ async function draftReply(
 			review_happened_at: evidence.happened_at,
 		})
 		.execute();
+	if (conversation) await dismissOlderDrafts(tx, owner, conversation);
 	return true;
 }
 

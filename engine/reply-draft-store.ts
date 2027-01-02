@@ -8,6 +8,7 @@ import {
 import { storedSelfNote } from "./activity/filing-evidence.ts";
 import { Refusal } from "./answer.ts";
 import { assignAttentionRelease } from "./attention-sweeps.ts";
+import { partnerAddress } from "./deals/attention.ts";
 import { checkDecisionDraft, decisionDraftRefusal } from "./doc-deal-mail.ts";
 import { learnDraft } from "./doc-preference-learning.ts";
 import {
@@ -293,7 +294,7 @@ export async function storeReplyDraft(
 	return { ...draft, existing: false };
 }
 
-async function dismissOlderDrafts(
+export async function dismissOlderDrafts(
 	tx: Transaction<DB>,
 	owner_user_id: string,
 	conversation: string,
@@ -313,6 +314,17 @@ async function dismissOlderDrafts(
 	await dismissDrafts(tx, older, replacedDraftReason);
 }
 
+// A follow-up is drafted on the partner's own email, for the first outside person it went to.
+export const pendingReplyTo = (draft: "r" | "d", source: "e" | "source") =>
+	sql<string>`coalesce((
+		select er.address from email_recipient er
+		where er.activity_id = ${sql.ref(`${source}.activity_id`)} and er.kind = 'to' and exists (
+			select from party_email pe
+			where pe.party_id = ${sql.ref(`${draft}.owner_user_id`)} and pe.address = ${sql.ref(`${source}.sender`)})
+			and not ${partnerAddress("er.address")}
+		order by er.position limit 1
+	), ${sql.ref(`${source}.sender`)})`;
+
 // A forward, a copy or a note to someone else leaves the person the draft is for still waiting.
 export async function dismissAnsweredDrafts(
 	tx: Transaction<DB>,
@@ -331,14 +343,13 @@ export async function dismissAnsweredDrafts(
 			and asked.happened_at <= outbound.happened_at
 			and exists (
 				select from email_recipient answered
-				where answered.activity_id = outbound.id and answered.kind = 'to' and answered.address in (
-					select source.sender
-					union all
-					-- A follow-up is drafted on the partner's own email, for the person it went to.
-					select awaited.address from party_email own
-					join email_recipient awaited on awaited.activity_id = source.activity_id
-					where own.party_id = d.owner_user_id and own.address = source.sender and awaited.kind = 'to'
-				)
+				where answered.activity_id = outbound.id and answered.kind = 'to'
+					-- A cancelled send keeps the recipient its owner chose.
+					and answered.address = coalesce((
+						select history.manifest ->> 'to' from reply_draft_release history
+						where history.draft_id = d.id and history.cancelled_at is not null
+						order by history.approved_revision desc limit 1
+					), ${pendingReplyTo("d", "source")})
 			)
 		order by d.id
 	`.execute(tx);

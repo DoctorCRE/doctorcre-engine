@@ -21,6 +21,7 @@ import {
 import { lockReplyReviewConversation } from "./home-email-thread.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
+import { lockDraftConversation } from "./reply-draft-store.ts";
 import { SaveRefusal, sortedHash } from "./save.ts";
 import {
 	checkWeeklyText,
@@ -303,6 +304,11 @@ export async function checkReplyEdits(
 		.extend({ rewrite_id: z.guid().nullish() })
 		.safeParse(edits).data;
 	if (!copy) throw new SaveRefusal(new Refusal(400, "invalid_field_value"));
+	// Confirming stores the draft, and mail capture takes the draft lock before the review lock.
+	await lockDraftConversation(tx, {
+		activity_id: context.id,
+		owner_user_id: owner,
+	});
 	await lockReplyReviewConversation(tx, context.id);
 	const current = await resolveComposition(tx, owner, context, instruction);
 	if (current instanceof Refusal) throw new SaveRefusal(current);
