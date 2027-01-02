@@ -2678,6 +2678,7 @@ test("every prospecting step rechecks identity, holds, clients and recent contac
 test("an active represented deal stops the sequence while a service or parked deal does not", async (t) => {
 	const { db, due, partner } = await approvedCampaign(t);
 	await db.query(`
+		insert into stage (role, slug, label) values ('lead', 'archived', 'Archived');
 		insert into role (slug, label) values ('client', 'Client'), ('vendor', 'Vendor') on conflict do nothing;
 		insert into deal (name, owner_user_id) values ('Example Representation', '${owner}');
 		insert into deal_party (deal_id, party_id, role)
@@ -2690,9 +2691,18 @@ test("an active represented deal stops the sequence while a service or parked de
 	});
 	assert.equal((await due()).length, 1);
 	await db.query(`
+		begin; set local engine.user_id = '${owner}'; set local engine.job = '';
+		update deal set parking_reason = 'other' where name = 'Example Representation';
 		insert into party_role (party_id, role) values ('${lead}', 'client');
 		insert into deal_party (deal_id, party_id, role)
 		select id, '${lead}', 'client' from deal where name = 'Example Representation';
+		commit;
+	`);
+	assert.equal((await due()).length, 1);
+	await db.query(`
+		begin; set local engine.user_id = '${owner}'; set local engine.job = '';
+		update deal set parking_reason = null where name = 'Example Representation';
+		commit;
 	`);
 	assert.deepEqual(await due(), []);
 	const enroll = () =>
@@ -2709,7 +2719,7 @@ test("an active represented deal stops the sequence while a service or parked de
 		commit;
 	`);
 	assert.partialDeepStrictEqual(await expectJson(await enroll()), {
-		excluded: [],
+		excluded: [{ candidate_id: lead, reason: "archived_lead" }],
 	});
 });
 

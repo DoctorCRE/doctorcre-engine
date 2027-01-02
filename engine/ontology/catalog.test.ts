@@ -32,6 +32,8 @@ before(async () => {
 	await beforeBrokerageSplits(db);
 	await beforePartyReferrals(db);
 	await db.query(`
+		drop function next.graduate_client_lead() cascade;
+		drop function next.active_lead_on_deal(uuid);
 		alter table next.lead_email_source drop constraint lead_email_source_prospect_identity,
 			add constraint lead_email_source_prospect_identity check ((
 		jsonb_typeof(prospect) = 'object'

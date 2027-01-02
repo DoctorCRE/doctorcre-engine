@@ -60,7 +60,7 @@ async function seedHome(db: ReturnType<typeof doorTest>["db"]) {
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into role (slug, label) values ('vendor', 'Vendor'), ('lead', 'Lead'), ('client', 'Client');
-		insert into stage (role, slug, label) values ('lead', 'new', 'New');
+		insert into stage (role, slug, label) values ('lead', 'new', 'New'), ('lead', 'archived', 'Archived');
 		insert into how_found (slug, label) values ('referral', 'Referral');
 		insert into party (id, kind, name) values
 			('${owner}', 'person', 'Example Partner'), ('${other}', 'person', 'Other Partner'),

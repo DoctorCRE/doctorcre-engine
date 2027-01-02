@@ -1764,7 +1764,7 @@ test("verified marketing results follow recorded outcomes and collect each paid 
 	withDatabase(async ({ db }, env) => {
 		await db.query(`
 			insert into role (slug, label) values ('lead', 'Lead'), ('client', 'Client'), ('client_contact', 'Client contact') on conflict do nothing;
-			insert into stage (role, slug, label) values ('lead', 'new', 'New'), ('lead', 'qualified', 'Qualified'), ('lead', 'engaged', 'Engaged') on conflict do nothing;
+			insert into stage (role, slug, label) values ('lead', 'new', 'New'), ('lead', 'qualified', 'Qualified'), ('lead', 'engaged', 'Engaged'), ('lead', 'archived', 'Archived') on conflict do nothing;
 			insert into phase (slug, label) values ('closed', 'Closed') on conflict do nothing;
 			insert into ad (id, created_by_user_id, post_id, name)
 				values ('${id(301)}', '${id(1)}', '${postId}', 'Example campaign ad');

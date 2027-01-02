@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, before, describe, test } from "node:test";
+import { after, before, describe, type TestContext, test } from "node:test";
 import type { LeadFinding } from "../../shared/leads.ts";
 import { nextTransaction } from "../next-connection.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
@@ -298,4 +298,166 @@ test("bad timing on any lead takes precedence over evidence limits on the board"
 			addedAt,
 		);
 	}
+});
+
+const clientLeads = `begin;
+	set local engine.job = 'old_system';
+	insert into role (slug, label) values ('lead', 'Lead'), ('client', 'Client'), ('client_contact', 'Contact');
+	insert into stage (role, slug, label) values ('lead', 'new', 'New'), ('lead', 'engaged', 'Engaged'),
+		('lead', 'nurture', 'Nurture'), ('lead', 'archived', 'Archived');
+	insert into how_found (slug, label) values ('referral', 'Referral');
+	insert into phase (slug, label) values ('touring', 'Touring'), ('dead', 'Lost'), ('closed', 'Closed');
+	insert into party (id, kind, name, how_found) values
+		('${uuid(1)}', 'person', 'Example Partner', null), ('${uuid(2)}', 'company', 'Example Open', 'referral'),
+		('${uuid(3)}', 'company', 'Example Won', 'referral'), ('${uuid(4)}', 'company', 'Example Lost', 'referral'),
+		('${uuid(5)}', 'company', 'Example Parked', 'referral');
+	insert into app_user (id, slug, is_account_partner) values ('${uuid(1)}', 'joe', true);
+	insert into party_role (party_id, role) select id, 'client' from party where how_found = 'referral';
+	insert into party_role (party_id, role, stage) values
+		('${uuid(2)}', 'lead', 'new'), ('${uuid(3)}', 'lead', 'engaged'), ('${uuid(4)}', 'lead', 'nurture'),
+		('${uuid(5)}', 'lead', 'engaged');
+	set local engine.job = '';
+	set local engine.user_id = '${uuid(1)}';
+	insert into weekly_review (week_of, party_id) values ('2026-01-05', '${uuid(2)}');
+	insert into candidate (source, source_key, source_row, name, qualification, status, promoted_party_id)
+		values ('example', 'open', '{}', 'Example Open', 'Example match', 'promoted', '${uuid(2)}');
+	insert into deal (id, name, owner_user_id) values ('${uuid(12)}', 'Example Open', '${uuid(1)}'),
+		('${uuid(13)}', 'Example Won', '${uuid(1)}'), ('${uuid(14)}', 'Example Lost', '${uuid(1)}');
+	insert into deal (id, name, owner_user_id, parking_reason) values ('${uuid(15)}', 'Example Parked', '${uuid(1)}', 'other');
+	update deal set parking_reason = 'other' where id = '${uuid(13)}';
+	insert into deal_phase_change (deal_id, phase, happened_at) values
+		('${uuid(12)}', 'touring', '2026-01-01'), ('${uuid(13)}', 'closed', '2026-01-01');
+	commit;
+	begin;
+	set local role engine;
+	set local engine.job = 'agent';
+	insert into deal_party (deal_id, party_id, role) values ('${uuid(12)}', '${uuid(2)}', 'client'),
+		('${uuid(13)}', '${uuid(3)}', 'client'), ('${uuid(14)}', '${uuid(4)}', 'client'),
+		('${uuid(12)}', '${uuid(4)}', 'client_contact'), ('${uuid(15)}', '${uuid(5)}', 'client');
+	insert into deal_phase_change (deal_id, phase, happened_at, reason)
+		values ('${uuid(14)}', 'dead', '2026-01-02', 'Example loss');
+	commit;`;
+
+const graduated = ["archived", "archived", "nurture", "engaged"];
+
+async function clientLeadFixture(t: TestContext, beforeMigration = false) {
+	const copy = copyTest();
+	await copy.setup();
+	t.after(copy.cleanup);
+	const { db } = copy;
+	if (beforeMigration)
+		await db.query(
+			"drop function graduate_client_lead() cascade; drop function active_lead_on_deal(uuid)",
+		);
+	await db.query(clientLeads);
+	const stages = async () =>
+		(
+			await db.query<{ stage: string }>(
+				"select stage from party_role where role = 'lead' order by party_id",
+			)
+		).rows.map((row) => row.stage);
+	return { db, stages };
+}
+
+test("open and won clients keep their lead history, while a lost client stays in nurture until reopening", async (t) => {
+	const { db, stages } = await clientLeadFixture(t);
+	assert.deepEqual(await stages(), graduated);
+	assert.deepEqual(
+		(
+			await db.query(`select r.role from party_role r
+				join weekly_review w using (party_id) join candidate c on c.promoted_party_id = r.party_id
+				where r.party_id = '${uuid(2)}' order by role`)
+		).rows,
+		[{ role: "client" }, { role: "lead" }],
+	);
+	await db.query(`begin; set local role engine; set local engine.user_id = '${uuid(1)}';
+		insert into deal_phase_change (deal_id, phase, happened_at) values ('${uuid(14)}', 'touring', '2026-01-03');
+		commit;`);
+	assert.deepEqual(await stages(), [
+		"archived",
+		"archived",
+		"archived",
+		"engaged",
+	]);
+});
+
+test("reassigning an open deal archives the new client's lead", async (t) => {
+	const { db, stages } = await clientLeadFixture(t);
+	await db.query(`begin; set local engine.user_id = '${uuid(1)}';
+		update deal_party set party_id = '${uuid(4)}' where deal_id = '${uuid(12)}' and role = 'client';
+		commit;`);
+	assert.deepEqual(await stages(), [
+		"archived",
+		"archived",
+		"archived",
+		"engaged",
+	]);
+});
+
+test("a client with an open deal cannot return to an active lead stage", async (t) => {
+	const { db, stages } = await clientLeadFixture(t);
+	await db.query(`begin; set local engine.user_id = '${uuid(1)}';
+		update party_role set stage = 'engaged' where party_id = '${uuid(2)}' and role = 'lead';
+		commit;`);
+	assert.deepEqual(await stages(), graduated);
+});
+
+test("the client migration archives each qualifying lead once", async (t) => {
+	const { db, stages } = await clientLeadFixture(t, true);
+	assert.deepEqual(await stages(), ["new", "engaged", "nurture", "engaged"]);
+	const migration = await readSchema("graduate-client-leads.sql");
+	for (let pass = 0; pass < 2; pass++) {
+		await db.query(migration);
+		assert.deepEqual(await stages(), graduated);
+		assert.equal(
+			(
+				await db.query(`select from change where table_name = 'party_role' and action = 'update'
+					and new_value->>'stage' = 'archived' and changed_by_job = 'lead_stage'`)
+			).rowCount,
+			2,
+		);
+	}
+});
+
+test("unparking an open deal graduates its client", async (t) => {
+	const { db, stages } = await clientLeadFixture(t);
+	assert.deepEqual(await stages(), graduated);
+	await db.query(`begin; set local role engine; set local engine.user_id = '${uuid(1)}';
+		update deal set parking_reason = null where id = '${uuid(15)}';
+		commit;`);
+	assert.deepEqual(await stages(), [
+		"archived",
+		"archived",
+		"nurture",
+		"archived",
+	]);
+});
+
+test("an imported loss takes precedence over the recorded open phase", async (t) => {
+	const { db, stages } = await clientLeadFixture(t);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal_phase_change (deal_id, phase, happened_at) values ('${uuid(14)}', 'touring', '2026-01-03');
+		insert into imported_deal_board (deal_id, phase, phase_at, outcome, closed_on)
+			values ('${uuid(14)}', 'touring', '2026-01-03', 'lost', '2026-01-03');
+		commit;`);
+	assert.deepEqual(await stages(), graduated);
+});
+
+test("a job cannot archive a lead with a lost deal or a contact's deal as evidence", async (t) => {
+	const { db, stages } = await clientLeadFixture(t);
+	for (const deal of [uuid(14), uuid(12)]) {
+		await db.query(
+			"begin; set local role engine; set local engine.job = 'agent'",
+		);
+		await assert.rejects(
+			db.query(
+				`insert into lead_stage_move (party_id, from_stage, to_stage, strength, evidence_ref, reason)
+			values ($1, 'nurture', 'archived', 'strong', $2, 'Example archive')`,
+				[uuid(4), `deal:${deal}`],
+			),
+			{ constraint: "lead_stage_move_needs_user" },
+		);
+		await db.query("rollback");
+	}
+	assert.deepEqual(await stages(), graduated);
 });

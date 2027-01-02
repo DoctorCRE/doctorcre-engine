@@ -267,7 +267,7 @@ test("Calendar keeps open-deal dates and only upcoming lease-lifecycle dates aft
 		insert into how_found (slug, label) values ('referral', 'Referral');
 		insert into party (id, kind, name, how_found) values ('${clinic}', 'company', 'Example Clinic', 'referral');
 		insert into role (slug, label) values ('lead', 'Lead'), ('client', 'Client');
-		insert into stage (role, slug, label) values ('lead', 'opportunity', 'Opportunity');
+		insert into stage (role, slug, label) values ('lead', 'opportunity', 'Opportunity'), ('lead', 'archived', 'Archived');
 		insert into party_role (party_id, role, stage) values ('${clinic}', 'lead', 'opportunity'), ('${clinic}', 'client', null);
 		insert into client (party_id) values ('${clinic}');
 		insert into next_step (id, party_id, owner_party_id, what, due_on)

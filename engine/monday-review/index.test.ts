@@ -139,6 +139,7 @@ before(async () => {
 		insert into next_step (deal_id, party_id, owner_party_id, what) values
 			('${moved}', null, '${dellId}', 'Relationship touch — C-0932. 60-day client cadence.'),
 			(null, '${oldLead}', '${joeId}', 'Relationship touch — C-0932. 30-day client cadence.');
+		set constraints graduate_client_lead immediate;
 		alter table deal_phase_change enable trigger stamp_change;
 		commit;`);
 });
