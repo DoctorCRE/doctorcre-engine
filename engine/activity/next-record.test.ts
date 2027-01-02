@@ -3395,6 +3395,45 @@ for (const [name, fields, state] of [
 		assert.deepEqual(await draftStates(draft), [state]);
 	});
 
+for (const [name, stored, copy, state] of [
+	[
+		"a forward whose copy lost its subject and recipients",
+		{ ...joeReply, subject: "FW: Plan" },
+		{ ...joeReply, subject: "", recipients: [] },
+		"pending",
+	],
+	[
+		"a reply whose copy reads as a forward",
+		joeReply,
+		{ ...joeReply, subject: "FW: Plan" },
+		answeredDraftReason,
+	],
+	[
+		"a client's email whose copy names the partner as sender",
+		{ ...joeReply, sender: "casey@example.com" },
+		joeReply,
+		"pending",
+	],
+	[
+		"a reply whose copy names another sender",
+		joeReply,
+		{ ...joeReply, sender: "casey@example.com" },
+		answeredDraftReason,
+	],
+] as const)
+	test(`the stored email decides whether ${name} answers a draft`, async () => {
+		const conversation_id = `answered-copies ${name}`;
+		const draft = await pendingDraft(await inbound(conversation_id, 10));
+		const message_id = randomUUID();
+		await captured(
+			mail(message_id, { conversation_id, ...stored }, at(11)),
+			otherMailbox,
+		);
+		assert.deepEqual(await draftStates(draft), ["pending"]);
+		await captured(mail(message_id, { conversation_id, ...copy }, at(11)));
+		assert.deepEqual(await draftStates(draft), [state]);
+	});
+
 test("only an email to the person a follow-up is drafted for closes it", async () => {
 	const conversation_id = "answered-follow-up";
 	const to = (address: string) => [{ address, kind: "to" }];

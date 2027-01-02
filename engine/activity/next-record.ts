@@ -544,17 +544,18 @@ export async function recordEmail(
 		.select([
 			"activity_id",
 			"conversation_id",
+			"sender",
+			"subject",
 			(autoFile ? existingSelfNote : sql<boolean>`false`).as("self_note"),
 		])
 		.where("email.message_id", "=", message_id)
 		.executeTakeFirst();
-	const conversation = stored ? stored.conversation_id : email.conversation_id;
+	// A later copy can disagree with the stored email, whose time and recipients decide which drafts it answers.
+	const sent = stored ?? email;
+	const conversation = sent.conversation_id;
 	const replier =
-		conversation && !/^\s*fwd?\s*:/i.test(email.subject)
-			? await sendingPartner(
-					tx,
-					owners.find((owner) => owner.address === sender && owner.user_id),
-				)
+		conversation && !/^\s*fwd?\s*:/i.test(sent.subject)
+			? await sendingPartner(tx, sent.sender)
 			: undefined;
 	// Deal decisions take the draft lock before the review lock that storing an email takes.
 	if (conversation && replier) {
@@ -754,17 +755,14 @@ export async function recordEmail(
 }
 
 // Only a partner's own mailbox settles their drafts, so the other partner's copy names nobody.
-async function sendingPartner(
-	tx: Transaction<DB>,
-	sender: { user_id: string | null } | undefined,
-) {
-	if (!sender?.user_id) return;
+function sendingPartner(tx: Transaction<DB>, sender: string) {
 	return tx
 		.selectFrom("app_user")
-		.select("id")
-		.where("id", "=", sender.user_id)
-		.where("id", "=", ACTING_USER)
-		.where("is_account_partner", "=", true)
+		.innerJoin("party_email", "party_email.party_id", "app_user.id")
+		.select("app_user.id")
+		.where("app_user.id", "=", ACTING_USER)
+		.where("app_user.is_account_partner", "=", true)
+		.where("party_email.address", "=", sender)
 		.executeTakeFirst();
 }
 
